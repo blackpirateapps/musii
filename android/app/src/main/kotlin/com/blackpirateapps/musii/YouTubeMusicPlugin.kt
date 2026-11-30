@@ -1,8 +1,11 @@
 package com.blackpirateapps.musii
 
+import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
@@ -10,7 +13,7 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-internal class YouTubeMusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler {
     private val main = Handler(Looper.getMainLooper())
     private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
     private lateinit var channel: MethodChannel
@@ -18,6 +21,8 @@ internal class YouTubeMusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandl
     private lateinit var catalogWorker: ExecutorService
     private val resolver = YouTubeMusicResolver()
     private val catalog = YouTubeMusicCatalog()
+    private var activity: Activity? = null
+    private var signIn: YouTubeMusicSignIn? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         worker = Executors.newFixedThreadPool(2)
@@ -27,10 +32,23 @@ internal class YouTubeMusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandl
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "signIn") {
+            startSignIn(result)
+            return
+        }
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
         val needsVideo = isPlayback || call.method == "getLyrics"
-        if (!needsVideo && call.method !in setOf("getHome", "searchSongs", "searchCollections", "getCollection")) {
+        val needsAccount = call.method in setOf("getAccount", "getLibrary", "getMixes")
+        if (!needsVideo && !needsAccount &&
+            call.method !in setOf("getHome", "searchSongs", "searchCollections", "getCollection")
+        ) {
             result.notImplemented()
+            return
+        }
+        val cookie = call.argument<String>("cookie")
+        val session = YouTubeMusicSession.fromCookie(cookie)
+        if ((needsAccount || cookie != null) && session == null) {
+            result.error("authentication", null, null)
             return
         }
         val videoId = call.argument<String>("videoId")
@@ -44,11 +62,19 @@ internal class YouTubeMusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandl
                 when (call.method) {
                     "getTrack" -> resolver.getTrack(videoId!!)
                     "resolveAudio" -> mapOf("url" to resolver.resolveAudio(videoId!!))
-                    "getHome" -> catalog.getHome()
+                    "getHome" -> catalog.getHome(session)
                     "getLyrics" -> catalog.getLyrics(videoId!!)
+                    "getAccount" -> catalog.getAccount(session!!)
+                    "getLibrary" -> catalog.getLibrary(
+                        call.argument<String>("kind").orEmpty(),
+                        call.argument<String>("nextPage"),
+                        session!!,
+                    )
+                    "getMixes" -> catalog.getMixes(call.argument<String>("nextPage"), session!!)
                     "getCollection" -> catalog.getCollection(
                         call.argument<String>("browseId").orEmpty(),
                         call.argument<String>("nextPage"),
+                        session,
                     )
                     "searchSongs" -> catalog.searchSongs(
                         call.argument<String>("query").orEmpty(),
@@ -67,6 +93,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandl
                     onSuccess = { result.success(it) },
                     onFailure = {
                         val code = when (it) {
+                            is YouTubeMusicSession.Rejected -> "authentication"
                             is ContentNotAvailableException -> "unavailable"
                             is IOException -> "network"
                             else -> "extraction"
@@ -79,7 +106,39 @@ internal class YouTubeMusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandl
         }
     }
 
+    private fun startSignIn(result: MethodChannel.Result) {
+        val host = activity
+        if (host == null || signIn != null) {
+            result.error("sign_in", null, null)
+            return
+        }
+        signIn = YouTubeMusicSignIn(host) { cookie, error ->
+            signIn = null
+            when {
+                error != null -> result.error(error, null, null)
+                cookie != null -> result.success(mapOf("cookie" to cookie))
+                else -> result.success(emptyMap<String, String>())
+            }
+        }
+        signIn?.show()
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        activity = binding.activity
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) =
+        onAttachedToActivity(binding)
+
+    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
+
+    override fun onDetachedFromActivity() {
+        activity = null
+        signIn?.finish()
+    }
+
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        onDetachedFromActivity()
         channel.setMethodCallHandler(null)
         worker.shutdownNow()
         catalogWorker.shutdownNow()

@@ -1,0 +1,215 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/bootstrap/providers.dart';
+import '../../../core/constants/app_constants.dart';
+import '../../../core/error/failures.dart';
+import '../../library/domain/entities/music_entities.dart';
+import '../../library/presentation/widgets/empty_state.dart';
+import '../domain/youtube_music_account.dart';
+import '../domain/youtube_music_collection.dart';
+import 'youtube_music_account_tile.dart';
+import 'youtube_music_catalog_widgets.dart';
+
+class YouTubeMusicAccountFeedPage extends ConsumerStatefulWidget {
+  const YouTubeMusicAccountFeedPage.library({super.key}) : mixes = false;
+  const YouTubeMusicAccountFeedPage.mixes({super.key}) : mixes = true;
+
+  final bool mixes;
+
+  @override
+  ConsumerState<YouTubeMusicAccountFeedPage> createState() =>
+      _YouTubeMusicAccountFeedPageState();
+}
+
+class _YouTubeMusicAccountFeedPageState
+    extends ConsumerState<YouTubeMusicAccountFeedPage> {
+  YouTubeMusicCategory _category = YouTubeMusicCategory.songs;
+
+  @override
+  Widget build(BuildContext context) {
+    final account = ref.watch(youtubeMusicAccountProvider).value;
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(widget.mixes ? 'Mixes for You' : 'YouTube Music Library'),
+      ),
+      child: SafeArea(
+        child: CustomScrollView(
+          slivers: [
+            if (account == null)
+              const SliverToBoxAdapter(child: YouTubeMusicAccountTile())
+            else ...[
+              if (!widget.mixes)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child:
+                          CupertinoSlidingSegmentedControl<
+                            YouTubeMusicCategory
+                          >(
+                            groupValue: _category,
+                            children: {
+                              for (final category
+                                  in YouTubeMusicCategory.values)
+                                category: Text(category.label),
+                            },
+                            onValueChanged: (category) {
+                              if (category != null) {
+                                setState(() => _category = category);
+                              }
+                            },
+                          ),
+                    ),
+                  ),
+                ),
+              _AccountFeedSliver(
+                key: ValueKey((account, _category)),
+                account: account,
+                category: _category,
+                mixes: widget.mixes,
+              ),
+            ],
+            const SliverToBoxAdapter(child: SizedBox(height: 120)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountFeedSliver extends ConsumerStatefulWidget {
+  const _AccountFeedSliver({
+    required super.key,
+    required this.account,
+    required this.category,
+    required this.mixes,
+  });
+
+  final YouTubeMusicAccount account;
+  final YouTubeMusicCategory category;
+  final bool mixes;
+
+  @override
+  ConsumerState<_AccountFeedSliver> createState() => _AccountFeedSliverState();
+}
+
+class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
+  final _tracks = <String, Track>{};
+  final _collections = <String, YouTubeMusicCollection>{};
+  final _usedContinuations = <String>{};
+  String? _nextPage;
+  Object? _error;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final nextPage = _nextPage;
+    try {
+      final repository = ref.read(youtubeMusicRepositoryProvider);
+      final page = await (widget.mixes
+          ? repository.browseMixes(widget.account, nextPage: nextPage)
+          : repository.browseLibrary(
+              widget.account,
+              widget.category,
+              nextPage: nextPage,
+            ));
+      if (!mounted) return;
+      setState(() {
+        for (final section in page.sections) {
+          for (final track in section.tracks) {
+            _tracks.putIfAbsent(track.id, () => track);
+          }
+          for (final collection in section.collections) {
+            _collections.putIfAbsent(collection.browseId, () => collection);
+          }
+        }
+        if (nextPage != null) _usedContinuations.add(nextPage);
+        _nextPage = _usedContinuations.contains(page.nextPage)
+            ? null
+            : page.nextPage;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = _error;
+    final category = widget.mixes
+        ? YouTubeMusicCategory.playlists
+        : widget.category;
+    final songs = category == YouTubeMusicCategory.songs;
+    final collections = _collections.values
+        .where((item) => item.category == category)
+        .toList();
+    return SliverMainAxisGroup(
+      slivers: [
+        if (songs)
+          YouTubeMusicTrackSliver(
+            tracks: _tracks.values.toList(),
+            showPlayButton: true,
+          )
+        else
+          YouTubeMusicCollectionSliver(
+            collections: collections,
+            account: widget.account,
+          ),
+        if (_loading)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.all(AppSpacing.lg),
+              child: Center(child: CupertinoActivityIndicator()),
+            ),
+          )
+        else if (error is AuthenticationFailure)
+          const SliverToBoxAdapter(
+            child: YouTubeMusicAccountTile(reconnect: true),
+          )
+        else if (error != null)
+          SliverToBoxAdapter(
+            child: EmptyState(
+              icon: CupertinoIcons.exclamationmark_circle,
+              title: 'Could not load YouTube Music',
+              subtitle: youtubeMusicErrorMessage(error),
+              actionLabel: 'Retry',
+              onAction: _load,
+            ),
+          )
+        else if (_nextPage != null)
+          SliverToBoxAdapter(
+            child: CupertinoButton(
+              onPressed: _load,
+              child: const Text('Load More'),
+            ),
+          )
+        else if (songs ? _tracks.isEmpty : collections.isEmpty)
+          SliverToBoxAdapter(
+            child: EmptyState(
+              icon: CupertinoIcons.music_note_2,
+              title: widget.mixes
+                  ? 'No mixes available'
+                  : 'No ${category.label.toLowerCase()} in your YouTube Music library',
+            ),
+          ),
+      ],
+    );
+  }
+}

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
+import '../../../youtube_music/presentation/youtube_music_account_feed_page.dart';
 import '../widgets/album_card.dart';
 import '../widgets/artist_card.dart';
 import '../widgets/empty_state.dart';
@@ -173,6 +174,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                       ],
                     ),
+                    if (widget.initialCategory == null)
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => Navigator.of(context).push(
+                          CupertinoPageRoute<void>(
+                            builder: (_) =>
+                                const YouTubeMusicAccountFeedPage.library(),
+                          ),
+                        ),
+                        child: const Text('YouTube Music Library'),
+                      ),
                     const SizedBox(height: 24),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,

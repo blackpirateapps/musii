@@ -5,10 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/error/failures.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/empty_state.dart';
 import '../../library/presentation/widgets/section_header.dart';
 import '../domain/youtube_music_collection.dart';
+import 'youtube_music_account_feed_page.dart';
+import 'youtube_music_account_tile.dart';
 import 'youtube_music_catalog_widgets.dart';
 
 class YouTubeMusicDiscoverySliver extends ConsumerStatefulWidget {
@@ -116,6 +119,7 @@ class _YouTubeMusicDiscoverySliverState
                   .then<void>((_) {}, onError: (Object _) {});
             },
           ),
+        if (showHome) ..._accountActions(),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(
@@ -162,10 +166,43 @@ class _YouTubeMusicDiscoverySliverState
     );
   }
 
+  List<Widget> _accountActions() {
+    final account = ref.watch(youtubeMusicAccountProvider).value;
+    return [
+      const SliverToBoxAdapter(child: YouTubeMusicAccountTile()),
+      if (account != null)
+        SliverToBoxAdapter(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              CupertinoButton(
+                onPressed: () => Navigator.of(context).push(
+                  CupertinoPageRoute<void>(
+                    builder: (_) => const YouTubeMusicAccountFeedPage.library(),
+                  ),
+                ),
+                child: const Text('Your Library'),
+              ),
+              CupertinoButton(
+                onPressed: () => Navigator.of(context).push(
+                  CupertinoPageRoute<void>(
+                    builder: (_) => const YouTubeMusicAccountFeedPage.mixes(),
+                  ),
+                ),
+                child: const Text('Mixes for You'),
+              ),
+            ],
+          ),
+        ),
+    ];
+  }
+
   List<Widget> _home() {
+    final account = ref.watch(youtubeMusicAccountProvider).value;
     return ref
         .watch(youtubeMusicHomeProvider)
         .when(
+          skipLoadingOnReload: false,
           loading: () => [_progress()],
           error: (error, _) => [
             SliverToBoxAdapter(
@@ -173,10 +210,16 @@ class _YouTubeMusicDiscoverySliverState
                 icon: CupertinoIcons.music_note_2,
                 title: 'Could not load YouTube Music',
                 subtitle: youtubeMusicErrorMessage(error),
-                actionLabel: 'Retry',
-                onAction: () => ref.invalidate(youtubeMusicHomeProvider),
+                actionLabel: error is AuthenticationFailure ? null : 'Retry',
+                onAction: error is AuthenticationFailure
+                    ? null
+                    : () => ref.invalidate(youtubeMusicHomeProvider),
               ),
             ),
+            if (error is AuthenticationFailure)
+              const SliverToBoxAdapter(
+                child: YouTubeMusicAccountTile(reconnect: true),
+              ),
           ],
           data: (sections) {
             final songs = _category == YouTubeMusicCategory.songs;
@@ -205,6 +248,7 @@ class _YouTubeMusicDiscoverySliverState
                   YouTubeMusicTrackSliver(tracks: section.tracks)
                 else
                   YouTubeMusicCollectionSliver(
+                    account: account,
                     collections: section.collections
                         .where((item) => item.category == _category)
                         .toList(),

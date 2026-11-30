@@ -23,6 +23,10 @@ typedef YouTubeCollectionSearchPage = ({
   List<YouTubeMusicCollection> collections,
   String? nextPage,
 });
+typedef YouTubeBrowsePage = ({
+  List<YouTubeHomeShelf> sections,
+  String? nextPage,
+});
 
 class YouTubeMusicClient {
   const YouTubeMusicClient([
@@ -41,19 +45,55 @@ class YouTubeMusicClient {
     return track;
   }
 
-  Future<List<YouTubeHomeShelf>> getHome() async {
-    final response = await _request('getHome', const {});
+  Future<String?> signIn() async {
+    final response = await _request('signIn', const {}, timeout: null);
+    return response['cookie'] as String?;
+  }
+
+  Future<String> getAccountName(String cookie) async {
+    final response = await _request('getAccount', {'cookie': cookie});
+    final name = response['name'];
+    if (name is! String || name.trim().isEmpty) {
+      throw const AuthenticationFailure(
+        'Could not verify the YouTube Music account.',
+      );
+    }
+    return name;
+  }
+
+  Future<List<YouTubeHomeShelf>> getHome({String? cookie}) async {
+    final response = await _request('getHome', {'cookie': ?cookie});
     return _sections(response['sections']);
   }
 
-  Future<({List<YouTubeHomeShelf> sections, String? nextPage})> getCollection(
+  Future<YouTubeBrowsePage> getCollection(
     String browseId, {
+    String? cookie,
     String? nextPage,
-  }) async {
-    final response = await _request('getCollection', {
-      'browseId': browseId,
-      'nextPage': ?nextPage,
-    });
+  }) => _getBrowsePage('getCollection', {
+    'browseId': browseId,
+    'cookie': ?cookie,
+    'nextPage': ?nextPage,
+  });
+
+  Future<YouTubeBrowsePage> getLibrary(
+    YouTubeMusicCategory category,
+    String cookie, {
+    String? nextPage,
+  }) => _getBrowsePage('getLibrary', {
+    'kind': category.name,
+    'cookie': cookie,
+    'nextPage': ?nextPage,
+  });
+
+  Future<YouTubeBrowsePage> getMixes(String cookie, {String? nextPage}) =>
+      _getBrowsePage('getMixes', {'cookie': cookie, 'nextPage': ?nextPage});
+
+  Future<YouTubeBrowsePage> _getBrowsePage(
+    String method,
+    Map<String, String> arguments,
+  ) async {
+    final response = await _request(method, arguments);
     return (
       sections: _sections(response['sections']),
       nextPage: response['nextPage'] as String?,
@@ -188,20 +228,31 @@ class YouTubeMusicClient {
 
   Future<Map<String, Object?>> _request(
     String method,
-    Map<String, String> arguments,
-  ) async {
+    Map<String, String> arguments, {
+    Duration? timeout = const Duration(seconds: 30),
+  }) async {
     try {
-      final response = await _channel
-          .invokeMapMethod<String, Object?>(method, arguments)
-          .timeout(const Duration(seconds: 30));
+      final pending = _channel.invokeMapMethod<String, Object?>(
+        method,
+        arguments,
+      );
+      final response = await (timeout == null
+          ? pending
+          : pending.timeout(timeout));
       if (response != null) return response;
-      throw const PlaybackFailure('YouTube Music returned no track data.');
+      throw const PlaybackFailure('YouTube Music returned no data.');
     } on MissingPluginException {
-      throw const PlaybackFailure('YouTube Music playback requires Android.');
+      throw const PlaybackFailure('YouTube Music requires Android.');
     } on TimeoutException {
       throw const NetworkFailure('YouTube Music timed out. Try again.');
     } on PlatformException catch (error) {
       throw switch (error.code) {
+        'sign_in' => const AuthenticationFailure(
+          'Could not complete Google sign-in. Try again.',
+        ),
+        'authentication' => const AuthenticationFailure(
+          'Sign in again to access your YouTube Music account.',
+        ),
         'unavailable' => const PlaybackFailure(
           'This YouTube track is unavailable for playback.',
         ),

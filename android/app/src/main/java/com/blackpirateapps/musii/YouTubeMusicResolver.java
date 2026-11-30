@@ -86,6 +86,9 @@ final class YouTubeMusicResolver {
             HttpURLConnection connection = (HttpURLConnection) URI.create(request.url())
                 .toURL().openConnection();
             try {
+                if (request.headers().containsKey("Authorization")) {
+                    connection.setInstanceFollowRedirects(false);
+                }
                 connection.setConnectTimeout(8000);
                 connection.setReadTimeout(10000);
                 connection.setRequestMethod(request.httpMethod());

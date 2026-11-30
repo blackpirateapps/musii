@@ -9,10 +9,12 @@ import 'package:mocktail/mocktail.dart';
 import 'package:musii/core/database/app_database.dart';
 import 'package:musii/core/result/result.dart';
 import 'package:musii/core/services/connectivity_service.dart';
+import 'package:musii/core/storage/secure_credential_store.dart';
 import 'package:musii/features/cache/domain/entities/cache_entry.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/playback/data/repositories/playback_repository_impl.dart';
 import 'package:musii/features/recently_played/data/repositories/recently_played_repository_impl.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_link.dart';
@@ -58,7 +60,11 @@ void main() {
       addTearDown(database.close);
 
       const client = YouTubeMusicClient(channel);
-      final repository = YouTubeMusicRepository(database, client);
+      final repository = YouTubeMusicRepository(
+        database,
+        client,
+        YouTubeMusicAccountRepository(InMemoryCredentialStore(), client),
+      );
       final lateStream = Completer<Map<String, String>>();
       final resolving = Completer<void>();
       var resolves = 0;

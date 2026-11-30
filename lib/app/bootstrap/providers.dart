@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -5,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../../core/database/app_database.dart';
 import '../../core/filesystem/app_file_system.dart';
 import '../../core/services/connectivity_service.dart';
+import '../../core/storage/secure_credential_store.dart';
 import '../../features/authentication/data/repositories/google_auth_repository.dart';
 import '../../features/authentication/domain/entities/auth_user.dart';
 import '../../features/cache/data/repositories/cache_repository_impl.dart';
@@ -32,8 +35,10 @@ import '../../features/search/data/repositories/search_repository_impl.dart';
 import '../../features/settings/data/repositories/settings_repository_impl.dart';
 import '../../features/settings/domain/entities/app_theme_mode.dart';
 import '../../features/last_fm/presentation/providers/last_fm_providers.dart';
+import '../../features/youtube_music/data/youtube_music_account_repository.dart';
 import '../../features/youtube_music/data/youtube_music_client.dart';
 import '../../features/youtube_music/data/youtube_music_repository.dart';
+import '../../features/youtube_music/domain/youtube_music_account.dart';
 
 // Database & File System
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
@@ -203,16 +208,73 @@ final youtubeMusicClientProvider = Provider<YouTubeMusicClient>((ref) {
   return const YouTubeMusicClient();
 });
 
+final youtubeMusicAccountRepositoryProvider =
+    Provider<YouTubeMusicAccountRepository>((ref) {
+      return YouTubeMusicAccountRepository(
+        Platform.isAndroid
+            ? ref.watch(secureCredentialStoreProvider)
+            : InMemoryCredentialStore(),
+        ref.watch(youtubeMusicClientProvider),
+      );
+    });
+
+final youtubeMusicAccountProvider =
+    AsyncNotifierProvider<YouTubeMusicAccountNotifier, YouTubeMusicAccount?>(
+      YouTubeMusicAccountNotifier.new,
+      retry: (_, _) => null,
+    );
+
+class YouTubeMusicAccountNotifier extends AsyncNotifier<YouTubeMusicAccount?> {
+  bool _busy = false;
+
+  @override
+  Future<YouTubeMusicAccount?> build() =>
+      ref.watch(youtubeMusicAccountRepositoryProvider).restore();
+
+  Future<void> signIn() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      final account = await ref
+          .read(youtubeMusicAccountRepositoryProvider)
+          .signIn();
+      if (ref.mounted && account != null) state = AsyncData(account);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> signOut() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await ref.read(youtubeMusicAccountRepositoryProvider).signOut();
+      if (ref.mounted) state = const AsyncData(null);
+    } finally {
+      _busy = false;
+    }
+  }
+}
+
 final youtubeMusicRepositoryProvider = Provider<YouTubeMusicRepository>((ref) {
   return YouTubeMusicRepository(
     ref.watch(appDatabaseProvider),
     ref.watch(youtubeMusicClientProvider),
+    ref.watch(youtubeMusicAccountRepositoryProvider),
   );
 });
 
-final youtubeMusicHomeProvider = FutureProvider<List<YouTubeMusicSection>>((ref) {
-  return ref.watch(youtubeMusicRepositoryProvider).browseHome();
-});
+final youtubeMusicHomeProvider = FutureProvider<List<YouTubeMusicSection>>((
+  ref,
+) {
+  final account = ref.watch(
+    youtubeMusicAccountProvider.select((state) => state.value),
+  );
+  final repository = ref.watch(youtubeMusicRepositoryProvider);
+  return account == null
+      ? repository.browseHome()
+      : repository.browseHome(account: account);
+}, retry: (_, _) => null);
 
 final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
   final cache = ref.watch(cacheRepositoryProvider);

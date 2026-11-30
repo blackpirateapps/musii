@@ -11,6 +11,7 @@ import '../../library/presentation/widgets/section_header.dart';
 import '../../library/presentation/widgets/song_row.dart';
 import '../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../data/youtube_music_repository.dart';
+import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
 
 String youtubeMusicErrorMessage(Object error) => error is AppFailure
@@ -115,9 +116,14 @@ class _YouTubeMusicTrackSliverState
 }
 
 class YouTubeMusicCollectionSliver extends StatelessWidget {
-  const YouTubeMusicCollectionSliver({super.key, required this.collections});
+  const YouTubeMusicCollectionSliver({
+    super.key,
+    required this.collections,
+    this.account,
+  });
 
   final List<YouTubeMusicCollection> collections;
+  final YouTubeMusicAccount? account;
 
   @override
   Widget build(BuildContext context) {
@@ -141,8 +147,10 @@ class YouTubeMusicCollectionSliver extends StatelessWidget {
           trailing: const CupertinoListTileChevron(),
           onTap: () => Navigator.of(context).push(
             CupertinoPageRoute<void>(
-              builder: (_) =>
-                  _YouTubeMusicCollectionPage(collection: collection),
+              builder: (_) => _YouTubeMusicCollectionPage(
+                collection: collection,
+                account: account,
+              ),
             ),
           ),
         );
@@ -152,9 +160,13 @@ class YouTubeMusicCollectionSliver extends StatelessWidget {
 }
 
 class _YouTubeMusicCollectionPage extends ConsumerStatefulWidget {
-  const _YouTubeMusicCollectionPage({required this.collection});
+  const _YouTubeMusicCollectionPage({
+    required this.collection,
+    required this.account,
+  });
 
   final YouTubeMusicCollection collection;
+  final YouTubeMusicAccount? account;
 
   @override
   ConsumerState<_YouTubeMusicCollectionPage> createState() =>
@@ -183,7 +195,11 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     try {
       final page = await ref
           .read(youtubeMusicRepositoryProvider)
-          .browseCollection(widget.collection.browseId, nextPage: continuation);
+          .browseCollection(
+            widget.collection.browseId,
+            nextPage: continuation,
+            account: widget.account,
+          );
       if (!mounted) return;
       setState(() {
         _sections = [..._sections, ...page.sections];
@@ -201,6 +217,19 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
 
   @override
   Widget build(BuildContext context) {
+    final account = widget.account;
+    if (account != null &&
+        !identical(ref.watch(youtubeMusicAccountProvider).value, account)) {
+      return const CupertinoPageScaffold(
+        navigationBar: CupertinoNavigationBar(middle: Text('YouTube Music')),
+        child: SafeArea(
+          child: EmptyState(
+            icon: CupertinoIcons.person_crop_circle,
+            title: 'The YouTube Music account changed',
+          ),
+        ),
+      );
+    }
     final collection = widget.collection;
     final artist = collection.category == YouTubeMusicCategory.artists;
     final error = _error;
@@ -248,6 +277,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                 if (section.collections.isNotEmpty)
                   YouTubeMusicCollectionSliver(
                     collections: section.collections,
+                    account: account,
                   ),
               ]
             else

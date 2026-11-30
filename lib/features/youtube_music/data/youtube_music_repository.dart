@@ -5,8 +5,10 @@ import '../../../core/error/failures.dart';
 import '../../../core/result/result.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../metadata/domain/services/metadata_normalization_service.dart';
+import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
 import '../domain/youtube_music_link.dart';
+import 'youtube_music_account_repository.dart';
 import 'youtube_music_client.dart';
 
 typedef YouTubeMusicSection = ({
@@ -15,26 +17,62 @@ typedef YouTubeMusicSection = ({
   List<YouTubeMusicCollection> collections,
 });
 typedef YouTubeMusicSearchPage = ({List<Track> tracks, String? nextPage});
+typedef YouTubeMusicBrowsePage = ({
+  List<YouTubeMusicSection> sections,
+  String? nextPage,
+});
 
 class YouTubeMusicRepository {
-  const YouTubeMusicRepository(this._database, this._client);
+  const YouTubeMusicRepository(this._database, this._client, this._accounts);
 
   final AppDatabase _database;
   final YouTubeMusicClient _client;
+  final YouTubeMusicAccountRepository _accounts;
 
-  Future<List<YouTubeMusicSection>> browseHome() async {
-    final shelves = await _client.getHome();
+  Future<List<YouTubeMusicSection>> browseHome({
+    YouTubeMusicAccount? account,
+  }) async {
+    final shelves = await _client.getHome(
+      cookie: account == null ? null : _accounts.cookieFor(account),
+    );
     return shelves.map(_toSection).toList();
   }
 
-  Future<({List<YouTubeMusicSection> sections, String? nextPage})>
-  browseCollection(String browseId, {String? nextPage}) async {
-    final page = await _client.getCollection(browseId, nextPage: nextPage);
-    return (
-      sections: page.sections.map(_toSection).toList(),
-      nextPage: page.nextPage,
-    );
-  }
+  Future<YouTubeMusicBrowsePage> browseCollection(
+    String browseId, {
+    String? nextPage,
+    YouTubeMusicAccount? account,
+  }) async => _toPage(
+    await _client.getCollection(
+      browseId,
+      cookie: account == null ? null : _accounts.cookieFor(account),
+      nextPage: nextPage,
+    ),
+  );
+
+  Future<YouTubeMusicBrowsePage> browseLibrary(
+    YouTubeMusicAccount account,
+    YouTubeMusicCategory category, {
+    String? nextPage,
+  }) async => _toPage(
+    await _client.getLibrary(
+      category,
+      _accounts.cookieFor(account),
+      nextPage: nextPage,
+    ),
+  );
+
+  Future<YouTubeMusicBrowsePage> browseMixes(
+    YouTubeMusicAccount account, {
+    String? nextPage,
+  }) async => _toPage(
+    await _client.getMixes(_accounts.cookieFor(account), nextPage: nextPage),
+  );
+
+  YouTubeMusicBrowsePage _toPage(YouTubeBrowsePage page) => (
+    sections: page.sections.map(_toSection).toList(),
+    nextPage: page.nextPage,
+  );
 
   Future<YouTubeCollectionSearchPage> searchCollections(
     String query,

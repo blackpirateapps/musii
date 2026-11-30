@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -11,7 +12,9 @@ import 'package:musii/features/library/presentation/pages/home_page.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
+import 'package:musii/features/youtube_music/domain/youtube_music_account.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
 
 class _Catalog extends Mock implements YouTubeMusicRepository {}
@@ -45,7 +48,10 @@ void main() {
   late _Catalog catalog;
   late _Playback playback;
 
-  setUpAll(() => registerFallbackValue(_first));
+  setUpAll(() {
+    registerFallbackValue(_first);
+    registerFallbackValue(const YouTubeMusicAccount('Fallback'));
+  });
 
   setUp(() {
     catalog = _Catalog();
@@ -69,8 +75,12 @@ void main() {
     ).thenAnswer((_) async {});
   });
 
-  Widget home({AuthUser? user}) => ProviderScope(
+  Widget home({
+    AuthUser? user,
+    YouTubeMusicClient client = const YouTubeMusicClient(),
+  }) => ProviderScope(
     overrides: [
+      youtubeMusicClientProvider.overrideWithValue(client),
       youtubeMusicRepositoryProvider.overrideWithValue(catalog),
       playbackRepositoryProvider.overrideWithValue(playback),
       playerStateProvider.overrideWith(
@@ -86,6 +96,146 @@ void main() {
     ],
     child: const CupertinoApp(home: HomePage()),
   );
+
+  testWidgets('YouTube sign-in opens the account library and plays a mix', (
+    tester,
+  ) async {
+    const channel = MethodChannel('test/youtube_account');
+    const mix = (
+      browseId: 'VLRDAMVMdQw4w9WgXcQ',
+      category: YouTubeMusicCategory.playlists,
+      title: 'My Supermix',
+      subtitle: null,
+      artworkUrl: null,
+    );
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => switch (call.method) {
+        'signIn' => {'cookie': 'SAPISID=fixture'},
+        'getAccount' => {'name': 'YouTube listener'},
+        _ => throw StateError('Unexpected YouTube Music call ${call.method}'),
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    when(
+      () => catalog.browseHome(
+        account: any(named: 'account', that: isA<YouTubeMusicAccount>()),
+      ),
+    ).thenAnswer(
+      (_) async => [
+        (title: 'Made for you', tracks: [_first], collections: [mix]),
+      ],
+    );
+    when(() => catalog.browseLibrary(any(), YouTubeMusicCategory.songs))
+        .thenAnswer(
+          (_) async => (
+            sections: [
+              (
+                title: '',
+                tracks: [_first],
+                collections: <YouTubeMusicCollection>[],
+              ),
+            ],
+            nextPage: 'more-songs',
+          ),
+        );
+    when(
+      () => catalog.browseLibrary(
+        any(),
+        YouTubeMusicCategory.songs,
+        nextPage: 'more-songs',
+      ),
+    ).thenAnswer(
+      (_) async => (
+        sections: [
+          (
+            title: '',
+            tracks: [_first, _second],
+            collections: <YouTubeMusicCollection>[],
+          ),
+        ],
+        nextPage: null,
+      ),
+    );
+    when(() => catalog.browseLibrary(any(), YouTubeMusicCategory.playlists))
+        .thenAnswer(
+          (_) async => (
+            sections: [
+              (title: '', tracks: <Track>[], collections: [_playlist]),
+            ],
+            nextPage: null,
+          ),
+        );
+    when(() => catalog.browseMixes(any())).thenAnswer(
+      (_) async => (
+        sections: [
+          (title: '', tracks: <Track>[], collections: [mix]),
+        ],
+        nextPage: null,
+      ),
+    );
+    when(
+      () => catalog.browseCollection(
+        mix.browseId,
+        account: any(named: 'account'),
+      ),
+    ).thenAnswer(
+      (_) async => (
+        sections: [
+          (
+            title: '',
+            tracks: [_second],
+            collections: <YouTubeMusicCollection>[],
+          ),
+        ],
+        nextPage: null,
+      ),
+    );
+
+    await tester.pumpWidget(home(client: const YouTubeMusicClient(channel)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign In to YouTube Music'));
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube listener'), findsOneWidget);
+    expect(find.text('Made for you'), findsOneWidget);
+
+    await tester.tap(find.text('Your Library'));
+    await tester.pumpAndSettle();
+    expect(find.text('First song'), findsOneWidget);
+    await tester.tap(find.text('Load More'));
+    await tester.pumpAndSettle();
+    expect(find.text('First song'), findsOneWidget);
+    expect(find.text('Second song'), findsOneWidget);
+    await tester.tap(find.text('Playlists'));
+    await tester.pumpAndSettle();
+    expect(find.text(_playlist.title), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mixes for You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(mix.title));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Second song'));
+    await tester.tap(find.text('Second song'));
+    await tester.pumpAndSettle();
+    verify(() => playback.playTrack(_second, queue: [_second], queueIndex: 0))
+        .called(1);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('YouTube listener'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign Out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your Library'), findsNothing);
+    expect(find.text('Sign In to YouTube Music'), findsOneWidget);
+    expect(find.text('Made for you'), findsNothing);
+    expect(find.text('Quick picks'), findsOneWidget);
+  });
 
   testWidgets(
     'signed-out Home shows YouTube Music and plays a recommendation',
