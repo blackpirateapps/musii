@@ -97,9 +97,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
   @override
   Widget build(BuildContext context) {
     // Selective watches: only rebuild when these specific fields change
-    final track = ref.watch(
-      playerStateProvider.select((s) => s.value?.currentTrack),
-    );
+    final track = ref.watch(currentTrackDetailsProvider).track;
     final isPlaying = ref.watch(
       playerStateProvider.select((s) => s.value?.isPlaying ?? false),
     );

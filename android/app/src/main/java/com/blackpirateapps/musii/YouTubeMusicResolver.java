@@ -50,17 +50,31 @@ final class YouTubeMusicResolver {
             .orElse(null);
     }
 
-    String resolveAudio(String videoId) throws IOException, ExtractionException {
-        return open(videoId).getAudioStreams().stream()
+    Map<String, Object> resolveAudio(String videoId) throws IOException, ExtractionException {
+        AudioStream stream = open(videoId).getAudioStreams().stream()
             .filter(AudioStream::isUrl)
-            .filter(stream -> stream.getContent().startsWith("https://"))
-            .filter(stream -> stream.getFormat() == MediaFormat.M4A
-                || stream.getFormat() == MediaFormat.WEBMA)
+            .filter(audio -> audio.getContent().startsWith("https://"))
+            .filter(audio -> audio.getFormat() == MediaFormat.M4A
+                || audio.getFormat() == MediaFormat.WEBMA)
             .max(Comparator
                 .comparingInt(YouTubeMusicResolver::audioTrackPriority)
                 .thenComparingInt(AudioStream::getAverageBitrate))
-            .map(AudioStream::getContent)
             .orElseThrow(() -> new ContentNotAvailableException("No supported audio stream"));
+        Map<String, Object> result = new HashMap<>();
+        result.put("url", stream.getContent());
+        result.put("format", stream.getFormat().getSuffix());
+        int bitrate = stream.getBitrate();
+        if (bitrate <= 0 && stream.getAverageBitrate() > 0) {
+            bitrate = stream.getAverageBitrate() * 1000;
+        }
+        if (bitrate > 0) result.put("bitrate", bitrate);
+        var itag = stream.getItagItem();
+        if (itag != null) {
+            if (itag.getSampleRate() > 0) result.put("sampleRate", itag.getSampleRate());
+            if (itag.getAudioChannels() > 0) result.put("channels", itag.getAudioChannels());
+            if (itag.getContentLength() > 0) result.put("fileSize", itag.getContentLength());
+        }
+        return result;
     }
 
     private static int audioTrackPriority(AudioStream stream) {

@@ -119,6 +119,9 @@ class YouTubeMusicRepository {
           final duration = track.durationMs == 0
               ? const Value<int>.absent()
               : Value(track.durationMs);
+          final album = track.albumName == null
+              ? const Value<String?>.absent()
+              : Value(track.albumName);
           final artwork = track.artworkUrl == null
               ? const Value<String?>.absent()
               : Value(track.artworkUrl);
@@ -131,6 +134,7 @@ class YouTubeMusicRepository {
               title: track.title,
               normalizedTitle: track.normalizedTitle,
               artistName: artist,
+              albumName: album,
               durationMs: duration,
               artworkUrl: artwork,
               createdAt: now,
@@ -141,6 +145,7 @@ class YouTubeMusicRepository {
                 title: Value(track.title),
                 normalizedTitle: Value(track.normalizedTitle),
                 artistName: artist,
+                albumName: album,
                 durationMs: duration,
                 artworkUrl: artwork,
                 updatedAt: Value(now),
@@ -161,6 +166,7 @@ class YouTubeMusicRepository {
     title: details.title,
     normalizedTitle: MetadataNormalizationService.searchKey(details.title),
     artistName: details.artist,
+    albumName: details.albumName,
     durationMs: details.durationMs,
     artworkUrl: details.artworkUrl,
   );

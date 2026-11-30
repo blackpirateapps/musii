@@ -160,31 +160,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       return;
     }
 
-    final lastSession = await ref
-        .read(musicLibraryRepositoryProvider)
-        .getLastSyncSession();
-    final savedFolder = syncProgress.rootFolderId ?? lastSession?.rootFolderId;
+    final library = ref.read(musicLibraryRepositoryProvider);
+    final savedSource = await ref.read(savedMusicSourceProvider.future);
+    if (!context.mounted) return;
+    final savedFolder =
+        savedSource?.rootFolderId ??
+        syncProgress.rootFolderId ??
+        (await library.getLastSyncSession())?.rootFolderId;
+    if (!context.mounted) return;
 
-    if (savedFolder == null) {
-      if (context.mounted) {
-        Navigator.of(context).push(
-          CupertinoPageRoute(builder: (_) => const DriveFolderPickerPage()),
-        );
-      }
+    if (ref.read(syncProgressProvider).value?.isBusy ?? false) {
+      showSyncProgressSheet(context);
       return;
     }
 
-    // Show progress sheet immediately
-    if (context.mounted) {
-      showSyncProgressSheet(context);
+    if (savedFolder == null) {
+      Navigator.of(
+        context,
+      ).push(CupertinoPageRoute(builder: (_) => const DriveFolderPickerPage()));
+      return;
     }
 
-    // Trigger sync using the saved folder
-    unawaited(
-      ref
-          .read(musicLibraryRepositoryProvider)
-          .syncFromSavedFolder(forceSync: forceSync),
-    );
+    showSyncProgressSheet(context);
+    unawaited(library.syncFromSavedFolder(forceSync: forceSync));
   }
 
   void _triggerForceSync(BuildContext context, WidgetRef ref) {
@@ -295,6 +293,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Widget build(BuildContext context) {
     final userAsync = ref.watch(currentUserProvider);
     final user = userAsync.value;
+    final syncPhase = user == null
+        ? SyncPhase.idle
+        : ref.watch(
+                syncProgressProvider.select(
+                  (progress) => progress.value?.phase,
+                ),
+              ) ??
+              SyncPhase.idle;
+    final sync = SyncProgress(phase: syncPhase);
     final cacheSizeAsync = ref.watch(cacheSizeProvider);
     final cacheSize = cacheSizeAsync.value ?? 0;
     final lastFmAccount = ref.watch(lastFmAccountProvider).value;
@@ -353,8 +360,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         CupertinoIcons.arrow_2_circlepath,
                         size: 24,
                       ),
-                      title: const Text('Sync Library Now'),
-                      subtitle: const Text('Scan for new and changed tracks'),
+                      title: Text(sync.syncActionLabel),
+                      subtitle: Text(
+                        sync.isBusy
+                            ? syncPhase.displayMessage
+                            : 'Scan for new and changed tracks',
+                      ),
+                      trailing: sync.isBusy
+                          ? const CupertinoActivityIndicator()
+                          : null,
                       onTap: () => _triggerSync(context, ref),
                     ),
                     CupertinoListTile(

@@ -296,6 +296,11 @@ class AccountInfoSheet extends ConsumerWidget {
                   if (user != null) ...[
                     CupertinoButton.filled(
                       onPressed: () {
+                        final progress = ref.read(syncProgressProvider).value;
+                        if (progress?.isBusy ?? false) {
+                          showSyncProgressSheet(context);
+                          return;
+                        }
                         Navigator.pop(context);
                         if (savedFolderId == null) {
                           Navigator.of(context).push(
@@ -312,7 +317,7 @@ class AccountInfoSheet extends ConsumerWidget {
                           );
                         }
                       },
-                      child: const Text('Sync Library Now'),
+                      child: Text(syncProgress.syncActionLabel),
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     CupertinoButton(

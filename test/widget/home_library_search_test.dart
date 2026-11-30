@@ -1,21 +1,30 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/constants/app_constants.dart';
 import 'package:musii/core/database/app_database.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/library/domain/entities/sync_progress.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
 import 'package:musii/features/library/presentation/pages/library_page.dart';
 import 'package:musii/features/library/presentation/widgets/section_header.dart';
 import 'package:musii/features/library/presentation/widgets/song_row.dart';
+import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playlists/domain/entities/playlist.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
 import 'package:musii/features/settings/presentation/pages/settings_page.dart';
+
+class _MusicLibrary extends Mock implements MusicLibraryRepository {}
+
+class _Playback extends Mock implements PlaybackRepository {}
 
 void main() {
   const sampleTrack = Track(
@@ -137,13 +146,16 @@ void main() {
           tester.view.resetDevicePixelRatio();
         });
 
-        final db = AppDatabase(NativeDatabase.memory());
-        addTearDown(db.close);
+        final library = _MusicLibrary();
+        final progress = StreamController<SyncProgress>();
+        addTearDown(progress.close);
 
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
-              appDatabaseProvider.overrideWithValue(db),
+              musicLibraryRepositoryProvider.overrideWithValue(library),
+              syncProgressProvider.overrideWith((ref) => progress.stream),
+              savedMusicSourceProvider.overrideWith((ref) async => null),
               playerStateProvider.overrideWith(
                 (ref) => Stream.value(const PlayerStateSnapshot()),
               ),
@@ -184,6 +196,20 @@ void main() {
         expect(find.text('Total Songs'), findsOneWidget);
         expect(find.text('Total Albums'), findsOneWidget);
         expect(find.text('Total Artists'), findsOneWidget);
+        expect(find.text('Sync Library Now'), findsOneWidget);
+
+        progress.add(
+          const SyncProgress(
+            phase: SyncPhase.extractingMetadata,
+            filesDiscovered: 7,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Syncing Library…'));
+        await tester.pumpAndSettle();
+        expect(find.text('Files Discovered'), findsOneWidget);
+        expect(find.text('7'), findsOneWidget);
+        verifyNever(() => library.syncFromSavedFolder());
       },
     );
 
@@ -305,6 +331,74 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       },
     );
+
+    testWidgets('filter and sort songs before building the playback queue', (
+      tester,
+    ) async {
+      final playback = _Playback();
+      final second = sampleTrack.copyWith(
+        id: 'second',
+        title: 'Wonder',
+        normalizedTitle: 'wonder',
+      );
+      final third = sampleTrack.copyWith(
+        id: 'third',
+        title: 'Dream',
+        albumName: 'Other album',
+      );
+      when(
+        () => playback.playTrack(
+          second,
+          queue: [second, sampleTrack],
+          queueIndex: 0,
+        ),
+      ).thenAnswer((_) async {});
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            playerStateProvider.overrideWith(
+              (ref) => Stream.value(const PlayerStateSnapshot()),
+            ),
+            playbackRepositoryProvider.overrideWithValue(playback),
+            allAlbumsProvider.overrideWith((ref) => Stream.value([])),
+            allArtistsProvider.overrideWith((ref) => Stream.value([])),
+            allTracksProvider(
+              null,
+            ).overrideWith((ref) => Stream.value([sampleTrack, second, third])),
+            playlistsProvider.overrideWith((ref) => Stream.value([])),
+          ],
+          child: const CupertinoApp(
+            home: LibraryPage(initialCategory: LibraryCategory.songs),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(CupertinoSearchTextField),
+        'ride on time',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Dream'), findsNothing);
+      await tester.tap(find.text('Sort'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Z–A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wonder'));
+      verify(
+        () => playback.playTrack(
+          second,
+          queue: [second, sampleTrack],
+          queueIndex: 0,
+        ),
+      ).called(1);
+
+      await tester.enterText(
+        find.byType(CupertinoSearchTextField),
+        'no matching album',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No matching items'), findsOneWidget);
+    });
   });
 
   group('SearchPage', () {
@@ -335,6 +429,54 @@ void main() {
   });
 
   group('SettingsPage', () {
+    testWidgets('active Drive sync opens live stats from Settings', (
+      tester,
+    ) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final library = _MusicLibrary();
+      final progress = StreamController<SyncProgress>();
+      addTearDown(progress.close);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            currentUserProvider.overrideWith((ref) => Stream.value(testUser)),
+            cacheSizeProvider.overrideWith((ref) => Stream.value(0)),
+            lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
+            musicLibraryRepositoryProvider.overrideWithValue(library),
+            syncProgressProvider.overrideWith((ref) => progress.stream),
+          ],
+          child: const CupertinoApp(home: SettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Sync Library Now'), findsOneWidget);
+
+      progress.add(
+        const SyncProgress(phase: SyncPhase.scanning, filesDiscovered: 13),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final sync = find.text('Syncing Library…');
+      await tester.ensureVisible(sync);
+      await tester.tap(sync);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Files Discovered'), findsOneWidget);
+      expect(find.text('13'), findsOneWidget);
+      verifyNever(() => library.syncFromSavedFolder());
+
+      progress.add(
+        const SyncProgress(phase: SyncPhase.complete, filesDiscovered: 13),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Library Synced'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sync Library Now'), findsOneWidget);
+    });
+
     testWidgets(
       'renders Playback, Storage & Cache, Google Drive, and About Cupertino sections',
       (tester) async {

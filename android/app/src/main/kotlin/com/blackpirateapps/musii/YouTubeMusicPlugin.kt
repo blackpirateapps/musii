@@ -61,7 +61,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
             val reply = runCatching {
                 when (call.method) {
                     "getTrack" -> resolver.getTrack(videoId!!)
-                    "resolveAudio" -> mapOf("url" to resolver.resolveAudio(videoId!!))
+                    "resolveAudio" -> resolver.resolveAudio(videoId!!)
                     "getHome" -> catalog.getHome(session)
                     "getLyrics" -> catalog.getLyrics(videoId!!)
                     "getAccount" -> catalog.getAccount(session!!)

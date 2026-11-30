@@ -417,12 +417,22 @@ class MusiiAudioHandler extends BaseAudioHandler
       await _player.pause();
       if (currentGen != _loadGeneration) return;
 
+      var loadedTrack = targetTrack;
       if (videoId != null) {
         final stream = await _youtubeMusic.resolveAudio(videoId);
         if (currentGen != _loadGeneration) return;
-        await _player.setUrl(stream.toString(), initialPosition: position);
+        await _player.setUrl(stream.uri.toString(), initialPosition: position);
+        loadedTrack = targetTrack.copyWith(
+          format: stream.format,
+          bitrate: stream.bitrate,
+          sampleRate: stream.sampleRate,
+          channels: stream.channels,
+          fileSize: stream.fileSize,
+        );
       } else {
-        final fileResult = await _cacheRepository.getOrDownloadTrack(targetTrack);
+        final fileResult = await _cacheRepository.getOrDownloadTrack(
+          targetTrack,
+        );
         if (currentGen != _loadGeneration) return;
         if (fileResult.isFailure) {
           _publishLoadFailure();
@@ -440,6 +450,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       _loadingTrackId = null;
       _emitSnapshot(
         _snapshot.copyWith(
+          currentTrack: loadedTrack,
           isLoadingTrack: false,
           isBuffering: _player.processingState == ProcessingState.buffering,
           duration: _player.duration,

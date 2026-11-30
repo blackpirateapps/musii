@@ -201,8 +201,24 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
             account: widget.account,
           );
       if (!mounted) return;
+      final collection = widget.collection;
+      final sections = collection.category == YouTubeMusicCategory.albums
+          ? page.sections.map(
+              (section) => (
+                title: section.title,
+                collections: section.collections,
+                tracks: [
+                  for (final track in section.tracks)
+                    if (track.albumName == null)
+                      track.copyWith(albumName: collection.title)
+                    else
+                      track,
+                ],
+              ),
+            )
+          : page.sections;
       setState(() {
-        _sections = [..._sections, ...page.sections];
+        _sections = [..._sections, ...sections];
         _nextPage = page.nextPage == continuation ? null : page.nextPage;
         _loading = false;
       });

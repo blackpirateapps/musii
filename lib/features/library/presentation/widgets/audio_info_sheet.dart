@@ -1,5 +1,7 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../domain/entities/music_entities.dart';
 
@@ -10,7 +12,7 @@ void showAudioInfoSheet(BuildContext context, Track track) {
   );
 }
 
-class AudioInfoSheet extends StatelessWidget {
+class AudioInfoSheet extends ConsumerWidget {
   final Track track;
 
   const AudioInfoSheet({super.key, required this.track});
@@ -31,7 +33,14 @@ class AudioInfoSheet extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isYouTube = this.track.youtubeVideoId != null;
+    final playingTrack = isYouTube
+        ? ref.watch(currentTrackDetailsProvider).track
+        : null;
+    final track = playingTrack != null && playingTrack.id == this.track.id
+        ? playingTrack
+        : this.track;
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     final items = <MapEntry<String, String>>[];
 
@@ -55,9 +64,14 @@ class AudioInfoSheet extends StatelessWidget {
       items.add(MapEntry('Channels', _formatChannels(track.channels)));
     }
     if (track.fileSize > 0) {
-      items.add(MapEntry('File Size', _formatFileSize(track.fileSize)));
+      items.add(
+        MapEntry(
+          isYouTube ? 'Stream Size' : 'File Size',
+          _formatFileSize(track.fileSize),
+        ),
+      );
     }
-    items.add(const MapEntry('Source', 'Google Drive'));
+    items.add(MapEntry('Source', isYouTube ? 'YouTube Music' : 'Google Drive'));
     items.add(MapEntry('Title', track.title));
     if (track.artistName != null) {
       items.add(MapEntry('Artist', track.artistName!));
@@ -81,75 +95,86 @@ class AudioInfoSheet extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? CupertinoColors.systemGrey
-                      : CupertinoColors.systemGrey4,
-                  borderRadius: BorderRadius.circular(2.5),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? CupertinoColors.systemGrey
+                        : CupertinoColors.systemGrey4,
+                    borderRadius: BorderRadius.circular(2.5),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              'Audio Technical Information',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: isDark ? CupertinoColors.white : CupertinoColors.black,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            CupertinoListSection.insetGrouped(
-              margin: EdgeInsets.zero,
-              children: items.map((entry) {
-                return CupertinoListTile(
-                  title: Text(
-                    entry.key,
-                    style: TextStyle(
-                      fontSize: 15,
-                      color: isDark
-                          ? CupertinoColors.systemGrey
-                          : CupertinoColors.secondaryLabel,
-                    ),
-                  ),
-                  trailing: Text(
-                    entry.value,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: isDark
-                          ? CupertinoColors.white
-                          : CupertinoColors.black,
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            CupertinoButton(
-              color: isDark
-                  ? CupertinoColors.white.withOpacity(0.1)
-                  : CupertinoColors.systemGrey6,
-              borderRadius: BorderRadius.circular(AppRadii.card),
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'Done',
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'Audio Technical Information',
+                textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontWeight: FontWeight.w600,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
                   color: isDark ? CupertinoColors.white : CupertinoColors.black,
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: AppSpacing.lg),
+              CupertinoListSection.insetGrouped(
+                margin: EdgeInsets.zero,
+                children: items.map((entry) {
+                  return CupertinoListTile(
+                    title: Text(
+                      entry.key,
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: isDark
+                            ? CupertinoColors.systemGrey
+                            : CupertinoColors.secondaryLabel,
+                      ),
+                    ),
+                    trailing: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * 0.48,
+                      ),
+                      child: Text(
+                        entry.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? CupertinoColors.white
+                              : CupertinoColors.black,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              CupertinoButton(
+                color: isDark
+                    ? CupertinoColors.white.withOpacity(0.1)
+                    : CupertinoColors.systemGrey6,
+                borderRadius: BorderRadius.circular(AppRadii.card),
+                onPressed: () => Navigator.pop(context),
+                child: Text(
+                  'Done',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isDark
+                        ? CupertinoColors.white
+                        : CupertinoColors.black,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

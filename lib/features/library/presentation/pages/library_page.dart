@@ -3,18 +3,35 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../playlists/domain/entities/playlist.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
 import '../../../youtube_music/presentation/youtube_music_account_feed_page.dart';
+import '../../domain/entities/music_entities.dart';
 import '../widgets/album_card.dart';
 import '../widgets/artist_card.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/library_list_controls.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/song_row.dart';
 import '../widgets/track_overflow_sheet.dart';
 import 'album_detail_page.dart';
 import 'artist_detail_page.dart';
 
-enum LibraryCategory { albums, artists, songs, playlists }
+enum LibraryCategory {
+  albums('Albums', [LibrarySort.artist, LibrarySort.releaseYear]),
+  artists('Artists', [LibrarySort.mostSongs]),
+  songs('Songs', [
+    LibrarySort.artist,
+    LibrarySort.album,
+    LibrarySort.recentlyAdded,
+  ]),
+  playlists('Playlists', [LibrarySort.recentlyUpdated, LibrarySort.mostSongs]);
+
+  const LibraryCategory(this.label, this.sortOptions);
+
+  final String label;
+  final List<LibrarySort> sortOptions;
+}
 
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key, this.initialCategory});
@@ -28,6 +45,17 @@ class LibraryPage extends ConsumerStatefulWidget {
 class _LibraryPageState extends ConsumerState<LibraryPage> {
   late LibraryCategory _selectedCategory =
       widget.initialCategory ?? LibraryCategory.albums;
+  final _sortByCategory = <LibraryCategory, LibrarySort>{};
+  String _filter = '';
+
+  static const _noMatches = SliverFillRemaining(
+    hasScrollBody: false,
+    child: EmptyState(
+      icon: CupertinoIcons.search,
+      title: 'No matching items',
+      subtitle: 'Try a different filter.',
+    ),
+  );
 
   void _showNewPlaylistDialog() {
     final controller = TextEditingController();
@@ -64,12 +92,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
-  Widget _buildTab(String title, LibraryCategory category, bool isDark) {
+  Widget _buildTab(LibraryCategory category, bool isDark) {
     final isSelected = _selectedCategory == category;
     return GestureDetector(
       onTap: () {
         if (_selectedCategory != category) {
-          setState(() => _selectedCategory = category);
+          FocusScope.of(context).unfocus();
+          setState(() {
+            _selectedCategory = category;
+            _filter = '';
+          });
         }
       },
       behavior: HitTestBehavior.opaque,
@@ -80,7 +112,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              title,
+              category.label,
               style: TextStyle(
                 fontSize: 18,
                 letterSpacing: -0.2,
@@ -114,9 +146,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   @override
   Widget build(BuildContext context) {
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
+    final category = _selectedCategory;
+    final sort = _sortByCategory[category] ?? LibrarySort.libraryOrder;
     final albumsAsync = ref.watch(allAlbumsProvider);
     final artistsAsync = ref.watch(allArtistsProvider);
-    final songsAsync = ref.watch(allTracksProvider(null));
+    final songsAsync = ref.watch(
+      allTracksProvider(sort == LibrarySort.recentlyAdded ? 'recent' : null),
+    );
     final playlistsAsync = ref.watch(playlistsProvider);
     final currentTrackId = ref.watch(
       playerStateProvider.select((s) => s.value?.currentTrack?.id),
@@ -191,16 +227,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       physics: const BouncingScrollPhysics(),
                       child: Row(
                         children: [
-                          _buildTab('Albums', LibraryCategory.albums, isDark),
-                          _buildTab('Artists', LibraryCategory.artists, isDark),
-                          _buildTab('Songs', LibraryCategory.songs, isDark),
-                          _buildTab(
-                            'Playlists',
-                            LibraryCategory.playlists,
-                            isDark,
-                          ),
+                          for (final tab in LibraryCategory.values)
+                            _buildTab(tab, isDark),
                         ],
                       ),
+                    ),
+                    LibraryListControls(
+                      key: ValueKey(category),
+                      filterHint: 'Filter ${category.label.toLowerCase()}',
+                      onFilterChanged: (filter) =>
+                          setState(() => _filter = filter),
+                      sort: sort,
+                      extraSortOptions: category.sortOptions,
+                      onSortChanged: (value) =>
+                          setState(() => _sortByCategory[category] = value),
                     ),
                   ],
                 ),
@@ -222,8 +262,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   subtitle: e.toString(),
                 ),
               ),
-              data: (albums) {
-                if (albums.isEmpty) {
+              data: (allAlbums) {
+                if (allAlbums.isEmpty) {
                   return const SliverFillRemaining(
                     child: EmptyState(
                       icon: CupertinoIcons.music_albums,
@@ -232,6 +272,25 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     ),
                   );
                 }
+                final albums = filterAndSortLibraryItems<Album>(
+                  allAlbums,
+                  filter: _filter,
+                  sort: sort,
+                  name: (album) => album.title,
+                  searchFields: (album) => [album.title, album.artistName],
+                  compare: switch (sort) {
+                    LibrarySort.artist => (a, b) => compareLibraryNames(
+                      a.artistName,
+                      b.artistName,
+                    ),
+                    LibrarySort.releaseYear => (
+                      a,
+                      b,
+                    ) => (b.year ?? 0).compareTo(a.year ?? 0),
+                    _ => null,
+                  },
+                );
+                if (albums.isEmpty) return _noMatches;
 
                 final screenWidth = MediaQuery.of(context).size.width;
                 final crossAxisCount = screenWidth > 600 ? 4 : 2;
@@ -284,8 +343,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   subtitle: e.toString(),
                 ),
               ),
-              data: (artists) {
-                if (artists.isEmpty) {
+              data: (allArtists) {
+                if (allArtists.isEmpty) {
                   return const SliverFillRemaining(
                     child: EmptyState(
                       icon: CupertinoIcons.person_2,
@@ -295,6 +354,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     ),
                   );
                 }
+                final artists = filterAndSortLibraryItems<Artist>(
+                  allArtists,
+                  filter: _filter,
+                  sort: sort,
+                  name: (artist) => artist.name,
+                  searchFields: (artist) => [artist.name],
+                  compare: sort == LibrarySort.mostSongs
+                      ? (a, b) => b.trackCount.compareTo(a.trackCount)
+                      : null,
+                );
+                if (artists.isEmpty) return _noMatches;
 
                 final screenWidth = MediaQuery.of(context).size.width;
                 final crossAxisCount = screenWidth > 600 ? 4 : 2;
@@ -346,8 +416,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   subtitle: e.toString(),
                 ),
               ),
-              data: (songs) {
-                if (songs.isEmpty) {
+              data: (allSongs) {
+                if (allSongs.isEmpty) {
                   return const SliverFillRemaining(
                     child: EmptyState(
                       icon: CupertinoIcons.music_note,
@@ -357,6 +427,30 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     ),
                   );
                 }
+                final songs = filterAndSortLibraryItems<Track>(
+                  allSongs,
+                  filter: _filter,
+                  sort: sort,
+                  name: (song) => song.title,
+                  searchFields: (song) => [
+                    song.title,
+                    song.artistName,
+                    song.albumName,
+                    song.genre,
+                  ],
+                  compare: switch (sort) {
+                    LibrarySort.artist => (a, b) => compareLibraryNames(
+                      a.artistName,
+                      b.artistName,
+                    ),
+                    LibrarySort.album => (a, b) => compareLibraryNames(
+                      a.albumName,
+                      b.albumName,
+                    ),
+                    _ => null,
+                  },
+                );
+                if (songs.isEmpty) return _noMatches;
 
                 return SliverList(
                   delegate: SliverChildBuilderDelegate((context, index) {
@@ -391,8 +485,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   subtitle: e.toString(),
                 ),
               ),
-              data: (playlists) {
-                if (playlists.isEmpty) {
+              data: (allPlaylists) {
+                if (allPlaylists.isEmpty) {
                   return SliverFillRemaining(
                     child: EmptyState(
                       icon: CupertinoIcons.music_note_list,
@@ -404,6 +498,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     ),
                   );
                 }
+                final playlists = filterAndSortLibraryItems<Playlist>(
+                  allPlaylists,
+                  filter: _filter,
+                  sort: sort,
+                  name: (playlist) => playlist.name,
+                  searchFields: (playlist) => [
+                    playlist.name,
+                    playlist.description,
+                  ],
+                  compare: switch (sort) {
+                    LibrarySort.recentlyUpdated => (
+                      a,
+                      b,
+                    ) => b.updatedAt.compareTo(a.updatedAt),
+                    LibrarySort.mostSongs => (a, b) => b.trackCount.compareTo(
+                      a.trackCount,
+                    ),
+                    _ => null,
+                  },
+                );
+                if (playlists.isEmpty) return _noMatches;
 
                 final screenWidth = MediaQuery.of(context).size.width;
                 final crossAxisCount = screenWidth > 600 ? 4 : 2;

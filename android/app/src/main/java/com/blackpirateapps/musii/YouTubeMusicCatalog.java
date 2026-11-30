@@ -19,8 +19,6 @@ import org.schabi.newpipe.extractor.channel.ChannelInfoItem;
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory;
-import org.schabi.newpipe.extractor.stream.StreamInfoItem;
-import org.schabi.newpipe.extractor.stream.StreamType;
 
 import java.io.IOException;
 import java.net.URI;
@@ -39,11 +37,28 @@ final class YouTubeMusicCatalog {
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private static final Pattern BROWSE_ID = Pattern.compile("(?:UC|VL|MPRE)[A-Za-z0-9_-]{2,180}");
     private static final Pattern MIX_ID = Pattern.compile("RD[A-Za-z0-9_-]{0,178}");
+    private static final String SONG_SEARCH_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
     private static final String[] CATEGORIES = {"songs", "albums", "artists", "playlists"};
 
     Map<String, Object> searchSongs(String query, String nextPage)
             throws IOException, ExtractionException {
-        return search(query, "songs", nextPage);
+        if (query.trim().isEmpty()) return Collections.singletonMap("tracks", List.of());
+        JsonObject response = request("search", nextPage == null ? "query" : null,
+            query, nextPage, nextPage == null ? SONG_SEARCH_PARAMS : null, null);
+        List<Map<?, ?>> tracks = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Map<String, Object> shelf : readShelves(response)) {
+            for (Object value : (List<?>) shelf.get("tracks")) {
+                if (value instanceof Map<?, ?> track && seen.add((String) track.get("videoId"))) {
+                    tracks.add(track);
+                }
+            }
+        }
+        Map<String, Object> result = new HashMap<>();
+        result.put("tracks", tracks);
+        String next = continuation(response);
+        if (!next.isEmpty()) result.put("nextPage", next);
+        return result;
     }
 
     Map<String, Object> search(String query, String kind, String nextPage)
@@ -53,7 +68,6 @@ final class YouTubeMusicCatalog {
         }
 
         String filter = switch (kind) {
-            case "songs" -> YoutubeSearchQueryHandlerFactory.MUSIC_SONGS;
             case "albums" -> YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS;
             case "artists" -> YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS;
             case "playlists" -> YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS;
@@ -76,25 +90,16 @@ final class YouTubeMusicCatalog {
             page = search.getPage(new Page(nextPage));
         }
 
-        List<Map<String, Object>> tracks = new ArrayList<>();
         List<Map<String, Object>> collections = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (InfoItem item : page.getItems()) {
-            if (item instanceof StreamInfoItem song && song.getStreamType() == StreamType.VIDEO_STREAM) {
-                String id = ServiceList.YouTube.getStreamLHFactory().getId(song.getUrl());
-                if (!VIDEO_ID.matcher(id).matches() || !seen.add(id)) continue;
-                tracks.add(song(id, song.getName(), song.getUploaderName(),
-                    YouTubeMusicResolver.artworkUrl(song.getThumbnails()), song.getDuration()));
-            } else {
-                Map<String, Object> collection = searchCollection(item, kind);
-                if (collection != null && seen.add((String) collection.get("browseId"))) {
-                    collections.add(collection);
-                }
+            Map<String, Object> collection = searchCollection(item, kind);
+            if (collection != null && seen.add((String) collection.get("browseId"))) {
+                collections.add(collection);
             }
         }
 
         Map<String, Object> result = new HashMap<>();
-        result.put("tracks", tracks);
         result.put("collections", collections);
         if (page.hasNextPage()) result.put("nextPage", page.getNextPage().getUrl());
         return result;
@@ -295,7 +300,7 @@ final class YouTubeMusicCatalog {
         String url = YouTubeMusicSession.ORIGIN + "/youtubei/v1/" + endpoint + "?prettyPrint=false";
         if (continuation != null) {
             body.value("continuation", continuation);
-            if ("browse".equals(endpoint)) {
+            if ("browse".equals(endpoint) || "search".equals(endpoint)) {
                 String encoded = java.net.URLEncoder.encode(continuation, "UTF-8");
                 url += "&ctoken=" + encoded + "&continuation=" + encoded + "&type=next";
             }
@@ -331,7 +336,8 @@ final class YouTubeMusicCatalog {
         List<Map<String, Object>> sections = new ArrayList<>();
         collectShelves(contents.getObject("sectionListRenderer").getArray("contents"), sections);
         for (String layout : new String[] {
-            "singleColumnBrowseResultsRenderer", "twoColumnBrowseResultsRenderer"
+            "singleColumnBrowseResultsRenderer", "twoColumnBrowseResultsRenderer",
+            "tabbedSearchResultsRenderer"
         }) {
             for (Object tab : contents.getObject(layout).getArray("tabs")) {
                 if (!(tab instanceof JsonObject object)) continue;
@@ -494,8 +500,9 @@ final class YouTubeMusicCatalog {
             String id = panel.getString("videoId", "");
             String title = text(panel.getObject("title"));
             if (!VIDEO_ID.matcher(id).matches() || title.trim().isEmpty()) return null;
-            String credit = text(panel.getObject("shortBylineText"));
-            return song(id, title, credit, thumbnail(panel.getObject("thumbnail")),
+            JsonObject byline = panel.getObject("longBylineText");
+            if (byline.isEmpty()) byline = panel.getObject("shortBylineText");
+            return song(id, title, byline, null, thumbnail(panel.getObject("thumbnail")),
                 durationSeconds(text(panel.getObject("lengthText"))));
         }
         JsonObject row = item.getObject("musicResponsiveListItemRenderer");
@@ -536,7 +543,31 @@ final class YouTubeMusicCatalog {
                 .getObject("musicResponsiveListItemFixedColumnRenderer").getObject("text")));
         }
         if (duration == 0) duration = durationSeconds(subtitleParts[subtitleParts.length - 1]);
-        return song(id, name, subtitleParts[0], artwork, duration);
+        return song(id, name, subtitle, albumName(row), artwork, duration);
+    }
+
+    private static String albumName(JsonObject row) {
+        JsonArray columns = row.getArray("flexColumns");
+        for (int index = 1; index < columns.size(); index++) {
+            String album = linkedAlbumName(column(columns, index));
+            if (album != null) return album;
+        }
+        return null;
+    }
+
+    private static String linkedAlbumName(JsonObject text) {
+        for (Object value : text.getArray("runs")) {
+            if (!(value instanceof JsonObject run)) continue;
+            JsonObject endpoint = run.getObject("navigationEndpoint").getObject("browseEndpoint");
+            String type = endpoint.getObject("browseEndpointContextSupportedConfigs")
+                .getObject("browseEndpointContextMusicConfig").getString("pageType", "");
+            if ("MUSIC_PAGE_TYPE_ALBUM".equals(type)
+                    || endpoint.getString("browseId", "").startsWith("MPRE")) {
+                String name = run.getString("text", "").trim();
+                if (!name.isEmpty()) return name;
+            }
+        }
+        return null;
     }
 
     private static String thumbnail(JsonObject thumbnail) {
@@ -568,12 +599,14 @@ final class YouTubeMusicCatalog {
         return seconds;
     }
 
-    private static Map<String, Object> song(String id, String title, String artist,
-                                            String artwork, long seconds) {
+    private static Map<String, Object> song(String id, String title, JsonObject byline,
+                                            String album, String artwork, long seconds) {
+        String artist = text(byline).split(" • ", 2)[0];
         Map<String, Object> item = new HashMap<>();
         item.put("videoId", id);
         item.put("title", title);
         item.put("artist", artist);
+        item.put("albumName", album == null ? linkedAlbumName(byline) : album);
         item.put("artworkUrl", artwork);
         item.put("durationMs", Math.max(0, seconds) * 1000L);
         return item;

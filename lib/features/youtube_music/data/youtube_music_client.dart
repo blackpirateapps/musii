@@ -9,8 +9,18 @@ typedef YouTubeTrackInfo = ({
   String videoId,
   String title,
   String? artist,
+  String? albumName,
   int durationMs,
   String? artworkUrl,
+});
+
+typedef YouTubeAudioStream = ({
+  Uri uri,
+  String? format,
+  int? bitrate,
+  int? sampleRate,
+  int? channels,
+  int? fileSize,
 });
 
 typedef YouTubeHomeShelf = ({
@@ -187,13 +197,20 @@ class YouTubeMusicClient {
     );
   }
 
-  Future<Uri> resolveAudio(String videoId) async {
+  Future<YouTubeAudioStream> resolveAudio(String videoId) async {
     final response = await _request('resolveAudio', {'videoId': videoId});
     final uri = _httpsUri(response['url']);
     if (uri == null) {
       throw const PlaybackFailure('The YouTube audio stream is unavailable.');
     }
-    return uri;
+    return (
+      uri: uri,
+      format: _nonEmptyText(response['format']),
+      bitrate: _positiveInt(response['bitrate']),
+      sampleRate: _positiveInt(response['sampleRate']),
+      channels: _positiveInt(response['channels']),
+      fileSize: _positiveInt(response['fileSize']),
+    );
   }
 
   List<YouTubeTrackInfo> _tracks(Object? items) {
@@ -215,16 +232,20 @@ class YouTubeMusicClient {
         title.trim().isEmpty) {
       return null;
     }
-    final artist = data['artist'];
-    final duration = data['durationMs'];
     return (
       videoId: videoId,
       title: title,
-      artist: artist is String && artist.trim().isNotEmpty ? artist : null,
-      durationMs: duration is int && duration > 0 ? duration : 0,
+      artist: _nonEmptyText(data['artist']),
+      albumName: _nonEmptyText(data['albumName']),
+      durationMs: _positiveInt(data['durationMs']) ?? 0,
       artworkUrl: _httpsUri(data['artworkUrl'])?.toString(),
     );
   }
+
+  String? _nonEmptyText(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value.trim() : null;
+
+  int? _positiveInt(Object? value) => value is int && value > 0 ? value : null;
 
   Future<Map<String, Object?>> _request(
     String method,

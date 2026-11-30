@@ -81,6 +81,12 @@ class SyncProgress {
   bool get isComplete => phase == SyncPhase.complete;
   bool get isFailed => phase == SyncPhase.failed;
 
+  String get syncActionLabel => isStopping
+      ? 'Stopping Sync…'
+      : isBusy
+      ? 'Syncing Library…'
+      : 'Sync Library Now';
+
   static const _unchanged = Object();
 
   SyncProgress copyWith({

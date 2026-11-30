@@ -27,6 +27,8 @@ const _first = Track(
   sourceId: 'source_youtube_music',
   title: 'First song',
   normalizedTitle: 'first song',
+  artistName: 'First artist',
+  albumName: 'First album',
 );
 const _second = Track(
   id: 'youtube_kJQP7kiw5Fk',
@@ -207,6 +209,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('First song'), findsOneWidget);
     expect(find.text('Second song'), findsOneWidget);
+    final filter = find.byType(CupertinoSearchTextField);
+    await tester.enterText(filter, 'first album');
+    await tester.pumpAndSettle();
+    expect(find.text('First song'), findsOneWidget);
+    expect(find.text('Second song'), findsNothing);
     await tester.tap(find.text('Playlists'));
     await tester.pumpAndSettle();
     expect(find.text(_playlist.title), findsOneWidget);
@@ -246,6 +253,7 @@ void main() {
       expect(find.text('Google Drive'), findsNothing);
       expect(find.text('YouTube Music'), findsOneWidget);
       expect(find.text('Quick picks'), findsOneWidget);
+      expect(find.text('First artist · First album'), findsOneWidget);
       await tester.tap(find.text('Second song'));
       await tester.pumpAndSettle();
       verifyInOrder([
@@ -258,6 +266,56 @@ void main() {
       ]);
     },
   );
+
+  testWidgets('album playback uses the collection title for uncataloged rows', (
+    tester,
+  ) async {
+    const album = (
+      browseId: 'MPREb_123',
+      category: YouTubeMusicCategory.albums,
+      title: 'Featured album',
+      subtitle: null,
+      artworkUrl: null,
+    );
+    when(() => catalog.browseHome()).thenAnswer(
+      (_) async => [
+        (title: 'Featured', tracks: <Track>[], collections: [album]),
+      ],
+    );
+    when(() => catalog.browseCollection(album.browseId)).thenAnswer(
+      (_) async => (
+        sections: [
+          (
+            title: '',
+            tracks: [_second],
+            collections: <YouTubeMusicCollection>[],
+          ),
+        ],
+        nextPage: null,
+      ),
+    );
+
+    await tester.pumpWidget(home());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(album.title));
+    await tester.pumpAndSettle();
+    expect(find.text('Unknown Artist · Featured album'), findsOneWidget);
+
+    await tester.tap(find.text('Second song'));
+    await tester.pumpAndSettle();
+    final queue =
+        verify(
+              () => playback.playTrack(
+                any(),
+                queue: captureAny(named: 'queue'),
+                queueIndex: 0,
+              ),
+            ).captured.single
+            as List<Track>;
+    expect(queue.single.albumName, album.title);
+  });
 
   testWidgets('connected Home can switch between Drive and YouTube Music', (
     tester,

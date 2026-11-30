@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Slider;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/library/presentation/widgets/audio_info_sheet.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
@@ -126,6 +129,70 @@ void main() {
     expect(find.text('Download for Offline'), findsOneWidget);
     expect(find.text('Lyrics'), findsOneWidget);
     expect(find.text('Audio Information'), findsOneWidget);
+  });
+
+  testWidgets('YouTube audio information updates from the selected stream', (
+    tester,
+  ) async {
+    const track = Track(
+      id: 'youtube_dQw4w9WgXcQ',
+      sourceId: 'source_youtube_music',
+      youtubeVideoId: 'dQw4w9WgXcQ',
+      title: 'YouTube song',
+      normalizedTitle: 'youtube song',
+      artistName: 'Artist',
+      albumName: 'YouTube album',
+    );
+    final player = StreamController<PlayerStateSnapshot>();
+    addTearDown(player.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerStateProvider.overrideWith((ref) => player.stream),
+          isTrackFavoriteProvider(track.id)
+              .overrideWith((ref) => Stream.value(false)),
+          trackLyricsProvider(track.id)
+              .overrideWith((ref) => Stream.value(null)),
+        ],
+        child: const CupertinoApp(home: NowPlayingPage()),
+      ),
+    );
+    player.add(const PlayerStateSnapshot(currentTrack: track));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AUDIO'));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(AudioInfoSheet);
+    Finder info(String value) =>
+        find.descendant(of: sheet, matching: find.text(value));
+    expect(info('YouTube Music'), findsOneWidget);
+    expect(info('Google Drive'), findsNothing);
+    expect(info('YouTube album'), findsOneWidget);
+    expect(info('Bitrate'), findsNothing);
+
+    player.add(
+      PlayerStateSnapshot(
+        currentTrack: track.copyWith(
+          format: 'm4a',
+          bitrate: 137064,
+          sampleRate: 44100,
+          channels: 2,
+          fileSize: 5983881,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final value in [
+      'M4A',
+      '137 kbps',
+      '44.1 kHz',
+      'Stereo',
+      'Stream Size',
+    ]) {
+      expect(info(value), findsOneWidget);
+    }
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('M4A · 137 kbps'), findsOneWidget);
   });
 
   testWidgets('Tapping chevron down button pops NowPlayingPage', (

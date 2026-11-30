@@ -304,6 +304,26 @@ final playerStateProvider = StreamProvider<PlayerStateSnapshot>((ref) {
   return repo.watchPlayerState();
 });
 
+// Track equality uses the ID, so select metadata that can arrive during playback.
+final currentTrackDetailsProvider = Provider((ref) {
+  return ref.watch(
+    playerStateProvider.select((state) {
+      final track = state.value?.currentTrack;
+      return (
+        track: track,
+        title: track?.title,
+        artist: track?.artistName,
+        album: track?.albumName,
+        format: track?.format,
+        bitrate: track?.bitrate,
+        sampleRate: track?.sampleRate,
+        channels: track?.channels,
+        fileSize: track?.fileSize,
+      );
+    }),
+  );
+});
+
 /// High-frequency position stream provider. Only widgets showing
 /// real-time progress bars/scrubbers should watch this provider.
 final playbackPositionProvider = Provider<Duration>((ref) {

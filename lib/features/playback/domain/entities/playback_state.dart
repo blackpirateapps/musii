@@ -170,7 +170,8 @@ class PlayerStateSnapshot {
       identical(this, other) ||
       other is PlayerStateSnapshot &&
           runtimeType == other.runtimeType &&
-          currentTrack == other.currentTrack &&
+          // A refreshed track can carry new metadata under the same ID.
+          identical(currentTrack, other.currentTrack) &&
           position == other.position &&
           duration == other.duration &&
           isPlaying == other.isPlaying &&
@@ -185,7 +186,7 @@ class PlayerStateSnapshot {
 
   @override
   int get hashCode => Object.hash(
-    currentTrack,
+    identityHashCode(currentTrack),
     position,
     duration,
     isPlaying,

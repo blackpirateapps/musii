@@ -79,6 +79,7 @@ void main() {
           return {
             'title': 'YouTube Song',
             'artist': 'Artist',
+            'albumName': 'YouTube Album',
             'durationMs': 23000,
           };
         }
@@ -88,7 +89,14 @@ void main() {
           resolving.complete();
           return lateStream.future;
         }
-        return {'url': resolves == 2 ? freshUrl : retryUrl};
+        return {
+          'url': resolves == 2 ? freshUrl : retryUrl,
+          'format': 'm4a',
+          'bitrate': 137064,
+          'sampleRate': 44100,
+          'channels': 2,
+          'fileSize': 5983881,
+        };
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
@@ -96,7 +104,20 @@ void main() {
       final again = (await repository.importLink('https://youtu.be/$videoId'))
           .dataOrNull!;
       expect(again.id, imported.id);
-      expect(await database.select(database.tracks).get(), hasLength(1));
+      expect(imported.albumName, 'YouTube Album');
+      await repository.saveTracks([
+        const Track(
+          id: 'youtube_$videoId',
+          sourceId: 'source_youtube_music',
+          youtubeVideoId: videoId,
+          title: 'YouTube Song',
+          normalizedTitle: 'youtube song',
+        ),
+      ]);
+      expect(
+        (await database.select(database.tracks).getSingle()).albumName,
+        'YouTube Album',
+      );
       for (final id in ['a', 'b']) {
         await database.customStatement(
           '''
@@ -192,7 +213,14 @@ void main() {
 
       await playback.skipToNext();
       expect(playback.currentSnapshot.queueIndex, 3);
-      expect(playback.currentSnapshot.currentTrack?.youtubeVideoId, videoId);
+      final playingTrack = playback.currentSnapshot.currentTrack!;
+      expect(playingTrack.youtubeVideoId, videoId);
+      expect(playingTrack.albumName, 'YouTube Album');
+      expect(playingTrack.format, 'm4a');
+      expect(playingTrack.bitrate, 137064);
+      expect(playingTrack.sampleRate, 44100);
+      expect(playingTrack.channels, 2);
+      expect(playingTrack.fileSize, 5983881);
       verify(() => player.setUrl(freshUrl, initialPosition: Duration.zero))
           .called(1);
 
@@ -217,6 +245,7 @@ void main() {
       ]);
       expect(restored.currentSnapshot.queueIndex, 3);
       expect(restored.currentSnapshot.currentTrack?.youtubeVideoId, videoId);
+      expect(restored.currentSnapshot.currentTrack?.albumName, 'YouTube Album');
       expect(restored.currentSnapshot.isPlaying, isFalse);
     },
   );

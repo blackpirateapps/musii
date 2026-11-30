@@ -6,6 +6,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/error/failures.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/empty_state.dart';
+import '../../library/presentation/widgets/library_list_controls.dart';
 import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
 import 'youtube_music_account_tile.dart';
@@ -102,6 +103,8 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
   String? _nextPage;
   Object? _error;
   bool _loading = false;
+  String _filter = '';
+  LibrarySort _sort = LibrarySort.libraryOrder;
 
   @override
   void initState() {
@@ -157,20 +160,67 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
         ? YouTubeMusicCategory.playlists
         : widget.category;
     final songs = category == YouTubeMusicCategory.songs;
-    final collections = _collections.values
+    final allCollections = _collections.values
         .where((item) => item.category == category)
         .toList();
+    final tracks = filterAndSortLibraryItems<Track>(
+      _tracks.values.toList(),
+      filter: _filter,
+      sort: _sort,
+      name: (track) => track.title,
+      searchFields: (track) => [track.title, track.artistName, track.albumName],
+      compare: switch (_sort) {
+        LibrarySort.artist => (a, b) => compareLibraryNames(
+          a.artistName,
+          b.artistName,
+        ),
+        LibrarySort.album => (a, b) => compareLibraryNames(
+          a.albumName,
+          b.albumName,
+        ),
+        _ => null,
+      },
+    );
+    final collections = filterAndSortLibraryItems(
+      allCollections,
+      filter: _filter,
+      sort: _sort,
+      name: (collection) => collection.title,
+      searchFields: (collection) => [collection.title, collection.subtitle],
+    );
+    final hasItems = songs ? _tracks.isNotEmpty : allCollections.isNotEmpty;
+    final hasMatches = songs ? tracks.isNotEmpty : collections.isNotEmpty;
     return SliverMainAxisGroup(
       slivers: [
+        if (!widget.mixes)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+              child: LibraryListControls(
+                filterHint: 'Filter ${category.label.toLowerCase()}',
+                onFilterChanged: (value) => setState(() => _filter = value),
+                sort: _sort,
+                onSortChanged: (value) => setState(() => _sort = value),
+                extraSortOptions: songs
+                    ? const [LibrarySort.artist, LibrarySort.album]
+                    : const [],
+              ),
+            ),
+          ),
         if (songs)
-          YouTubeMusicTrackSliver(
-            tracks: _tracks.values.toList(),
-            showPlayButton: true,
-          )
+          YouTubeMusicTrackSliver(tracks: tracks, showPlayButton: true)
         else
           YouTubeMusicCollectionSliver(
             collections: collections,
             account: widget.account,
+          ),
+        if (hasItems && !hasMatches)
+          const SliverToBoxAdapter(
+            child: EmptyState(
+              icon: CupertinoIcons.search,
+              title: 'No matching items',
+              subtitle: 'Try a different filter.',
+            ),
           ),
         if (_loading)
           const SliverToBoxAdapter(
@@ -200,7 +250,7 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
               child: const Text('Load More'),
             ),
           )
-        else if (songs ? _tracks.isEmpty : collections.isEmpty)
+        else if (!hasItems)
           SliverToBoxAdapter(
             child: EmptyState(
               icon: CupertinoIcons.music_note_2,
