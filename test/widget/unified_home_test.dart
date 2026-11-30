@@ -339,6 +339,9 @@ void main() {
   testWidgets(
     'a blocked YouTube source keeps unified and Drive content usable',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 900);
+      addTearDown(tester.view.reset);
       const account = YouTubeMusicAccount('Offline Account');
       when(() => catalog.browseMixes(account))
           .thenThrow(const DriveApiFailure('Offline'));
@@ -346,7 +349,7 @@ void main() {
       expect(find.text('Could not load mixes'), findsOneWidget);
       expect(_section('Recently Played'), findsOneWidget);
       expect(_section('Recently Added'), findsOneWidget);
-      expect(find.text('Sign In to YouTube Music'), findsNothing);
+      expect(find.text('Sign in to YouTube Music'), findsNothing);
       expect(find.text('Reconnect YouTube Music'), findsNothing);
 
       await tester.tap(_source('Google Drive'));

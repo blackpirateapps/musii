@@ -191,7 +191,7 @@ void main() {
 
     await tester.pumpWidget(home(client: const YouTubeMusicClient(channel)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sign In to YouTube Music'));
+    await tester.tap(find.text('Sign in to YouTube Music'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
@@ -243,7 +243,7 @@ void main() {
     await tester.tap(find.text('Sign Out'));
     await tester.pumpAndSettle();
     expect(find.text('Your Library'), findsNothing);
-    expect(find.text('Sign In to YouTube Music'), findsOneWidget);
+    expect(find.text('Sign in to YouTube Music'), findsOneWidget);
     expect(find.text(mix.title), findsNothing);
     await tester.scrollUntilVisible(
       find.text('Quick picks'),

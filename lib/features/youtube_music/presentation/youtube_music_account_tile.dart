@@ -98,7 +98,7 @@ class _YouTubeMusicAccountTileState
         : state.hasError && account == null
         ? 'Retry YouTube Music account'
         : account == null
-        ? 'Sign In to YouTube Music'
+        ? 'Sign in to YouTube Music'
         : reconnect
         ? 'Reconnect YouTube Music'
         : account.name;
