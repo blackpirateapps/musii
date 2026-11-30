@@ -64,6 +64,9 @@ class Track {
     this.artworkPath,
   });
 
+  String? get displayAlbumName =>
+      albumName ?? (youtubeVideoId == null ? 'Unknown Album' : null);
+
   Track copyWith({
     String? id,
     String? driveFileId,

@@ -141,7 +141,6 @@ void main() {
       title: 'YouTube song',
       normalizedTitle: 'youtube song',
       artistName: 'Artist',
-      albumName: 'YouTube album',
     );
     final player = StreamController<PlayerStateSnapshot>();
     addTearDown(player.close);
@@ -166,12 +165,13 @@ void main() {
         find.descendant(of: sheet, matching: find.text(value));
     expect(info('YouTube Music'), findsOneWidget);
     expect(info('Google Drive'), findsNothing);
-    expect(info('YouTube album'), findsOneWidget);
+    expect(info('YouTube album'), findsNothing);
     expect(info('Bitrate'), findsNothing);
 
     player.add(
       PlayerStateSnapshot(
         currentTrack: track.copyWith(
+          albumName: 'YouTube album',
           format: 'm4a',
           bitrate: 137064,
           sampleRate: 44100,
@@ -182,6 +182,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     for (final value in [
+      'YouTube album',
       'M4A',
       '137 kbps',
       '44.1 kHz',
@@ -193,6 +194,7 @@ void main() {
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(find.text('M4A · 137 kbps'), findsOneWidget);
+    expect(find.text('YouTube album'), findsOneWidget);
   });
 
   testWidgets('Tapping chevron down button pops NowPlayingPage', (

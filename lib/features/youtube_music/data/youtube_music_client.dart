@@ -213,6 +213,13 @@ class YouTubeMusicClient {
     );
   }
 
+  Future<Map<String, String>> getAlbumNames(List<String> videoIds) async {
+    final response = await _request('getAlbumNames', {
+      'videoIds': videoIds,
+    }, timeout: const Duration(seconds: 4));
+    return {for (final id in videoIds) id: ?_nonEmptyText(response[id])};
+  }
+
   List<YouTubeTrackInfo> _tracks(Object? items) {
     if (items is! List) return [];
     return items
@@ -249,7 +256,7 @@ class YouTubeMusicClient {
 
   Future<Map<String, Object?>> _request(
     String method,
-    Map<String, String> arguments, {
+    Map<String, Object> arguments, {
     Duration? timeout = const Duration(seconds: 30),
   }) async {
     try {

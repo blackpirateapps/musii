@@ -243,6 +243,54 @@ final class YouTubeMusicCatalog {
         return page(sections, next.isEmpty() ? "" : "next:" + next);
     }
 
+    Map<String, String> getAlbumNames(List<String> videoIds) throws IOException, ExtractionException {
+        if (videoIds.isEmpty()) return Collections.emptyMap();
+        if (videoIds.size() > 50 || videoIds.stream().anyMatch(id -> !VIDEO_ID.matcher(id).matches())) {
+            throw new IllegalArgumentException("Invalid music video IDs");
+        }
+        JsonObject response = request("music/get_queue", "videoIds", videoIds, null, null, null);
+        Set<String> requestedIds = new HashSet<>(videoIds);
+        Map<String, String> names = new HashMap<>();
+        for (Object value : response.getArray("queueDatas")) {
+            if (!(value instanceof JsonObject data)) continue;
+            JsonObject item = data.getObject("content");
+            List<JsonObject> renditions = new ArrayList<>();
+            renditions.add(playlistPanelVideo(item));
+            for (Object alternate : item.getObject("playlistPanelVideoWrapperRenderer")
+                    .getArray("counterpart")) {
+                if (!(alternate instanceof JsonObject counterpart)) continue;
+                renditions.add(playlistPanelVideo(counterpart.getObject("counterpartRenderer")));
+            }
+            // A wrapped queue item can link the video to its official audio counterpart.
+            String linkedAlbum = null;
+            for (JsonObject rendition : renditions) {
+                linkedAlbum = panelAlbumName(rendition);
+                if (linkedAlbum != null) break;
+            }
+            if (linkedAlbum == null) continue;
+            for (JsonObject rendition : renditions) {
+                String id = rendition.getString("videoId", "");
+                if (!requestedIds.contains(id)) continue;
+                String album = panelAlbumName(rendition);
+                names.put(id, album == null ? linkedAlbum : album);
+            }
+        }
+        return names;
+    }
+
+    private static JsonObject playlistPanelVideo(JsonObject item) {
+        JsonObject panel = item.getObject("playlistPanelVideoRenderer");
+        return panel.isEmpty()
+            ? item.getObject("playlistPanelVideoWrapperRenderer").getObject("primaryRenderer")
+                .getObject("playlistPanelVideoRenderer")
+            : panel;
+    }
+
+    private static String panelAlbumName(JsonObject panel) {
+        String album = linkedAlbumName(panel.getObject("longBylineText"));
+        return album != null ? album : linkedAlbumName(panel.getObject("shortBylineText"));
+    }
+
     private Map<String, Object> browsePage(JsonObject response) {
         return page(readShelves(response), continuation(response));
     }
@@ -281,7 +329,7 @@ final class YouTubeMusicCatalog {
         return request("browse", "browseId", browseId, continuation, null, session);
     }
 
-    private JsonObject request(String endpoint, String key, String value, String continuation,
+    private JsonObject request(String endpoint, String key, Object value, String continuation,
                                String params, YouTubeMusicSession session)
             throws IOException, ExtractionException {
         var body = JsonWriter.string()
@@ -495,7 +543,7 @@ final class YouTubeMusicCatalog {
     }
 
     private Map<String, Object> shelfSong(JsonObject item) {
-        JsonObject panel = item.getObject("playlistPanelVideoRenderer");
+        JsonObject panel = playlistPanelVideo(item);
         if (!panel.isEmpty()) {
             String id = panel.getString("videoId", "");
             String title = text(panel.getObject("title"));

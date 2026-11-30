@@ -9,6 +9,7 @@ import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
+import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
@@ -252,7 +253,8 @@ void main() {
       expect(find.text('Google Drive'), findsNothing);
       expect(find.text('YouTube Music'), findsOneWidget);
       expect(find.text('Quick picks'), findsOneWidget);
-      expect(find.text('First artist · First album'), findsOneWidget);
+      expect(find.text('First artist'), findsOneWidget);
+      expect(find.text('First album'), findsOneWidget);
       await tester.tap(find.text('Second song'));
       await tester.pumpAndSettle();
       verifyInOrder([
@@ -281,12 +283,14 @@ void main() {
         (title: 'Featured', tracks: <Track>[], collections: [album]),
       ],
     );
-    when(() => catalog.browseCollection(album.browseId)).thenAnswer(
+    when(
+      () => catalog.browseCollection(album.browseId, albumTitle: album.title),
+    ).thenAnswer(
       (_) async => (
         sections: [
           (
             title: '',
-            tracks: [_second],
+            tracks: [_second.copyWith(albumName: album.title)],
             collections: <YouTubeMusicCollection>[],
           ),
         ],
@@ -300,7 +304,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(album.title));
     await tester.pumpAndSettle();
-    expect(find.text('Unknown Artist · Featured album'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(SongRow),
+        matching: find.text(album.title),
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Second song'));
     await tester.pumpAndSettle();

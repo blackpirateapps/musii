@@ -17,6 +17,7 @@ import '../../../last_fm/data/services/last_fm_playback_coordinator.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 import '../../../playlists/domain/entities/playlist_entities.dart';
 import '../../../recently_played/data/repositories/recently_played_repository_impl.dart';
+import '../../../youtube_music/data/youtube_music_album_lookup.dart';
 import '../../../youtube_music/data/youtube_music_client.dart';
 import '../../domain/entities/playback_repository.dart';
 import '../../domain/entities/playback_state.dart';
@@ -117,14 +118,14 @@ class MusiiAudioHandler extends BaseAudioHandler
 
     return MediaItem(
       id: track.id,
-      album: track.albumName ?? 'Unknown Album',
+      album: track.displayAlbumName,
       title: track.title,
       artist: track.artistName ?? 'Unknown Artist',
       duration: Duration(milliseconds: track.durationMs),
       artUri: artUri,
       displayTitle: track.title,
       displaySubtitle: track.artistName ?? 'Unknown Artist',
-      displayDescription: track.albumName ?? 'Unknown Album',
+      displayDescription: track.displayAlbumName,
     );
   }
 
@@ -459,6 +460,9 @@ class MusiiAudioHandler extends BaseAudioHandler
 
       // just_audio's play future stays pending while the track is playing.
       unawaited(_startPlayback());
+      if (videoId != null && loadedTrack.albumName == null) {
+        unawaited(_updateYouTubeAlbum(videoId, currentGen));
+      }
       unawaited(_precacheUpcomingWifiTracks());
       await _persistState();
     } catch (e, st) {
@@ -483,6 +487,37 @@ class MusiiAudioHandler extends BaseAudioHandler
     } finally {
       await saveSelection;
     }
+  }
+
+  Future<void> _updateYouTubeAlbum(String videoId, int generation) async {
+    final names = await resolveYouTubeAlbums(_database, _youtubeMusic, [
+      videoId,
+    ]);
+    final album = names[videoId];
+    final current = _snapshot.currentTrack;
+    if (generation != _loadGeneration ||
+        album == null ||
+        current == null ||
+        current.youtubeVideoId != videoId ||
+        current.albumName != null) {
+      return;
+    }
+
+    QueueItem withAlbum(QueueItem item) =>
+        item.track.youtubeVideoId == videoId && item.track.albumName == null
+        ? QueueItem(
+            id: item.id,
+            track: item.track.copyWith(albumName: album),
+          )
+        : item;
+    _currentQueue = _currentQueue.map(withAlbum).toList();
+    _unshuffledQueue = _unshuffledQueue.map(withAlbum).toList();
+    final track = current.copyWith(albumName: album);
+    _syncMediaQueue();
+    mediaItem.add(_toMediaItem(track));
+    _emitSnapshot(
+      _snapshot.copyWith(currentTrack: track, queueItems: _currentQueue),
+    );
   }
 
   Future<void> _startPlayback() async {

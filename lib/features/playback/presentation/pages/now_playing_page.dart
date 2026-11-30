@@ -335,19 +335,21 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                                     .withOpacity(0.85),
                                               ),
                                             ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              track?.albumName ??
-                                                  'Unknown Album',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w400,
-                                                color: CupertinoColors.white
-                                                    .withOpacity(0.55),
+                                            if (track?.displayAlbumName
+                                                case final album?) ...[
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                album,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w400,
+                                                  color: CupertinoColors.white
+                                                      .withOpacity(0.55),
+                                                ),
                                               ),
-                                            ),
+                                            ],
                                             if (track != null) ...[
                                               const SizedBox(height: 8),
                                               Wrap(

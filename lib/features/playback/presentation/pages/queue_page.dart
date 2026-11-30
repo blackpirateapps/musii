@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../library/domain/entities/music_entities.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../../domain/entities/playback_state.dart';
@@ -20,6 +21,37 @@ void showQueueSheet(BuildContext context) {
 
 class QueuePage extends ConsumerWidget {
   const QueuePage({super.key});
+
+  Widget _trackByline(Track track, bool isDark) {
+    final artist = track.artistName ?? 'Unknown Artist';
+    final album = track.displayAlbumName;
+    final style = TextStyle(
+      fontSize: 13,
+      color: isDark
+          ? CupertinoColors.systemGrey
+          : CupertinoColors.secondaryLabel,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          track.youtubeVideoId == null && album != null
+              ? '$artist · $album'
+              : artist,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        ),
+        if (track.youtubeVideoId != null && album != null)
+          Text(
+            album,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          ),
+      ],
+    );
+  }
 
   void _showQueueActions(BuildContext context, WidgetRef ref) {
     HapticFeedback.lightImpact();
@@ -60,9 +92,7 @@ class QueuePage extends ConsumerWidget {
     final currentIndex = ref.watch(
       playerStateProvider.select((s) => s.value?.queueIndex ?? 0),
     );
-    final currentTrack = ref.watch(
-      playerStateProvider.select((s) => s.value?.currentTrack),
-    );
+    final currentTrack = ref.watch(currentTrackDetailsProvider).track;
     final effectiveQueueItems = ref.watch(
       playerStateProvider.select(
         (s) => s.value?.effectiveQueueItems ?? const <QueueItem>[],
@@ -251,17 +281,7 @@ class QueuePage extends ConsumerWidget {
                               ),
                             ),
                             const SizedBox(height: 2),
-                            Text(
-                              '${currentTrack.artistName ?? 'Unknown Artist'} · ${currentTrack.albumName ?? 'Unknown Album'}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: isDark
-                                    ? CupertinoColors.systemGrey
-                                    : CupertinoColors.secondaryLabel,
-                              ),
-                            ),
+                            _trackByline(currentTrack, isDark),
                           ],
                         ),
                       ),
@@ -486,18 +506,7 @@ class QueuePage extends ConsumerWidget {
                                           ),
                                         ),
                                         const SizedBox(height: 2),
-                                        Text(
-                                          '${track.artistName ?? 'Unknown Artist'} · ${track.albumName ?? 'Unknown Album'}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: isDark
-                                                ? CupertinoColors.systemGrey
-                                                : CupertinoColors
-                                                      .secondaryLabel,
-                                          ),
-                                        ),
+                                        _trackByline(track, isDark),
                                       ],
                                     ),
                                   ),

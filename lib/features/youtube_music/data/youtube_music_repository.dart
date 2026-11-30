@@ -9,6 +9,7 @@ import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
 import '../domain/youtube_music_link.dart';
 import 'youtube_music_account_repository.dart';
+import 'youtube_music_album_lookup.dart';
 import 'youtube_music_client.dart';
 
 typedef YouTubeMusicSection = ({
@@ -35,19 +36,21 @@ class YouTubeMusicRepository {
     final shelves = await _client.getHome(
       cookie: account == null ? null : _accounts.cookieFor(account),
     );
-    return shelves.map(_toSection).toList();
+    return _toSections(shelves);
   }
 
   Future<YouTubeMusicBrowsePage> browseCollection(
     String browseId, {
     String? nextPage,
     YouTubeMusicAccount? account,
+    String? albumTitle,
   }) async => _toPage(
     await _client.getCollection(
       browseId,
       cookie: account == null ? null : _accounts.cookieFor(account),
       nextPage: nextPage,
     ),
+    albumTitle: albumTitle,
   );
 
   Future<YouTubeMusicBrowsePage> browseLibrary(
@@ -69,8 +72,11 @@ class YouTubeMusicRepository {
     await _client.getMixes(_accounts.cookieFor(account), nextPage: nextPage),
   );
 
-  YouTubeMusicBrowsePage _toPage(YouTubeBrowsePage page) => (
-    sections: page.sections.map(_toSection).toList(),
+  Future<YouTubeMusicBrowsePage> _toPage(
+    YouTubeBrowsePage page, {
+    String? albumTitle,
+  }) async => (
+    sections: await _toSections(page.sections, albumTitle: albumTitle),
     nextPage: page.nextPage,
   );
 
@@ -85,8 +91,11 @@ class YouTubeMusicRepository {
     String? nextPage,
   }) async {
     final page = await _client.searchSongs(query, nextPage: nextPage);
+    final albums = await _resolveAlbums(page.tracks);
     return (
-      tracks: page.tracks.map(_toTrack).toList(),
+      tracks: [
+        for (final song in page.tracks) _toTrack(song, albums[song.videoId]),
+      ],
       nextPage: page.nextPage,
     );
   }
@@ -100,7 +109,9 @@ class YouTubeMusicRepository {
     }
 
     try {
-      final track = _toTrack(await _client.getTrack(videoId));
+      final details = await _client.getTrack(videoId);
+      final albums = await _resolveAlbums([details]);
+      final track = _toTrack(details, albums[videoId]);
       await saveTracks([track]);
       return Result.success(track);
     } on AppFailure catch (failure) {
@@ -159,21 +170,54 @@ class YouTubeMusicRepository {
     }
   }
 
-  Track _toTrack(YouTubeTrackInfo details) => Track(
+  Track _toTrack(YouTubeTrackInfo details, String? albumFallback) => Track(
     id: 'youtube_${details.videoId}',
     sourceId: 'source_youtube_music',
     youtubeVideoId: details.videoId,
     title: details.title,
     normalizedTitle: MetadataNormalizationService.searchKey(details.title),
     artistName: details.artist,
-    albumName: details.albumName,
+    albumName: details.albumName ?? albumFallback,
     durationMs: details.durationMs,
     artworkUrl: details.artworkUrl,
   );
 
-  YouTubeMusicSection _toSection(YouTubeHomeShelf shelf) => (
-    title: shelf.title,
-    tracks: shelf.tracks.map(_toTrack).toList(),
-    collections: shelf.collections,
-  );
+  Future<Map<String, String>> _resolveAlbums(
+    Iterable<YouTubeTrackInfo> songs, {
+    String? albumTitle,
+  }) async {
+    final known = {
+      for (final song in songs) song.videoId: ?(song.albumName ?? albumTitle),
+    };
+    await rememberYouTubeAlbums(_database, known);
+    if (albumTitle != null) return known;
+    final missing = songs
+        .map((song) => song.videoId)
+        .where((id) => !known.containsKey(id));
+    return {
+      ...known,
+      ...await resolveYouTubeAlbums(_database, _client, missing),
+    };
+  }
+
+  Future<List<YouTubeMusicSection>> _toSections(
+    List<YouTubeHomeShelf> shelves, {
+    String? albumTitle,
+  }) async {
+    final albums = await _resolveAlbums(
+      shelves.expand((shelf) => shelf.tracks),
+      albumTitle: albumTitle,
+    );
+    return [
+      for (final shelf in shelves)
+        (
+          title: shelf.title,
+          tracks: [
+            for (final song in shelf.tracks)
+              _toTrack(song, albums[song.videoId]),
+          ],
+          collections: shelf.collections,
+        ),
+    ];
+  }
 }

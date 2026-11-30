@@ -83,8 +83,10 @@ class _YouTubeMusicTrackSliverState
 
   @override
   Widget build(BuildContext context) {
-    final currentId = ref.watch(
-      playerStateProvider.select((state) => state.value?.currentTrack?.id),
+    final (currentId, currentAlbum) = ref.watch(
+      currentTrackDetailsProvider.select(
+        (details) => (details.track?.id, details.album),
+      ),
     );
     return SliverMainAxisGroup(
       slivers: [
@@ -102,9 +104,13 @@ class _YouTubeMusicTrackSliverState
           itemCount: widget.tracks.length,
           itemBuilder: (context, index) {
             final track = widget.tracks[index];
+            final isPlaying = track.id == currentId;
             return SongRow(
-              track: track,
-              isPlaying: track.id == currentId,
+              track:
+                  isPlaying && track.albumName == null && currentAlbum != null
+                  ? track.copyWith(albumName: currentAlbum)
+                  : track,
+              isPlaying: isPlaying,
               onTap: () => _play(index),
               onMore: () => _options(track),
             );
@@ -192,33 +198,21 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
       _error = null;
     });
     final continuation = _nextPage;
+    final collection = widget.collection;
     try {
       final page = await ref
           .read(youtubeMusicRepositoryProvider)
           .browseCollection(
-            widget.collection.browseId,
+            collection.browseId,
             nextPage: continuation,
             account: widget.account,
+            albumTitle: collection.category == YouTubeMusicCategory.albums
+                ? collection.title
+                : null,
           );
       if (!mounted) return;
-      final collection = widget.collection;
-      final sections = collection.category == YouTubeMusicCategory.albums
-          ? page.sections.map(
-              (section) => (
-                title: section.title,
-                collections: section.collections,
-                tracks: [
-                  for (final track in section.tracks)
-                    if (track.albumName == null)
-                      track.copyWith(albumName: collection.title)
-                    else
-                      track,
-                ],
-              ),
-            )
-          : page.sections;
       setState(() {
-        _sections = [..._sections, ...sections];
+        _sections = [..._sections, ...page.sections];
         _nextPage = page.nextPage == continuation ? null : page.nextPage;
         _loading = false;
       });

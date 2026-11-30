@@ -34,6 +34,12 @@ class SongRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
+    final artist = track.artistName ?? 'Unknown Artist';
+    final album = track.displayAlbumName;
+    final showAlbumOnOwnLine = track.youtubeVideoId != null && album != null;
+    final detailColor = isDark
+        ? CupertinoColors.white.withOpacity(0.6)
+        : CupertinoColors.black.withOpacity(0.6);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -133,20 +139,27 @@ class SongRow extends StatelessWidget {
                         ),
                       Expanded(
                         child: Text(
-                          '${track.artistName ?? 'Unknown Artist'} · ${track.albumName ?? 'Unknown Album'}',
+                          showAlbumOnOwnLine || album == null
+                              ? artist
+                              : '$artist · $album',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w400,
-                            color: isDark
-                                ? CupertinoColors.white.withOpacity(0.6)
-                                : CupertinoColors.black.withOpacity(0.6),
+                            color: detailColor,
                           ),
                         ),
                       ),
                     ],
                   ),
+                  if (showAlbumOnOwnLine)
+                    Text(
+                      album,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: detailColor),
+                    ),
                 ],
               ),
             ),

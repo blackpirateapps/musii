@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +55,83 @@ void main() {
   });
 
   test(
+    'catalog fills missing albums by video ID and reuses saved names',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      const client = YouTubeMusicClient(channel);
+      final repository = YouTubeMusicRepository(
+        database,
+        client,
+        YouTubeMusicAccountRepository(InMemoryCredentialStore(), client),
+      );
+      const unknownId = '5NV6Rdv1a3I';
+      const tracks = [
+        {'videoId': videoId, 'title': 'Song'},
+        {'videoId': unknownId, 'title': 'Video'},
+      ];
+      final page = {
+        'sections': [
+          {'title': 'Songs', 'tracks': tracks},
+        ],
+      };
+      final albumRequests = <List<Object?>>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'getHome':
+          case 'getCollection':
+            return page;
+          case 'searchSongs':
+            return {'tracks': tracks};
+          case 'getAlbumNames':
+            albumRequests.add((call.arguments as Map)['videoIds'] as List);
+            if (albumRequests.length > 1) {
+              throw PlatformException(code: 'network');
+            }
+            return {videoId: 'Resolved Album', 'unrequested': 'Other Album'};
+          default:
+            fail('Unexpected YouTube Music method: ${call.method}');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final home = await repository.browseHome();
+      expect(home.single.tracks.map((track) => track.albumName), [
+        'Resolved Album',
+        null,
+      ]);
+      await repository.saveTracks(home.single.tracks);
+
+      final search = await repository.searchSongs('Song');
+      expect(search.tracks.map((track) => track.albumName), [
+        'Resolved Album',
+        null,
+      ]);
+      expect(albumRequests, [
+        [videoId, unknownId],
+        [unknownId],
+      ]);
+
+      final album = await repository.browseCollection(
+        'MPRE_album',
+        albumTitle: 'Collection Title',
+      );
+      expect(album.sections.single.tracks.map((track) => track.albumName), [
+        'Collection Title',
+        'Collection Title',
+      ]);
+      final refreshedHome = await repository.browseHome();
+      expect(refreshedHome.single.tracks.map((track) => track.albumName), [
+        'Resolved Album',
+        'Collection Title',
+      ]);
+      expect(albumRequests, hasLength(2));
+    },
+  );
+
+  test(
     'mixed queue restores and ignores a stream resolved after skipping',
     () async {
       final database = AppDatabase(NativeDatabase.memory());
@@ -66,6 +144,7 @@ void main() {
         YouTubeMusicAccountRepository(InMemoryCredentialStore(), client),
       );
       final lateStream = Completer<Map<String, String>>();
+      final albumLookup = Completer<Map<String, String>>();
       final resolving = Completer<void>();
       var resolves = 0;
       const freshUrl = 'https://example.com/fresh';
@@ -74,6 +153,12 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getAlbumNames') {
+          expect(call.arguments, {
+            'videoIds': [videoId],
+          });
+          return albumLookup.future;
+        }
         expect(call.arguments, {'videoId': videoId});
         if (call.method == 'getTrack') {
           return {
@@ -105,15 +190,14 @@ void main() {
           .dataOrNull!;
       expect(again.id, imported.id);
       expect(imported.albumName, 'YouTube Album');
-      await repository.saveTracks([
-        const Track(
-          id: 'youtube_$videoId',
-          sourceId: 'source_youtube_music',
-          youtubeVideoId: videoId,
-          title: 'YouTube Song',
-          normalizedTitle: 'youtube song',
-        ),
-      ]);
+      const withoutAlbum = Track(
+        id: 'youtube_$videoId',
+        sourceId: 'source_youtube_music',
+        youtubeVideoId: videoId,
+        title: 'YouTube Song',
+        normalizedTitle: 'youtube song',
+      );
+      await repository.saveTracks([withoutAlbum]);
       expect(
         (await database.select(database.tracks).getSingle()).albumName,
         'YouTube Album',
@@ -196,7 +280,7 @@ void main() {
       final playback = handler();
       await playback.loadAndPlayTrack(
         first,
-        queue: [first, imported, last, imported],
+        queue: [first, imported, last, withoutAlbum],
       );
       final skippedLoad = playback.skipToNext();
       await resolving.future;
@@ -211,9 +295,19 @@ void main() {
       );
       expect(playback.currentSnapshot.currentTrack?.id, last.id);
 
+      await (database.update(database.tracks)
+            ..where((row) => row.youtubeVideoId.equals(videoId)))
+          .write(const TracksCompanion(albumName: Value(null)));
+      final albumUpdated = playback.snapshotStream.firstWhere(
+        (state) =>
+            state.currentTrack?.youtubeVideoId == videoId &&
+            state.currentTrack?.albumName == 'YouTube Album',
+      );
       await playback.skipToNext();
       expect(playback.currentSnapshot.queueIndex, 3);
-      final playingTrack = playback.currentSnapshot.currentTrack!;
+      expect(playback.currentSnapshot.currentTrack?.albumName, isNull);
+      albumLookup.complete({videoId: 'YouTube Album'});
+      final playingTrack = (await albumUpdated).currentTrack!;
       expect(playingTrack.youtubeVideoId, videoId);
       expect(playingTrack.albumName, 'YouTube Album');
       expect(playingTrack.format, 'm4a');
@@ -221,6 +315,7 @@ void main() {
       expect(playingTrack.sampleRate, 44100);
       expect(playingTrack.channels, 2);
       expect(playingTrack.fileSize, 5983881);
+      expect(playback.mediaItem.value?.album, 'YouTube Album');
       verify(() => player.setUrl(freshUrl, initialPosition: Duration.zero))
           .called(1);
 
