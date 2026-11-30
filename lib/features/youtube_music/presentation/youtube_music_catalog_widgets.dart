@@ -151,18 +151,25 @@ class YouTubeMusicCollectionSliver extends StatelessWidget {
           title: Text(collection.title),
           subtitle: subtitle == null ? null : Text(subtitle),
           trailing: const CupertinoListTileChevron(),
-          onTap: () => Navigator.of(context).push(
-            CupertinoPageRoute<void>(
-              builder: (_) => _YouTubeMusicCollectionPage(
-                collection: collection,
-                account: account,
-              ),
-            ),
-          ),
+          onTap: () =>
+              openYouTubeMusicCollection(context, collection, account: account),
         );
       },
     );
   }
+}
+
+void openYouTubeMusicCollection(
+  BuildContext context,
+  YouTubeMusicCollection collection, {
+  YouTubeMusicAccount? account,
+}) {
+  Navigator.of(context).push(
+    CupertinoPageRoute<void>(
+      builder: (_) =>
+          _YouTubeMusicCollectionPage(collection: collection, account: account),
+    ),
+  );
 }
 
 class _YouTubeMusicCollectionPage extends ConsumerStatefulWidget {
@@ -218,6 +225,10 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
       });
     } catch (error) {
       if (!mounted) return;
+      final account = widget.account;
+      if (account != null && error is AuthenticationFailure) {
+        ref.read(youtubeMusicExpiredAccountProvider.notifier).expire(account);
+      }
       setState(() {
         _error = youtubeMusicErrorMessage(error);
         _loading = false;
@@ -229,7 +240,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
   Widget build(BuildContext context) {
     final account = widget.account;
     if (account != null &&
-        !identical(ref.watch(youtubeMusicAccountProvider).value, account)) {
+        !identical(ref.watch(activeYouTubeMusicAccountProvider), account)) {
       return const CupertinoPageScaffold(
         navigationBar: CupertinoNavigationBar(middle: Text('YouTube Music')),
         child: SafeArea(

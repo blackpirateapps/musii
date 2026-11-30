@@ -1,6 +1,6 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.24.0
+> **Document Version**: 1.25.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
 > **Last Verified**: 2026-11-30 against application commit `eac7633`
 > **App Identifier**: `com.blackpirateapps.musii`  
@@ -59,27 +59,14 @@ Both rounds of the music library audit are resolved. The reports retain the orig
 
 The music library regressions cover Unicode identity repair on incremental sync, literal search and live search refresh, shared-account membership, resumed deletion checks, verified offline audio, and precise playlist entry removal. The audit reports contain the verification results for their respective revisions.
 
-### 1. Home Screen Experience (Visual Authority)
-Located in `lib/features/library/presentation/pages/home_page.dart` and `lib/features/library/presentation/widgets/`:
-- **Source selection**: Home shows Google Drive and YouTube Music when Drive is connected. Without a Drive connection, Home opens YouTube Music and the account control still offers Drive setup. Search offers Library and YouTube Music. The YouTube Music source exposes Songs, Albums, Artists, and Playlists in both screens.
-- **Atmospheric Twilight Backdrop**: Rich twilight and warm sunset gradient glow (`RadialGradient`) with 90px Gaussian blur, giving Cupertino dark mode depth and warmth without visual noise.
-- **Dynamic Header & Subtitle**: Time-of-day greeting (`AppGreeting.getGreeting()`) paired with the subtitle *"Your music, your way."* in clean Cupertino typography.
-- **Upper-Right Account Control (`AccountInfoSheet`)**: Subtle 38px circular avatar with Google profile photo or fallback avatar. Tapping opens a Cupertino modal sheet displaying Google account info, live music library statistics (song, album, artist counts), Google Drive connection state, and last sync timestamp.
-- **Continue Listening Card (`ContinueListeningCard`)**:
-  - Derived from active playback state or recent history.
-  - Frosted glass container with rounded corners (`22px`), 1px translucent border, and subtle drop shadow.
-  - Square album artwork (102px, radius 16px).
-  - Left metadata: Song title (bold 16sp), artist name (13sp), album name (12sp), and technical badge pill (`FLAC · 706 kbps`, `MP3 · 320 kbps`).
-  - Right circular play/pause action button (48px circle, translucent fill).
-  - Bottom scrubber bar: Thin progress line with circular white thumb dot, current position (`1:43`), and remaining time (`-2:20`).
-- **Horizontal Carousels for All Music Sections (`HomeArtworkCard`)**:
-  - **Favorites**: Horizontal artwork carousel of favorited songs.
-  - **Recently Played**: Horizontal carousel derived from actual playback history.
-  - **Recently Added**: Horizontal carousel of recently added/indexed music (replaces legacy dense vertical rows).
-  - **Albums & Playlists**: Horizontal carousels of square artwork cards.
-  - **Artists**: Horizontal carousel of circular artist items.
-- **Refined Section Headers (`SectionHeader`)**: Bold section titles with subtle "See All >" affordances and title chevrons where appropriate.
-- **Content-aware layout**: The Drive panel renders sections with indexed data. A connected account with an empty library gets a folder-picker prompt.
+### 1. Home screen
+
+- Home opens on **All Music**. **Google Drive** and **YouTube Music** are always available in the same tab. The indexed shell retains the selected filter and scroll position across tabs and pushed pages. Selecting a different filter scrolls Home to the top.
+- **All Music** shows Continue Listening, unified Recently Played, a compact YouTube Music mix or account action, and the populated Drive shelves. **Google Drive** limits the track shelves to Drive and keeps indexed and offline content visible during setup or sync. Drive playlist shelves include local playlists with Drive entries. Those playlist detail views queue the Drive entries. Opening Home does not initiate a sync.
+- SQLite history supplies the latest row per canonical track ID, ordered by `played_at` and history row ID, both descending. Home and its full history pages use that same order and filter by provider ID. Historical Continue Listening uses the position recorded when playback paused, if available, and passes it to the audio loader. An active or restored track uses the shared player state, with interactive seeking enabled after loading.
+- **YouTube Music** shows the current account, its library link, up to two mixes, and recent YouTube Music history from Musii. The account mixes endpoint supplies artwork, titles, and any continuation. **See All** uses the existing paginated mixes page when there is more to browse. Public regional discovery and category search work independently of the account and appear below the featured feed.
+- An account instance scopes the mixes request. Authentication rejection replaces private content with reconnect controls. A network error keeps that account and any cached mixes and offers a retry. Drive OAuth and YouTube Music sign-in remain independent.
+- Home uses the existing greeting, account controls, artwork fallbacks, navigation shell, and MiniPlayer. The dark backdrop uses warm and cool gradients. Light mode uses the app's Cupertino palette. Live position ticks update the scrubber and mini-player progress independently of the Home feed.
 
 ### 2. Now Playing Experience (Visual Authority)
 
@@ -287,8 +274,8 @@ Located in `lib/features/playback/presentation/widgets/now_playing_inline_lyrics
 
 | When changing | Start with | Contract |
 | --- | --- | --- |
-| Home, search, and collection screens | [Discovery sliver](../lib/features/youtube_music/presentation/youtube_music_discovery_sliver.dart) and [catalog widgets](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart) | Home and Search share discovery. Album pages supply their release title for rows without an album name. Other lists reuse saved albums and request missing album credits by exact video ID from the YouTube Music queue endpoint. Song rows show the album on its own line when available. Album and playlist pages queue the loaded tracks. Artist pages expose songs and releases. Pagination uses service continuations, and search discards superseded responses. |
-| YouTube Music sign-in | [Android sign-in](../android/app/src/main/kotlin/com/blackpirateapps/musii/YouTubeMusicSignIn.kt) and [account repository](../lib/features/youtube_music/data/youtube_music_account_repository.dart) | The YouTube Music source in Home opens Google's sign-in page in a WebView. Navigation history and page completion trigger checks for cookies scoped to YouTube Music. Musii verifies the account with YouTube Music before dismissing the WebView, clearing its cookies, and saving the verified session in secure storage. The account menu offers reconnect and sign-out. Account changes discard private browsing results. |
+| Home, search, and collection screens | [Discovery sliver](../lib/features/youtube_music/presentation/youtube_music_discovery_sliver.dart) and [catalog widgets](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart) | The YouTube Music Home filter and Search share catalog widgets. Album pages supply their release title for rows without an album name. Other lists reuse saved albums and request missing album credits by exact video ID from the YouTube Music queue endpoint. Song rows show the album on its own line when available. Album and playlist pages queue the loaded tracks. Artist pages expose songs and releases. Pagination uses service continuations, and search discards superseded responses. |
+| YouTube Music sign-in | [Android sign-in](../android/app/src/main/kotlin/com/blackpirateapps/musii/YouTubeMusicSignIn.kt) and [account repository](../lib/features/youtube_music/data/youtube_music_account_repository.dart) | The YouTube Music account action opens Google's sign-in page in a WebView. Navigation history and page completion trigger checks for cookies scoped to YouTube Music. Musii verifies the account with YouTube Music before dismissing the WebView, clearing its cookies, and saving the verified session in secure storage. The account menu offers reconnect and sign-out. Account changes discard private browsing results. |
 | YouTube Music library and mixes | [Account feed](../lib/features/youtube_music/presentation/youtube_music_account_feed_page.dart) and [Android catalog bridge](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) | Home offers Your Library and Mixes for You. Library also links directly to the YouTube Music collection. The library lists saved songs, albums, followed artists, and playlists. Both feeds follow service continuations. Mixes load through playlist browse or the YouTube Music queue endpoint. |
 | Remote catalog and links | [Client](../lib/features/youtube_music/data/youtube_music_client.dart) and [repository](../lib/features/youtube_music/data/youtube_music_repository.dart) | Android registers `musii/youtube_music` on the Flutter engine. Home reads the device region and supplements missing categories from Explore and Charts. Song search reads YouTube Music's catalog rows and their album links. Collection search uses NewPipe's Music filters. Collections open by browse ID. Search → Play a YouTube Music Link accepts public on-demand song links. |
 | Track identity, queue, and playback | [Drift schema](../lib/core/database/tables.dart), [migration](../lib/core/database/app_database.dart), and [audio handler](../lib/features/playback/data/repositories/playback_repository_impl.dart) | Schema v13 preserves Drive track IDs. Each row has exactly one provider ID, and YouTube rows use the local ID `youtube_<videoId>`. Browse results stay in memory until the selected track or queue is saved, while newly found album names fill gaps in existing rows. Persist tracks before queue rows so restoration can join them. Queue-entry IDs distinguish repeated occurrences of the same track. Playback can look up a missing album in the background and refresh Now Playing and the media session. |
@@ -327,7 +314,7 @@ For `eac7633`, live signed-out Home loaded songs and collections in India and th
 5. **Playlist Reordering Index**:
    - When moving items in `PlaylistRepositoryImpl.reorderPlaylistTracks(playlistId, oldIndex, newIndex)`, do not apply an off-by-one decrement in the repository layer; the repository operates on target index slots directly.
 6. **Auth Stream Cold Start — Broadcast Stream Initial Value**:
-   - `GoogleAuthRepository._userStreamController` emits sign-in and sign-out events. On cold start, `watchCurrentUser()` first yields the current user from silent sign-in or the DB fallback. Home uses that first value to expose the connected Drive source.
+   - `GoogleAuthRepository._userStreamController` emits sign-in and sign-out events. On cold start, `watchCurrentUser()` first yields the current user from silent sign-in or the DB fallback. Home uses that first value to show Drive account status and setup actions.
 7. **AudioService Platform Channel Binding in Tests**:
    - `AudioService.init` interacts with Android native platform channels (`flutter.baseflow.com/permissions/methods`, `com.ryanheise.audioservice`). In unit and widget tests, avoid calling raw `AudioService.init` without mock platform channels; `MusiiAudioHandler` can be instantiated directly or overridden via `musiiAudioHandlerProvider.overrideWithValue(...)` or `playerStateProvider.overrideWith(...)`.
 8. **Stale Audio Prevention & Track Loading State in Playback Pipeline**:

@@ -33,6 +33,7 @@ class FakePlaybackRepository implements PlaybackRepository {
     Track track, {
     List<Track>? queue,
     int? queueIndex,
+    Duration initialPosition = Duration.zero,
   }) async {}
 
   @override

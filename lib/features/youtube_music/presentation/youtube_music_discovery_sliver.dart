@@ -5,13 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
-import '../../../core/error/failures.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/empty_state.dart';
-import '../../library/presentation/widgets/section_header.dart';
+import '../../library/presentation/widgets/home_sections.dart';
+import '../data/youtube_music_repository.dart';
 import '../domain/youtube_music_collection.dart';
-import 'youtube_music_account_feed_page.dart';
-import 'youtube_music_account_tile.dart';
 import 'youtube_music_catalog_widgets.dart';
 
 class YouTubeMusicDiscoverySliver extends ConsumerStatefulWidget {
@@ -108,18 +106,9 @@ class _YouTubeMusicDiscoverySliverState
   @override
   Widget build(BuildContext context) {
     final showHome = widget.browse && _query.isEmpty;
+    final home = showHome ? ref.watch(youtubeMusicHomeProvider) : null;
     return SliverMainAxisGroup(
       slivers: [
-        if (showHome)
-          CupertinoSliverRefreshControl(
-            onRefresh: () async {
-              ref.invalidate(youtubeMusicHomeProvider);
-              await ref
-                  .read(youtubeMusicHomeProvider.future)
-                  .then<void>((_) {}, onError: (Object _) {});
-            },
-          ),
-        if (showHome) ..._accountActions(),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(
@@ -160,103 +149,71 @@ class _YouTubeMusicDiscoverySliverState
             ),
           ),
         ),
-        if (showHome) ..._home() else if (_query.isNotEmpty) ..._search(),
-        const SliverToBoxAdapter(child: SizedBox(height: 110)),
+        if (home != null)
+          ..._home(home)
+        else if (_query.isNotEmpty)
+          ..._search(),
+        if (!widget.browse)
+          const SliverToBoxAdapter(child: SizedBox(height: 110)),
       ],
     );
   }
 
-  List<Widget> _accountActions() {
-    final account = ref.watch(youtubeMusicAccountProvider).value;
-    return [
-      const SliverToBoxAdapter(child: YouTubeMusicAccountTile()),
-      if (account != null)
+  List<Widget> _home(AsyncValue<List<YouTubeMusicSection>> home) {
+    return home.when(
+      skipError: true,
+      loading: () => [_progress()],
+      error: (error, _) => [
         SliverToBoxAdapter(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              CupertinoButton(
-                onPressed: () => Navigator.of(context).push(
-                  CupertinoPageRoute<void>(
-                    builder: (_) => const YouTubeMusicAccountFeedPage.library(),
-                  ),
-                ),
-                child: const Text('Your Library'),
-              ),
-              CupertinoButton(
-                onPressed: () => Navigator.of(context).push(
-                  CupertinoPageRoute<void>(
-                    builder: (_) => const YouTubeMusicAccountFeedPage.mixes(),
-                  ),
-                ),
-                child: const Text('Mixes for You'),
-              ),
-            ],
+          child: EmptyState(
+            icon: CupertinoIcons.music_note_2,
+            title: 'Could not load YouTube Music',
+            subtitle: youtubeMusicErrorMessage(error),
+            actionLabel: 'Retry',
+            onAction: () => ref.invalidate(youtubeMusicHomeProvider),
           ),
         ),
-    ];
-  }
-
-  List<Widget> _home() {
-    final account = ref.watch(youtubeMusicAccountProvider).value;
-    return ref
-        .watch(youtubeMusicHomeProvider)
-        .when(
-          skipLoadingOnReload: false,
-          loading: () => [_progress()],
-          error: (error, _) => [
+      ],
+      data: (sections) {
+        final songs = _category == YouTubeMusicCategory.songs;
+        final visible = sections.where(
+          (section) => songs
+              ? section.tracks.isNotEmpty
+              : section.collections.any((item) => item.category == _category),
+        );
+        return [
+          if (home.hasError)
             SliverToBoxAdapter(
-              child: EmptyState(
-                icon: CupertinoIcons.music_note_2,
-                title: 'Could not load YouTube Music',
-                subtitle: youtubeMusicErrorMessage(error),
-                actionLabel: error is AuthenticationFailure ? null : 'Retry',
-                onAction: error is AuthenticationFailure
-                    ? null
-                    : () => ref.invalidate(youtubeMusicHomeProvider),
+              child: CupertinoButton(
+                onPressed: () => ref.invalidate(youtubeMusicHomeProvider),
+                child: const Text('Retry YouTube Music discovery'),
               ),
             ),
-            if (error is AuthenticationFailure)
-              const SliverToBoxAdapter(
-                child: YouTubeMusicAccountTile(reconnect: true),
+          if (visible.isEmpty)
+            const SliverToBoxAdapter(
+              child: EmptyState(
+                icon: CupertinoIcons.music_note_2,
+                title: 'No recommendations available',
+                subtitle: 'Try searching YouTube Music.',
+              ),
+            ),
+          for (final section in visible) ...[
+            if (section.title.isNotEmpty)
+              SliverToBoxAdapter(
+                child: HomeSectionHeader(title: section.title),
+              ),
+            if (songs)
+              YouTubeMusicTrackSliver(tracks: section.tracks)
+            else
+              YouTubeMusicCollectionSliver(
+                collections: section.collections
+                    .where((item) => item.category == _category)
+                    .toList(),
               ),
           ],
-          data: (sections) {
-            final songs = _category == YouTubeMusicCategory.songs;
-            final visible = sections.where(
-              (section) => songs
-                  ? section.tracks.isNotEmpty
-                  : section.collections.any(
-                      (item) => item.category == _category,
-                    ),
-            );
-            return [
-              if (visible.isEmpty)
-                const SliverToBoxAdapter(
-                  child: EmptyState(
-                    icon: CupertinoIcons.music_note_2,
-                    title: 'No recommendations available',
-                    subtitle: 'Try searching YouTube Music.',
-                  ),
-                ),
-              for (final section in visible) ...[
-                if (section.title.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: SectionHeader(title: section.title),
-                  ),
-                if (songs)
-                  YouTubeMusicTrackSliver(tracks: section.tracks)
-                else
-                  YouTubeMusicCollectionSliver(
-                    account: account,
-                    collections: section.collections
-                        .where((item) => item.category == _category)
-                        .toList(),
-                  ),
-              ],
-            ];
-          },
-        );
+        ];
+      },
+    );
   }
 
   List<Widget> _search() {

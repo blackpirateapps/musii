@@ -64,25 +64,39 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
   }
 
   @override
-  Stream<List<Playlist>> watchPlaylists() {
-    return (_database.select(_database.playlists)
-          ..orderBy([(tbl) => OrderingTerm.desc(tbl.updatedAt)]))
-        .watch()
-        .map((rows) {
-          return rows
-              .map(
-                (r) => Playlist(
-                  id: r.id,
-                  name: r.name,
-                  description: r.description,
-                  artworkPath: r.artworkPath,
-                  trackCount: r.trackCount,
-                  createdAt: r.createdAt,
-                  updatedAt: r.updatedAt,
-                ),
-              )
-              .toList();
-        });
+  Stream<List<Playlist>> watchPlaylists({bool driveOnly = false}) {
+    final playlists = _database.playlists;
+    final query = _database.select(playlists)
+      ..orderBy([(tbl) => OrderingTerm.desc(tbl.updatedAt)]);
+    if (driveOnly) {
+      final entries = _database.playlistTracks;
+      final tracks = _database.tracks;
+      final driveEntries =
+          _database.selectOnly(entries).join([
+              innerJoin(tracks, tracks.id.equalsExp(entries.trackId)),
+            ])
+            ..addColumns([entries.id])
+            ..where(
+              entries.playlistId.equalsExp(playlists.id) &
+                  tracks.driveFileId.isNotNull(),
+            );
+      query.where((_) => existsQuery(driveEntries));
+    }
+    return query.watch().map((rows) {
+      return rows
+          .map(
+            (r) => Playlist(
+              id: r.id,
+              name: r.name,
+              description: r.description,
+              artworkPath: r.artworkPath,
+              trackCount: r.trackCount,
+              createdAt: r.createdAt,
+              updatedAt: r.updatedAt,
+            ),
+          )
+          .toList();
+    });
   }
 
   @override

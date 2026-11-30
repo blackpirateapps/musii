@@ -4,11 +4,28 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
+import '../../../../core/constants/app_constants.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../pages/now_playing_page.dart';
 
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});
+
+  static double bottomClearance(
+    BuildContext context, {
+    required bool hasTrack,
+  }) =>
+      MediaQuery.viewPaddingOf(context).bottom +
+      AppLayout.tabBarHeight +
+      (hasTrack ? _dockHeight(context) : 0) +
+      AppSpacing.sm;
+
+  static double _dockHeight(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final metadataHeight = 1 + (scaler.scale(14) + scaler.scale(12)) * 1.4;
+    // The row contains controls, two single-line labels, and a square cover.
+    return 8 + 12 + 1 + (metadataHeight < 44 ? 44 : metadataHeight);
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -76,8 +93,8 @@ class MiniPlayer extends ConsumerWidget {
                             artworkUrl: track.artworkUrl,
                             title: track.title,
                             artist: track.artistName,
-                            size: 36,
-                            borderRadius: 6.0,
+                            size: 44,
+                            borderRadius: AppRadii.small - 4,
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -117,8 +134,8 @@ class MiniPlayer extends ConsumerWidget {
                         ),
                         // Play/Pause Button
                         CupertinoButton(
-                          padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                          minSize: 0,
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size.square(44),
                           onPressed: () {
                             if (isPlaying) {
                               ref.read(playbackRepositoryProvider).pause();
@@ -126,36 +143,44 @@ class MiniPlayer extends ConsumerWidget {
                               ref.read(playbackRepositoryProvider).resume();
                             }
                           },
-                          child: isBuffering
-                              ? CupertinoActivityIndicator(
-                                  radius: 8,
-                                  color: isDark
-                                      ? CupertinoColors.white
-                                      : CupertinoColors.black,
-                                )
-                              : Icon(
-                                  isPlaying
-                                      ? CupertinoIcons.pause_fill
-                                      : CupertinoIcons.play_fill,
-                                  size: 20,
-                                  color: isDark
-                                      ? CupertinoColors.white
-                                      : CupertinoColors.black,
-                                ),
+                          child: Semantics(
+                            label: isPlaying ? 'Pause' : 'Play',
+                            excludeSemantics: true,
+                            child: isBuffering
+                                ? CupertinoActivityIndicator(
+                                    radius: 8,
+                                    color: isDark
+                                        ? CupertinoColors.white
+                                        : CupertinoColors.black,
+                                  )
+                                : Icon(
+                                    isPlaying
+                                        ? CupertinoIcons.pause_fill
+                                        : CupertinoIcons.play_fill,
+                                    size: 20,
+                                    color: isDark
+                                        ? CupertinoColors.white
+                                        : CupertinoColors.black,
+                                  ),
+                          ),
                         ),
                         // Next Track Button
                         CupertinoButton(
                           padding: EdgeInsets.zero,
-                          minSize: 0,
+                          minimumSize: const Size.square(44),
                           onPressed: () {
                             ref.read(playbackRepositoryProvider).skipToNext();
                           },
-                          child: Icon(
-                            CupertinoIcons.forward_fill,
-                            size: 20,
-                            color: isDark
-                                ? CupertinoColors.white
-                                : CupertinoColors.black,
+                          child: Semantics(
+                            label: 'Next track',
+                            excludeSemantics: true,
+                            child: Icon(
+                              CupertinoIcons.forward_fill,
+                              size: 20,
+                              color: isDark
+                                  ? CupertinoColors.white
+                                  : CupertinoColors.black,
+                            ),
                           ),
                         ),
                       ],

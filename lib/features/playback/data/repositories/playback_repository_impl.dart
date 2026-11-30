@@ -257,7 +257,12 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void _emitSnapshot(PlayerStateSnapshot snapshot) {
-    _snapshot = snapshot;
+    _snapshot = snapshot.copyWith(
+      canSeek:
+          _loadedTrackId != null &&
+          _loadedTrackId == snapshot.currentTrack?.id &&
+          !snapshot.hasLoadError,
+    );
     _stateController.add(_snapshot);
   }
 
@@ -307,6 +312,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     List<Track>? queue,
     List<QueueItem>? queueItems,
     int? queueIndex,
+    Duration initialPosition = Duration.zero,
   }) async {
     if (queueItems != null) {
       _currentQueue = queueItems
@@ -349,7 +355,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     // Sync media session queue immediately
     _syncMediaQueue();
     unawaited(_persistQueue());
-    await _loadCurrentTrack(_currentTrack ?? _resolveTrackArtwork(track));
+    await _loadCurrentTrack(
+      _currentTrack ?? _resolveTrackArtwork(track),
+      position: initialPosition,
+    );
   }
 
   Future<void> _loadCurrentTrack(
@@ -1155,11 +1164,17 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
       _audioHandler.snapshotStream;
 
   @override
-  Future<void> playTrack(Track track, {List<Track>? queue, int? queueIndex}) {
+  Future<void> playTrack(
+    Track track, {
+    List<Track>? queue,
+    int? queueIndex,
+    Duration initialPosition = Duration.zero,
+  }) {
     return _audioHandler.loadAndPlayTrack(
       track,
       queue: queue,
       queueIndex: queueIndex,
+      initialPosition: initialPosition,
     );
   }
 

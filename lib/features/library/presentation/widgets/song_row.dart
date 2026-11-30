@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
+import 'home_surfaces.dart';
 
 class SongRow extends StatelessWidget {
   final Track track;
@@ -12,6 +13,8 @@ class SongRow extends StatelessWidget {
   final VoidCallback? onMore;
   final VoidCallback? onLongPress;
   final int? trackNumber;
+  final bool compact;
+  final String? subtitle;
 
   const SongRow({
     super.key,
@@ -21,6 +24,8 @@ class SongRow extends StatelessWidget {
     this.onMore,
     this.onLongPress,
     this.trackNumber,
+    this.compact = false,
+    this.subtitle,
   });
 
   String _formatDuration(int ms) {
@@ -36,10 +41,23 @@ class SongRow extends StatelessWidget {
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     final artist = track.artistName ?? 'Unknown Artist';
     final album = track.displayAlbumName;
-    final showAlbumOnOwnLine = track.youtubeVideoId != null && album != null;
-    final detailColor = isDark
+    final showAlbumOnOwnLine =
+        !compact && track.youtubeVideoId != null && album != null;
+    final detail =
+        subtitle ??
+        (compact
+            ? track.artistName
+            : showAlbumOnOwnLine || album == null
+            ? artist
+            : '$artist · $album');
+    final detailColor = compact
+        ? homeSecondaryColor(context)
+        : isDark
         ? CupertinoColors.white.withOpacity(0.6)
         : CupertinoColors.black.withOpacity(0.6);
+    final activeColor = compact
+        ? homeActionColor(context)
+        : CupertinoColors.systemPink;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -53,9 +71,9 @@ class SongRow extends StatelessWidget {
         }
       },
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: 12.0,
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? AppSpacing.lg : AppSpacing.md,
+          vertical: compact ? AppSpacing.xxs : AppSpacing.sm,
         ),
         child: Row(
           children: [
@@ -77,13 +95,15 @@ class SongRow extends StatelessWidget {
             else
               Padding(
                 padding: const EdgeInsets.only(right: 16.0),
-                child: AlbumArtwork(
-                  artworkPath: track.artworkPath,
-                  artworkUrl: track.artworkUrl,
-                  title: track.title,
-                  artist: track.artistName,
-                  size: 52,
-                  borderRadius: 10.0,
+                child: ExcludeSemantics(
+                  child: AlbumArtwork(
+                    artworkPath: track.artworkPath,
+                    artworkUrl: track.artworkUrl,
+                    title: track.title,
+                    artist: track.artistName,
+                    size: 52,
+                    borderRadius: 10.0,
+                  ),
                 ),
               ),
             Expanded(
@@ -94,12 +114,12 @@ class SongRow extends StatelessWidget {
                   Row(
                     children: [
                       if (isPlaying)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 6.0),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6.0),
                           child: Icon(
                             CupertinoIcons.speaker_2_fill,
                             size: 14,
-                            color: CupertinoColors.systemPink,
+                            color: activeColor,
                           ),
                         ),
                       Expanded(
@@ -114,7 +134,7 @@ class SongRow extends StatelessWidget {
                                 : FontWeight.w500,
                             letterSpacing: -0.2,
                             color: isPlaying
-                                ? CupertinoColors.systemPink
+                                ? activeColor
                                 : (isDark
                                       ? CupertinoColors.white
                                       : CupertinoColors.black),
@@ -123,36 +143,36 @@ class SongRow extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      if (track.isPinnedOffline || track.isCached)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 4.0),
-                          child: Icon(
-                            CupertinoIcons.arrow_down_circle_fill,
-                            size: 12,
-                            color: isDark
-                                ? CupertinoColors.white.withOpacity(0.4)
-                                : CupertinoColors.black.withOpacity(0.4),
+                  if (detail != null) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        if (track.isPinnedOffline || track.isCached)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4.0),
+                            child: Icon(
+                              CupertinoIcons.arrow_down_circle_fill,
+                              size: 12,
+                              color: isDark
+                                  ? CupertinoColors.white.withOpacity(0.4)
+                                  : CupertinoColors.black.withOpacity(0.4),
+                            ),
+                          ),
+                        Expanded(
+                          child: Text(
+                            detail,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w400,
+                              color: detailColor,
+                            ),
                           ),
                         ),
-                      Expanded(
-                        child: Text(
-                          showAlbumOnOwnLine || album == null
-                              ? artist
-                              : '$artist · $album',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w400,
-                            color: detailColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                   if (showAlbumOnOwnLine)
                     Text(
                       album,
@@ -163,23 +183,25 @@ class SongRow extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            Text(
-              _formatDuration(track.durationMs),
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w400,
-                color: isDark
-                    ? CupertinoColors.white.withOpacity(0.4)
-                    : CupertinoColors.black.withOpacity(0.4),
+            if (!compact) ...[
+              const SizedBox(width: 12),
+              Text(
+                _formatDuration(track.durationMs),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  color: isDark
+                      ? CupertinoColors.white.withOpacity(0.4)
+                      : CupertinoColors.black.withOpacity(0.4),
+                ),
               ),
-            ),
+            ],
             if (onMore != null)
               Semantics(
                 label: 'More options for ${track.title}',
                 child: CupertinoButton(
-                  padding: const EdgeInsets.only(left: 12.0),
-                  minSize: 0,
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size.square(44),
                   onPressed: onMore,
                   child: Icon(
                     CupertinoIcons.ellipsis,

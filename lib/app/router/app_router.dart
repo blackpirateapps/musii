@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../bootstrap/providers.dart';
+import '../../core/constants/app_constants.dart';
 import '../../features/google_drive/presentation/pages/drive_connect_page.dart';
 import '../../features/google_drive/presentation/pages/drive_folder_picker_page.dart';
 import '../../features/library/presentation/pages/album_detail_page.dart';
@@ -160,6 +161,7 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
               children: [
                 if (hasActiveTrack) const MiniPlayer(),
                 CupertinoTabBar(
+                  height: AppLayout.tabBarHeight,
                   currentIndex: widget.navigationShell.currentIndex,
                   activeColor: CupertinoColors.systemPink,
                   inactiveColor: CupertinoColors.systemGrey,

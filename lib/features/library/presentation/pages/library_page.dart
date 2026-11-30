@@ -34,9 +34,14 @@ enum LibraryCategory {
 }
 
 class LibraryPage extends ConsumerStatefulWidget {
-  const LibraryPage({super.key, this.initialCategory});
+  const LibraryPage({
+    super.key,
+    this.initialCategory,
+    this.drivePlaylistsOnly = false,
+  });
 
   final LibraryCategory? initialCategory;
+  final bool drivePlaylistsOnly;
 
   @override
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
@@ -153,7 +158,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final songsAsync = ref.watch(
       allTracksProvider(sort == LibrarySort.recentlyAdded ? 'recent' : null),
     );
-    final playlistsAsync = ref.watch(playlistsProvider);
+    final playlistsAsync = ref.watch(
+      widget.drivePlaylistsOnly ? drivePlaylistsProvider : playlistsProvider,
+    );
     final currentTrackId = ref.watch(
       playerStateProvider.select((s) => s.value?.currentTrack?.id),
     );
@@ -195,7 +202,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 : CupertinoColors.black,
                           ),
                         ),
-                        if (_selectedCategory == LibraryCategory.playlists)
+                        if (_selectedCategory == LibraryCategory.playlists &&
+                            !widget.drivePlaylistsOnly)
                           CupertinoButton(
                             padding: EdgeInsets.zero,
                             minSize: 0,
@@ -546,8 +554,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         onTap: () {
                           Navigator.of(context).push(
                             CupertinoPageRoute(
-                              builder: (_) =>
-                                  PlaylistDetailPage(playlistId: pl.id),
+                              builder: (_) => PlaylistDetailPage(
+                                playlistId: pl.id,
+                                driveTracksOnly: widget.drivePlaylistsOnly,
+                              ),
                             ),
                           );
                         },

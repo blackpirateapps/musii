@@ -278,10 +278,16 @@ void main() {
         player: player,
       );
       final playback = handler();
-      await playback.loadAndPlayTrack(
+      const savedDrivePosition = Duration(seconds: 5);
+      await PlaybackRepositoryImpl(audioHandler: playback).playTrack(
         first,
         queue: [first, imported, last, withoutAlbum],
+        initialPosition: savedDrivePosition,
       );
+      verify(
+        () => player.setFilePath('/a.mp3', initialPosition: savedDrivePosition),
+      ).called(1);
+      expect(playback.currentSnapshot.canSeek, isTrue);
       final skippedLoad = playback.skipToNext();
       await resolving.future;
       await playback.skipToNext();
@@ -342,6 +348,7 @@ void main() {
       expect(restored.currentSnapshot.currentTrack?.youtubeVideoId, videoId);
       expect(restored.currentSnapshot.currentTrack?.albumName, 'YouTube Album');
       expect(restored.currentSnapshot.isPlaying, isFalse);
+      expect(restored.currentSnapshot.canSeek, isFalse);
     },
   );
 }

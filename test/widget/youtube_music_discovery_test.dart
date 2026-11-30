@@ -90,11 +90,14 @@ void main() {
         (ref) => Stream.value(const PlayerStateSnapshot()),
       ),
       currentUserProvider.overrideWith((ref) => Stream.value(user)),
-      recentlyPlayedTracksProvider.overrideWith((ref) => Stream.value([])),
+      playbackHistoryProvider.overrideWith((ref) => Stream.value([])),
       favoriteTracksProvider.overrideWith((ref) => Stream.value([])),
       allTracksProvider('recent').overrideWith((ref) => Stream.value([])),
       allAlbumsProvider.overrideWith((ref) => Stream.value([])),
       allArtistsProvider.overrideWith((ref) => Stream.value([])),
+      savedMusicSourceProvider.overrideWith((ref) async => null),
+      syncProgressProvider.overrideWith((ref) => const Stream.empty()),
+      drivePlaylistsProvider.overrideWith((ref) => Stream.value([])),
       playlistsProvider.overrideWith((ref) => Stream.value([])),
     ],
     child: const CupertinoApp(home: HomePage()),
@@ -120,15 +123,6 @@ void main() {
       },
     );
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    when(
-      () => catalog.browseHome(
-        account: any(named: 'account', that: isA<YouTubeMusicAccount>()),
-      ),
-    ).thenAnswer(
-      (_) async => [
-        (title: 'Made for you', tracks: [_first], collections: [mix]),
-      ],
-    );
     when(() => catalog.browseLibrary(any(), YouTubeMusicCategory.songs))
         .thenAnswer(
           (_) async => (
@@ -199,8 +193,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sign In to YouTube Music'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('YouTube Music').first);
+    await tester.pumpAndSettle();
     expect(find.text('YouTube listener'), findsOneWidget);
-    expect(find.text('Made for you'), findsOneWidget);
+    expect(find.text(mix.title), findsOneWidget);
 
     await tester.tap(find.text('Your Library'));
     await tester.pumpAndSettle();
@@ -220,8 +216,6 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Mixes for You'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text(mix.title));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Second song'));
@@ -231,42 +225,54 @@ void main() {
         .called(1);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.pageBack();
-    await tester.pumpAndSettle();
 
+    tester
+        .widget<CustomScrollView>(
+          find
+              .descendant(
+                of: find.byType(HomePage),
+                matching: find.byType(CustomScrollView),
+              )
+              .first,
+        )
+        .controller!
+        .jumpTo(0);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube listener'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sign Out'));
     await tester.pumpAndSettle();
     expect(find.text('Your Library'), findsNothing);
     expect(find.text('Sign In to YouTube Music'), findsOneWidget);
-    expect(find.text('Made for you'), findsNothing);
+    expect(find.text(mix.title), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Quick picks'),
+      170,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Quick picks'), findsOneWidget);
   });
 
-  testWidgets(
-    'signed-out Home shows YouTube Music and plays a recommendation',
-    (tester) async {
-      await tester.pumpWidget(home());
-      await tester.pumpAndSettle();
+  testWidgets('signed-out YouTube Music filter plays a public recommendation', (
+    tester,
+  ) async {
+    await tester.pumpWidget(home());
+    await tester.pumpAndSettle();
 
-      expect(find.text('Google Drive'), findsNothing);
-      expect(find.text('YouTube Music'), findsOneWidget);
-      expect(find.text('Quick picks'), findsOneWidget);
-      expect(find.text('First artist'), findsOneWidget);
-      expect(find.text('First album'), findsOneWidget);
-      await tester.tap(find.text('Second song'));
-      await tester.pumpAndSettle();
-      verifyInOrder([
-        () => catalog.saveTracks([_first, _second]),
-        () => playback.playTrack(
-          _second,
-          queue: [_first, _second],
-          queueIndex: 1,
-        ),
-      ]);
-    },
-  );
+    expect(find.text('Google Drive').first, findsOneWidget);
+    await tester.tap(find.text('YouTube Music').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Quick picks'), findsOneWidget);
+    expect(find.text('First artist'), findsOneWidget);
+    expect(find.text('First album'), findsOneWidget);
+    await tester.tap(find.text('Second song'));
+    await tester.pumpAndSettle();
+    verifyInOrder([
+      () => catalog.saveTracks([_first, _second]),
+      () =>
+          playback.playTrack(_second, queue: [_first, _second], queueIndex: 1),
+    ]);
+  });
 
   testWidgets('album playback uses the collection title for uncataloged rows', (
     tester,
@@ -299,6 +305,8 @@ void main() {
     );
 
     await tester.pumpWidget(home());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Albums'));
     await tester.pumpAndSettle();
@@ -336,16 +344,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Google Drive'), findsOneWidget);
-    expect(find.text('No Music Indexed Yet'), findsOneWidget);
+    expect(find.text('No listening history yet'), findsOneWidget);
 
-    await tester.tap(find.text('YouTube Music'));
+    await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
     expect(find.text('Quick picks'), findsOneWidget);
 
     await tester.tap(find.text('Google Drive'));
     await tester.pumpAndSettle();
     expect(find.text('Quick picks'), findsNothing);
-    expect(find.text('No Music Indexed Yet'), findsOneWidget);
+    expect(find.text('Select Music Folder'), findsOneWidget);
   });
 
   testWidgets('Home playlist loads more songs and plays the visible queue', (
@@ -382,6 +390,8 @@ void main() {
           ),
         );
     await tester.pumpWidget(home());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Playlists'));
     await tester.pumpAndSettle();
@@ -423,7 +433,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('YouTube Music'));
+      await tester.tap(find.text('YouTube Music').first);
       await tester.pumpAndSettle();
       final search = find.byType(CupertinoSearchTextField);
       await tester.enterText(search, 'old');
