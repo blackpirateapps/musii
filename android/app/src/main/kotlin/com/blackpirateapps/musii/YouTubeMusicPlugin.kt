@@ -38,7 +38,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         }
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
         val needsVideo = isPlayback || call.method == "getLyrics"
-        val needsAccount = call.method in setOf("getAccount", "getLibrary", "getMixes")
+        val needsAccount = call.method in setOf("getLibrary", "getMixes")
         if (!needsVideo && !needsAccount &&
             call.method !in setOf("getHome", "searchSongs", "searchCollections", "getCollection")
         ) {
@@ -64,7 +64,6 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                     "resolveAudio" -> resolver.resolveAudio(videoId!!)
                     "getHome" -> catalog.getHome(session)
                     "getLyrics" -> catalog.getLyrics(videoId!!)
-                    "getAccount" -> catalog.getAccount(session!!)
                     "getLibrary" -> catalog.getLibrary(
                         call.argument<String>("kind").orEmpty(),
                         call.argument<String>("nextPage"),
@@ -112,15 +111,23 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
             result.error("sign_in", null, null)
             return
         }
-        signIn = YouTubeMusicSignIn(host) { cookie, error ->
+        signIn = YouTubeMusicSignIn(host, ::verifyAccount) { account, error ->
             signIn = null
-            when {
-                error != null -> result.error(error, null, null)
-                cookie != null -> result.success(mapOf("cookie" to cookie))
-                else -> result.success(emptyMap<String, String>())
+            if (error != null) {
+                result.error(error, null, null)
+            } else {
+                result.success(account ?: emptyMap<String, String>())
             }
         }
         signIn?.show()
+    }
+
+    private fun verifyAccount(session: YouTubeMusicSession, complete: (Result<String>) -> Unit) {
+        val executor = catalogWorker
+        executor.execute {
+            val account = runCatching { catalog.getAccountName(session) }
+            main.post { if (!executor.isShutdown) complete(account) }
+        }
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {

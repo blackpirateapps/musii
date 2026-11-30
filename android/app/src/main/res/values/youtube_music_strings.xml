@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="youtube_music_sign_in_continue">Continue to YouTube Music</string>
+    <string name="youtube_music_sign_in_unverified">Could not verify YouTube Music sign-in. Try again.</string>
+</resources>

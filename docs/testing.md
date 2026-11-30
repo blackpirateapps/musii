@@ -86,3 +86,5 @@ test/
 These tests use doubles for platform channels and remote services. A live catalog check covers a signed-out Home load, a result from each category, and a playlist continuation. On Android, play a result, open Lyrics, and test a Drive → YouTube Music → Drive queue with the screen locked. When verifying Last.fm, use the submitted history or successful sync log to confirm delivery.
 
 On Android, sign in from YouTube Music Home with an account that has saved music and personal mixes. Open all four library categories, load another page, and play a mix. Relaunch to verify that the account restores. Sign out from the account tile and check that public discovery returns.
+
+If Google offers an optional setup prompt during sign-in, tap **Not now**. Check that the dialog returns to Musii once YouTube Music verifies the session. If Google stops on another page, tap **Continue to YouTube Music** and check that the existing WebView session can finish connecting.

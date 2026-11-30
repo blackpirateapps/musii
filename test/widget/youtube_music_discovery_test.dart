@@ -114,8 +114,7 @@ void main() {
     messenger.setMockMethodCallHandler(
       channel,
       (call) async => switch (call.method) {
-        'signIn' => {'cookie': 'SAPISID=fixture'},
-        'getAccount' => {'name': 'YouTube listener'},
+        'signIn' => {'cookie': 'SAPISID=fixture', 'name': 'YouTube listener'},
         _ => throw StateError('Unexpected YouTube Music call ${call.method}'),
       },
     );

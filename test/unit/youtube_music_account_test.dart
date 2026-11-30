@@ -21,10 +21,8 @@ void main() {
     'a verified account restores after restart and sign-out clears its session',
     () async {
       messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'signIn') return {'cookie': cookie};
-        expect(call.method, 'getAccount');
-        expect(call.arguments, {'cookie': cookie});
-        return {'name': 'Music listener'};
+        expect(call.method, 'signIn');
+        return {'name': 'Music listener', 'cookie': cookie};
       });
       final accounts = YouTubeMusicAccountRepository(store, client);
       final account = (await accounts.signIn())!;
@@ -52,18 +50,24 @@ void main() {
     },
   );
 
-  test('cancelled and rejected sign-ins do not save a session', () async {
-    final accounts = YouTubeMusicAccountRepository(store, client);
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'signIn');
-      return <String, String>{};
-    });
-    expect(await accounts.signIn(), isNull);
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'signIn') return {'cookie': cookie};
-      throw PlatformException(code: 'authentication');
-    });
-    await expectLater(accounts.signIn(), throwsA(isA<AuthenticationFailure>()));
-    expect(await accounts.restore(), isNull);
-  });
+  test(
+    'cancelled sign-in and responses without a verified name save no session',
+    () async {
+      final accounts = YouTubeMusicAccountRepository(store, client);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'signIn');
+        return <String, String>{};
+      });
+      expect(await accounts.signIn(), isNull);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'signIn');
+        return {'cookie': cookie};
+      });
+      await expectLater(
+        accounts.signIn(),
+        throwsA(isA<AuthenticationFailure>()),
+      );
+      expect(await accounts.restore(), isNull);
+    },
+  );
 }

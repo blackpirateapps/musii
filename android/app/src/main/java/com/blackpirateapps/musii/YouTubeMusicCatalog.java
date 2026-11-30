@@ -160,7 +160,7 @@ final class YouTubeMusicCatalog {
         );
     }
 
-    Map<String, Object> getAccount(YouTubeMusicSession session)
+    String getAccountName(YouTubeMusicSession session)
             throws IOException, ExtractionException {
         JsonObject response = request("account/account_menu", null, null, null, null, session);
         for (Object action : response.getArray("actions")) {
@@ -170,7 +170,7 @@ final class YouTubeMusicCatalog {
                 .getObject("activeAccountHeaderRenderer");
             String name = text(account.getObject("accountName")).trim();
             if (name.isEmpty()) name = text(account.getObject("channelHandle")).trim();
-            if (!name.isEmpty()) return Collections.singletonMap("name", name);
+            if (!name.isEmpty()) return name;
         }
         throw new YouTubeMusicSession.Rejected();
     }

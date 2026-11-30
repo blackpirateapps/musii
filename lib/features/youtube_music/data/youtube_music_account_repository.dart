@@ -37,9 +37,9 @@ class YouTubeMusicAccountRepository {
   }
 
   Future<YouTubeMusicAccount?> signIn() async {
-    final cookie = await _client.signIn();
-    if (cookie == null) return null;
-    final name = await _client.getAccountName(cookie);
+    final result = await _client.signIn();
+    if (result == null) return null;
+    final (:name, :cookie) = result;
     final account = YouTubeMusicAccount(name);
     await _store.write(_key, jsonEncode({'name': name, 'cookie': cookie}));
     _session = (account: account, cookie: cookie);
