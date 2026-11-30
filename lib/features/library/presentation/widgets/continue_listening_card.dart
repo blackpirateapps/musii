@@ -76,104 +76,117 @@ class ContinueListeningCard extends ConsumerWidget {
           children: [
             LayoutBuilder(
               builder: (context, constraints) {
-                final artSize = (constraints.maxWidth * 0.30).clamp(
-                  54.0,
-                  102.0,
-                );
-                return Row(
-                  children: [
-                    Expanded(
-                      child: CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: () {
-                          if (!isCurrent) toggle();
-                          Navigator.of(context, rootNavigator: true).push(
-                            CupertinoPageRoute<void>(
-                              fullscreenDialog: true,
-                              builder: (_) => const NowPlayingPage(),
-                            ),
-                          );
-                        },
-                        child: Row(
+                final textSize = MediaQuery.textScalerOf(context).scale(17);
+                final stackControls = constraints.maxWidth < textSize * 10;
+                final artSize =
+                    (constraints.maxWidth * (stackControls ? 0.22 : 0.30))
+                        .clamp(54.0, 102.0);
+                final metadata = CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
+                    if (!isCurrent) toggle();
+                    Navigator.of(context, rootNavigator: true).push(
+                      CupertinoPageRoute<void>(
+                        fullscreenDialog: true,
+                        builder: (_) => const NowPlayingPage(),
+                      ),
+                    );
+                  },
+                  child: Row(
+                    children: [
+                      ExcludeSemantics(
+                        child: AlbumArtwork(
+                          artworkPath: track.artworkPath,
+                          artworkUrl: track.artworkUrl,
+                          title: track.title,
+                          artist: track.artistName,
+                          size: artSize,
+                          borderRadius: AppRadii.card,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            ExcludeSemantics(
-                              child: AlbumArtwork(
-                                artworkPath: track.artworkPath,
-                                artworkUrl: track.artworkUrl,
-                                title: track.title,
-                                artist: track.artistName,
-                                size: artSize,
-                                borderRadius: AppRadii.card,
+                            Text(
+                              track.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: CupertinoColors.label.resolveFrom(
+                                  context,
+                                ),
                               ),
                             ),
-                            const SizedBox(width: AppSpacing.sm),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    track.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w700,
-                                      color: CupertinoColors.label.resolveFrom(
-                                        context,
-                                      ),
-                                    ),
+                            for (final text in [
+                              track.artistName,
+                              track.albumName,
+                              source,
+                            ])
+                              if (text != null && text.isNotEmpty)
+                                Text(
+                                  text,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: secondary,
                                   ),
-                                  for (final text in [
-                                    track.artistName,
-                                    track.albumName,
-                                    source,
-                                  ])
-                                    if (text != null && text.isNotEmpty)
-                                      Text(
-                                        text,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: secondary,
-                                        ),
-                                      ),
-                                ],
-                              ),
-                            ),
+                                ),
                           ],
                         ),
                       ),
+                    ],
+                  ),
+                );
+                final play = HomeIconButton(
+                  label: isPlaying
+                      ? 'Pause ${track.title}'
+                      : '${failed ? 'Retry' : 'Play'} ${track.title}',
+                  onPressed: toggle,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: accent,
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(width: AppSpacing.xs),
-                    HomeIconButton(
-                      label: isPlaying
-                          ? 'Pause ${track.title}'
-                          : '${failed ? 'Retry' : 'Play'} ${track.title}',
-                      onPressed: toggle,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: accent,
-                          shape: BoxShape.circle,
-                        ),
-                        child: SizedBox.square(
-                          dimension: 46,
-                          child: Center(
-                            child: isBuffering
-                                ? const CupertinoActivityIndicator(
-                                    color: CupertinoColors.white,
-                                  )
-                                : Icon(
-                                    isPlaying
-                                        ? CupertinoIcons.pause_fill
-                                        : CupertinoIcons.play_fill,
-                                    size: 21,
-                                    color: CupertinoColors.white,
-                                  ),
-                          ),
-                        ),
+                    child: SizedBox.square(
+                      dimension: 46,
+                      child: Center(
+                        child: isBuffering
+                            ? const CupertinoActivityIndicator(
+                                color: CupertinoColors.white,
+                              )
+                            : Icon(
+                                isPlaying
+                                    ? CupertinoIcons.pause_fill
+                                    : CupertinoIcons.play_fill,
+                                size: 21,
+                                color: CupertinoColors.white,
+                              ),
                       ),
                     ),
+                  ),
+                );
+                if (stackControls) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      metadata,
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: play,
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: metadata),
+                    const SizedBox(width: AppSpacing.xs),
+                    play,
                   ],
                 );
               },
