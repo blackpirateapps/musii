@@ -482,6 +482,11 @@ void main() {
         }
         await tester.tap(_source('YouTube Music'));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('First really long playlist title'),
+          140,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.byType(HomeArtworkCard), findsNWidgets(2));
       },
     );
