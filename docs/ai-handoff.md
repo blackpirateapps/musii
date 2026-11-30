@@ -1,10 +1,10 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.23.0
+> **Document Version**: 1.24.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
-> **Last Verified**: 2026-11-30 against application commit `c4e0034`
+> **Last Verified**: 2026-11-30 against application commit `eac7633`
 > **App Identifier**: `com.blackpirateapps.musii`  
-> **Verification**: Static analysis reported zero issues and the full local suite passed 365 tests. CI built and uploaded the Android APK for `c4e0034`. [CI run](https://github.com/blackpirateapps/musii/actions/runs/45820712964)
+> **Verification**: Static analysis reported zero issues and the full local suite passed 368 tests. Native sources compiled against Android SDK and Flutter embedding classes. [Android APK workflow](https://github.com/blackpirateapps/musii/actions/runs/46470070536)
 
 ---
 
@@ -294,11 +294,13 @@ Located in `lib/features/playback/presentation/widgets/now_playing_inline_lyrics
 | Source resolution and recovery | [Android resolver](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicResolver.java) and [audio handler](../lib/features/playback/data/repositories/playback_repository_impl.dart) | Drive uses its file cache. YouTube resolves an HTTPS audio URL on demand and holds it in memory. A player error can trigger one fresh resolution at the last reported position. A newer load or cancellation supersedes the previous request. Drive sync and offline downloads apply to Drive rows. |
 | Online lyrics | [Lyrics loader](../lib/features/lyrics/data/youtube_music_lyrics_loader.dart) and [providers](../lib/app/bootstrap/providers.dart) | The lyrics sheet and enabled inline lyrics request lookup. The loader checks cached lyrics, queries LRCLIB using title, artist, and known duration, then follows the YouTube Music Lyrics tab when LRCLIB has no usable result. Results go through the LRC parser into the existing Drift lyrics tables. Synced lyrics can appear inline and plain lyrics appear in the sheet. |
 
-YouTube Music sends session cookies only to the YouTube Music catalog origin, with redirects disabled on authenticated requests. Search, audio resolution, and online lyrics use public requests. The account library is read-only and loads on demand. Availability and Home shelves depend on the account, region, and service response, so test a second region when changing catalog parsing or fallbacks. [SimpMusic's Android login](https://github.com/maxrave-dev/SimpMusic/blob/4f6fb2f6ec4ea88c4d94c7763fd4c3eeb2d30ea3/composeApp/src/commonMain/kotlin/com/maxrave/simpmusic/ui/screen/login/LogInScreen.kt) · [SimpMusic's YouTube Music endpoints](https://github.com/maxrave-dev/core/blob/36db877b583bd262f70d716bb5db81366c9dd256/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/YouTube.kt)
+YouTube Music sends session cookies only to the YouTube Music catalog origin, with redirects disabled on authenticated requests. Keep those cookies and authorization headers out of logs. Search, audio resolution, and online lyrics use public requests. The account library is read-only and loads on demand. Availability and Home shelves depend on the account, region, and service response, so test a second region when changing catalog parsing or fallbacks. [SimpMusic's Android login](https://github.com/maxrave-dev/SimpMusic/blob/4f6fb2f6ec4ea88c4d94c7763fd4c3eeb2d30ea3/composeApp/src/commonMain/kotlin/com/maxrave/simpmusic/ui/screen/login/LogInScreen.kt) · [SimpMusic's YouTube Music endpoints](https://github.com/maxrave-dev/core/blob/36db877b583bd262f70d716bb5db81366c9dd256/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/YouTube.kt)
 
 The Android build pins NewPipe Extractor v0.27.1 and nanojson in [app/build.gradle.kts](../android/app/build.gradle.kts). Keep Android NIO desugaring for the supported API range, and consult the [R8 rules](../android/app/proguard-rules.pro) when updating Rhino or the extractor. Diagnose catalog failures separately from audio resolution and keep signed stream URLs out of logs.
 
 The latest documented phone smoke used discovery build `0869e7e` on a Redmi K20 Pro. The in-place install and Home entry were verified, and the phone logged a successful YouTube Music scrobble sync. The `c4e0034` collections and lyrics build was verified through CI and live checks against the catalog, LRCLIB, and YouTube Music endpoints.
+
+For `eac7633`, live signed-out Home loaded songs and collections in India and the US. Simulated Android catalog responses covered account verification, grid continuation, mix queue continuation, and expired sessions. Live sign-in, private library contents, and personalized mixes still need an on-device pass with a Google account.
 
 ---
 
