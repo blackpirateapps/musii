@@ -1,18 +1,16 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.22.0
+> **Document Version**: 1.23.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
-> **Last Verified**: November 2026
+> **Last Verified**: 2026-11-30 against application commit `c4e0034`
 > **App Identifier**: `com.blackpirateapps.musii`  
-> **Verification**: See the Google Drive sync audit for suite results and live testing scope.
+> **Verification**: Static analysis reported zero issues and the full local suite passed 365 tests. CI built and uploaded the Android APK for `c4e0034`. [CI run](https://github.com/blackpirateapps/musii/actions/runs/45820712964)
 
 ---
 
 ## 1. Executive Summary & Strict Operational Rules
 
-Musii is an offline-first, Cupertino-styled personal music streaming player for Android. It connects directly to the user's Google Drive via OAuth 2.0, recursively scans and indexes their music collection into a reactive Drift SQLite database, and streams/caches audio with background audio playback, lock screen media controls, LRU cache eviction, offline pinning, synchronized LRC lyrics, and Last.fm scrobbling.
-
-All production code paths are 100% complete with no mock data, no fake playback, and no placeholder TODOs. Static analysis (`flutter analyze`) passes with **0 issues**, and the automated test suite (`flutter test`) passes with **100% success**.
+Musii is a Cupertino-styled Android music player with Google Drive and YouTube Music sources. Drive uses Google OAuth, indexes selected folders in Drift, and supports offline downloads. YouTube Music offers public discovery and streaming while signed out. Both sources use the same queue, Android media session, Now Playing screen, and Last.fm coordinator. Start with the [YouTube Music subsystem](#12-youtube-music-subsystem) for source-specific work and the [verification guide](testing.md) for regression coverage.
 
 ### ⚠️ Strict Operational Rules for AI Assistants
 1. **DO NOT BUILD APK LOCALLY**:
@@ -59,12 +57,11 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
 The [Now Playing and lyrics audit](now-playing-audit.md) tracks playback UI fixes and the Android performance baseline.
 Both rounds of the music library audit are resolved. The reports retain the original reproductions and record the fix for each of the 25 findings. [Round 1](music-library-audit.md) · [Round 2](music-library-audit-round-2.md)
 
-The music library regressions cover Unicode identity repair on incremental sync, literal search and live search refresh, shared-account membership, resumed deletion checks, verified offline audio, and precise playlist entry removal. Static analysis reported zero issues and all 356 tests passed with `flutter test --no-pub test tool/audit`.
+The music library regressions cover Unicode identity repair on incremental sync, literal search and live search refresh, shared-account membership, resumed deletion checks, verified offline audio, and precise playlist entry removal. The audit reports contain the verification results for their respective revisions.
 
 ### 1. Home Screen Experience (Visual Authority)
 Located in `lib/features/library/presentation/pages/home_page.dart` and `lib/features/library/presentation/widgets/`:
-- **YouTube Music discovery**: Home displays a source switch when Drive is connected and opens the YouTube Music feed when signed out. Home and Search expose Songs, Albums, Artists, and Playlists. The Android bridge reads regional Home shelves and fills missing categories from Explore and Charts. Search uses NewPipe's corresponding Music filters. Album and playlist pages list playable tracks with continuation when available. Artist pages show songs and related releases.
-- **Discovery playback**: Home and Search use `YouTubeMusicDiscoverySliver`. Results stay in memory while browsing. Tapping a song saves its queue's track rows together and hands the queue to the existing audio handler. The overflow menu saves the selected track before queue or playlist actions. Discovery requires no YouTube credentials or database migration.
+- **Source selection**: Home shows Google Drive and YouTube Music when Drive is connected. Without a Drive connection, Home opens YouTube Music and the account control still offers Drive setup. Search offers Library and YouTube Music. The YouTube Music source exposes Songs, Albums, Artists, and Playlists in both screens.
 - **Atmospheric Twilight Backdrop**: Rich twilight and warm sunset gradient glow (`RadialGradient`) with 90px Gaussian blur, giving Cupertino dark mode depth and warmth without visual noise.
 - **Dynamic Header & Subtitle**: Time-of-day greeting (`AppGreeting.getGreeting()`) paired with the subtitle *"Your music, your way."* in clean Cupertino typography.
 - **Upper-Right Account Control (`AccountInfoSheet`)**: Subtle 38px circular avatar with Google profile photo or fallback avatar. Tapping opens a Cupertino modal sheet displaying Google account info, live music library statistics (song, album, artist counts), Google Drive connection state, and last sync timestamp.
@@ -82,15 +79,9 @@ Located in `lib/features/library/presentation/pages/home_page.dart` and `lib/fea
   - **Albums & Playlists**: Horizontal carousels of square artwork cards.
   - **Artists**: Horizontal carousel of circular artist items.
 - **Refined Section Headers (`SectionHeader`)**: Bold section titles with subtle "See All >" affordances and title chevrons where appropriate.
-- **Content-Aware Geometry**: Sections only render when real data exists; empty states render clean Cupertino invitations to connect Drive.
+- **Content-aware layout**: The Drive panel renders sections with indexed data. A connected account with an empty library gets a folder-picker prompt.
 
 ### 2. Now Playing Experience (Visual Authority)
-
-**YouTube Music links.** Search → Play a YouTube Music Link accepts public, on-demand song links for signed-out playback. Play Next and Add to Queue can mix them with Drive tracks. The Android Flutter plugin uses NewPipe Extractor v0.27.1 for metadata and HTTPS audio resolution. `MusiiAudioHandler` keeps the queue and media session and loads audio through `just_audio`. Confirmed stream positions are used for a single automatic retry after a player error.
-
-**YouTube Music lyrics.** Now Playing and the lyrics sheet check the local lyrics repository before requesting LRCLIB by title, artist, and known duration. When LRCLIB has no usable lyrics, the Android bridge follows the song's YouTube Music Lyrics tab to fetch plain text. Both sources are cached through the existing LRC parser and Drift lyrics tables. Synced lyrics can appear inline and plain lyrics open in the sheet.
-
-Schema v13 keeps existing Drive track IDs and adds a unique YouTube video ID and remote artwork URL. Each track has exactly one provider ID. Playback queue restoration joins those track rows and resolves the stream on demand when the user resumes. Drive sync and offline caching only process Drive tracks. Temporary audio URLs are held in memory. The pinned extractor and Android NIO desugaring are declared in `android/app/build.gradle.kts`.
 
 Located in `lib/features/playback/presentation/pages/now_playing_page.dart`:
 - **Cupertino Top Bar**: Features a centered "Now Playing" title, left dismiss chevron (`chevron_down`), and right top queue access button (`text_badge_plus`), perfectly matching the Now Playing visual authority screenshot.
@@ -221,7 +212,7 @@ Located in `lib/app/theme/app_theme.dart`, `lib/app/app.dart`, `lib/features/set
 - **Cupertino Action Sheet Selection**: Settings > Appearance provides an interactive Cupertino action sheet allowing immediate theme switching and feedback.
 
 ### 10. Last.fm Scrobbler Integration (Real-Time Now Playing & Offline-First Batching)
-Located in `lib/features/last_fm/`, `lib/core/storage/secure_credential_store.dart`, `lib/core/database/tables.dart`, and `lib/features/playback/data/services/last_fm_playback_coordinator.dart`:
+Located in `lib/features/last_fm/`, `lib/core/storage/secure_credential_store.dart`, and `lib/core/database/tables.dart`. The playback coordinator is in `lib/features/last_fm/data/services/last_fm_playback_coordinator.dart`.
 - **Clean Architecture & Schema v8**:
   - Upgraded Drift schema from v7 to v8 introducing `LastFmAccounts`, `PendingScrobbles`, and `ScrobbleHistory` tables with SQLite index `idx_pending_scrobbles_status` and `idx_scrobble_history_time`.
   - Pure domain entities: `LastFmAccount`, `ScrobbleSettings`, `PendingScrobble`, `ScrobbleHistoryItem`.
@@ -237,14 +228,14 @@ Located in `lib/features/last_fm/`, `lib/core/storage/secure_credential_store.da
 - **Non-Blocking Playback Coordination (`LastFmPlaybackCoordinator`)**:
   - Listens to audio player transitions via `MusiiAudioHandler`.
   - Dispatches `track.updateNowPlaying` asynchronously on start without stalling audio pipeline.
-  - Tracks playback position: upon reaching the canonical threshold, queues the scrobble locally and emits an event on `onScrobbleSuccess`.
+  - Receives position and duration from the shared audio player for Drive and YouTube Music tracks. Upon reaching the threshold, the coordinator calls `recordScrobble` and emits `onScrobbleSuccess` when the repository returns success. Use scrobble history or the sync log to confirm a remote submission.
   - Replay / repeat-one detection: when track position jumps from $>10$s back to $<2$s, a new legitimate listening session is spawned with fresh Now Playing and independent scrobble eligibility.
   - Session deduping: guarantees an ongoing playback session is scrobbled exactly once.
 - **Offline-First Synchronization (`LastFmSyncService`)**:
   - Scrobbles are written to `PendingScrobbles` immediately.
   - If online, uploads immediately. If offline, scrobbles remain safely queued in SQLite across app restarts and crashes.
   - Reactive `ConnectivityService` watcher debounces internet return and flushes pending queue in batches of 50.
-  - Successfully synced scrobbles move atomically to `ScrobbleHistory` and increment account total count.
+  - Successfully synced scrobbles move to `ScrobbleHistory` and increment the account total.
   - If Last.fm rejects a session with code 9/14 (auth revoked/expired), the account transitions to `reauthRequired` and pending scrobbles transition to `failed_reauth` to prevent retry storms.
 - **Cupertino Presentation & User Interface**:
   - Settings root `SERVICES` section displaying Last.fm connection status.
@@ -291,6 +282,24 @@ Located in `lib/features/playback/presentation/widgets/now_playing_inline_lyrics
 
 ---
 
+### 12. YouTube Music subsystem
+
+| When changing | Start with | Contract |
+| --- | --- | --- |
+| Home, search, and collection screens | [Discovery sliver](../lib/features/youtube_music/presentation/youtube_music_discovery_sliver.dart) and [catalog widgets](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart) | Home and Search share discovery. Album and playlist pages queue the loaded tracks. Artist pages expose songs and releases. Pagination uses service continuations, and search discards superseded responses. |
+| Remote catalog and links | [Client](../lib/features/youtube_music/data/youtube_music_client.dart), [repository](../lib/features/youtube_music/data/youtube_music_repository.dart), and [Android catalog bridge](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) | Android registers `musii/youtube_music` on the Flutter engine. Home reads the device region and supplements missing categories from Explore and Charts. Search uses NewPipe's Music filters. Collections open by browse ID. Search → Play a YouTube Music Link accepts public on-demand song links. |
+| Track identity, queue, and playback | [Drift schema](../lib/core/database/tables.dart), [migration](../lib/core/database/app_database.dart), and [audio handler](../lib/features/playback/data/repositories/playback_repository_impl.dart) | Schema v13 preserves Drive track IDs. Each row has exactly one provider ID, and YouTube rows use the local ID `youtube_<videoId>`. Browse results stay in memory until the selected track or queue is saved. Persist tracks before queue rows so restoration can join them. Queue-entry IDs distinguish repeated occurrences of the same track. |
+| Source resolution and recovery | [Android resolver](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicResolver.java) and [audio handler](../lib/features/playback/data/repositories/playback_repository_impl.dart) | Drive uses its file cache. YouTube resolves an HTTPS audio URL on demand and holds it in memory. A player error can trigger one fresh resolution at the last reported position. A newer load or cancellation supersedes the previous request. Drive sync and offline downloads apply to Drive rows. |
+| Online lyrics | [Lyrics loader](../lib/features/lyrics/data/youtube_music_lyrics_loader.dart) and [providers](../lib/app/bootstrap/providers.dart) | The lyrics sheet and enabled inline lyrics request lookup. The loader checks cached lyrics, queries LRCLIB using title, artist, and known duration, then follows the YouTube Music Lyrics tab when LRCLIB has no usable result. Results go through the LRC parser into the existing Drift lyrics tables. Synced lyrics can appear inline and plain lyrics appear in the sheet. |
+
+YouTube Music uses signed-out requests. Account login and YouTube account-library sync are future work. Availability and Home shelves depend on the region and service response, so test a second region when changing catalog parsing or fallbacks.
+
+The Android build pins NewPipe Extractor v0.27.1 and nanojson in [app/build.gradle.kts](../android/app/build.gradle.kts). Keep Android NIO desugaring for the supported API range, and consult the [R8 rules](../android/app/proguard-rules.pro) when updating Rhino or the extractor. Diagnose catalog failures separately from audio resolution and keep signed stream URLs out of logs.
+
+The latest documented phone smoke used discovery build `0869e7e` on a Redmi K20 Pro. The in-place install and Home entry were verified, and the phone logged a successful YouTube Music scrobble sync. The `c4e0034` collections and lyrics build was verified through CI and live checks against the catalog, LRCLIB, and YouTube Music endpoints.
+
+---
+
 ## 4. Important Pitfalls, Caveats & Solutions
 
 1. **Drift Column Naming Shadowing**:
@@ -307,11 +316,11 @@ Located in `lib/features/playback/presentation/widgets/now_playing_inline_lyrics
 5. **Playlist Reordering Index**:
    - When moving items in `PlaylistRepositoryImpl.reorderPlaylistTracks(playlistId, oldIndex, newIndex)`, do not apply an off-by-one decrement in the repository layer; the repository operates on target index slots directly.
 6. **Auth Stream Cold Start — Broadcast Stream Initial Value**:
-   - `GoogleAuthRepository._userStreamController` is a broadcast `StreamController` that only emits on sign-in/sign-out events. On cold app start, `watchCurrentUser()` must first yield the current user (via `getCurrentUser()` which calls `signInSilently()` + DB fallback) before forwarding the stream. Without this, `currentUserProvider` stays `null` and the homepage shows the "Connect Google Drive" empty state even when already signed in.
+   - `GoogleAuthRepository._userStreamController` emits sign-in and sign-out events. On cold start, `watchCurrentUser()` first yields the current user from silent sign-in or the DB fallback. Home uses that first value to expose the connected Drive source.
 7. **AudioService Platform Channel Binding in Tests**:
    - `AudioService.init` interacts with Android native platform channels (`flutter.baseflow.com/permissions/methods`, `com.ryanheise.audioservice`). In unit and widget tests, avoid calling raw `AudioService.init` without mock platform channels; `MusiiAudioHandler` can be instantiated directly or overridden via `musiiAudioHandlerProvider.overrideWithValue(...)` or `playerStateProvider.overrideWith(...)`.
 8. **Stale Audio Prevention & Track Loading State in Playback Pipeline**:
-   - When switching tracks or restoring state, `just_audio.AudioPlayer` may retain the previous audio file or be in an idle state while the new track is being fetched. `MusiiAudioHandler` maintains `_loadedTrackId` and `_loadingTrackId`. When `play()` / `resume()` is triggered from the Now Playing screen, MiniPlayer, or lock screen, it validates that `_loadedTrackId == target.id`. If not loaded (or if loading), it never calls `_player.play()` on stale audio; instead it executes `loadAndPlayTrack(target)` to ensure the currently displayed track is loaded and played. Furthermore, `_player` stream events are guarded during track transitions so stale track positions, durations, or premature `ready` states do not overwrite the loading track's snapshot.
+   - `just_audio.AudioPlayer` can retain the previous source during a transition. `MusiiAudioHandler.play()` resumes only the matching loaded track, lets an active load finish, or calls `_loadCurrentTrack` with the saved position. The handler checks load generations across async operations and guards player events with the loaded and loading track IDs.
 9. **MaterialLocalizations in Cupertino Widget Tests with ReorderableListView / Dismissible**:
    - Material widgets such as `ReorderableListView` and `Dismissible` check for `MaterialLocalizations`. When testing Cupertino pages containing these widgets in isolated test harnesses, provide `localizationsDelegates: const [DefaultMaterialLocalizations.delegate, DefaultCupertinoLocalizations.delegate, DefaultWidgetsLocalizations.delegate]` to the test `CupertinoApp`.
 10. **Synchronous Favorite Status in Action Sheets**:
@@ -415,30 +424,30 @@ Located in `lib/features/playback/presentation/widgets/now_playing_inline_lyrics
 # Get dependencies
 flutter pub get
 
-# Run Drift code generation
-dart run build_runner build --delete-conflicting-outputs
+# Regenerate Drift files after a schema change
+dart run build_runner build
 
-# Verify static analysis (must be 0 issues)
-flutter analyze
+# Verify static analysis and run the suite plus library audit regressions
+flutter analyze --no-pub
+flutter test --no-pub test tool/audit
 
-# Run all tests
-flutter test
-
-# Auto-format Dart source code
-dart format .
+# Format changed Dart files
+dart format path/to/changed_file.dart
 ```
 
 ---
 
 ## 6. CI/CD & Build Workflows
 
-Both Android workflows pin Flutter 3.50.1 and use Java 17, Gradle 9.5.0, Android Gradle Plugin 9.3.1, and Kotlin 2.4.20. When updating Flutter in CI, update both workflow pins and check the Android toolchain against that Flutter release.
+Both Android workflows pin Flutter 3.50.1 and use Java 17. The project uses Gradle 9.5.0, Android Gradle Plugin 9.3.2, and Kotlin 2.4.20. When updating Flutter in CI, update both workflow pins and check the Android toolchain against that Flutter release.
 
 ### 1. Build APK Workflow (`.github/workflows/build-apk.yml`)
 - **Trigger**: Push to `main`, PR, or manual `workflow_dispatch`.
 - **Keystore Secrets**: Automatically checks for `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
 - **Output Artifact**: `musii-release-apk` (`build/app/outputs/flutter-apk/app-release.apk`).
 - **Fallback**: Gracefully uses debug signing if secrets are not populated.
+
+For an authorized device update, download `musii-release-apk` from the successful run for the intended commit. Verify the artifact digest and use `apksigner verify --print-certs` to compare the new APK's signing certificate with the installed package. With a matching signer, use `adb install -r app-release.apk` to retain app data. Confirm the installed APK matches the downloaded APK and launch `com.blackpirateapps.musii/.MainActivity`. A signer mismatch calls for an APK signed with the installed app's key.
 
 ### 2. Signing Report Workflow (`.github/workflows/signing-report.yml`)
 - **Trigger**: Manual `workflow_dispatch` or push affecting Android configs.

@@ -1,34 +1,38 @@
 # Testing Suite & Verification Guide
 
-Musii incorporates automated unit and widget test suites covering domain logic, metadata normalization, functional result error handling, and UI interactions.
+Musii has unit, widget, and integration tests, plus the library audit regressions under `tool/audit`. See the [engineering handoff](ai-handoff.md) for the latest verified revision and Android build workflow.
 
 ---
 
 ## 1. Running Tests
 
-### Run all tests:
+### Run the full local suite
+
 ```bash
-flutter test
+flutter test --no-pub test tool/audit
 ```
 
-### Run with code coverage:
+### Run with code coverage
+
 ```bash
 flutter test --coverage
 ```
 
-### Run static code analysis:
+### Run static analysis
+
 ```bash
-flutter analyze
+flutter analyze --no-pub
 ```
 
-### Format code:
+### Format changed Dart files
+
 ```bash
-dart format --set-exit-if-changed .
+dart format path/to/changed_file.dart
 ```
 
 ---
 
-## 2. Test Suite Structure
+## 2. Selected test paths
 
 ```
 test/
@@ -37,6 +41,8 @@ test/
 │   ├── result_and_failures_test.dart       # Sealed Result<S, F> functional error handling
 │   ├── cache_and_playback_state_test.dart  # PlayerStateSnapshot, repeat modes, greeting calculation
 │   └── playlist_and_search_test.dart       # Playlist model copyWith, search result emptiness
+├── widget/                                # Screen and interaction tests
+├── integration/                           # Repository, queue, and migration tests
 └── widget_test.dart                        # MusiiApp launch smoke test, Cupertino tab switching
 ```
 
@@ -68,3 +74,12 @@ test/
 - Pumping of `MusiiApp` wrapped in `ProviderScope`.
 - Verification of Cupertino tab labels (`Home`, `Library`, `Search`, `Settings`).
 - Tab navigation transitions and stream query timer cleanup.
+
+### YouTube Music regressions
+
+- Signed-out Home, Drive source switching, playlist continuation, and paginated search with stale-response handling. [Discovery widget tests](../test/widget/youtube_music_discovery_test.dart)
+- Mixed queue restoration, repeated entries, a skip during an in-flight resolution, and retry at the saved position. [Playback integration tests](../test/integration/youtube_music_playback_test.dart)
+- Schema v12 to v13 migration and preservation of Drive track references. [Database migration tests](../test/integration/database_migration_test.dart)
+- LRCLIB lookup, synchronized lyric persistence, local reuse, and plain YouTube Music fallback. [Lyrics loader tests](../test/unit/youtube_music_lyrics_loader_test.dart)
+
+These tests use doubles for platform channels and remote services. A live catalog check covers a signed-out Home load, a result from each category, and a playlist continuation. On Android, play a result, open Lyrics, and test a Drive → YouTube Music → Drive queue with the screen locked. When verifying Last.fm, use the submitted history or successful sync log to confirm delivery.
