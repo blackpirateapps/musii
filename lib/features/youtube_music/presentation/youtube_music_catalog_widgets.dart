@@ -163,6 +163,7 @@ class YouTubeMusicCollectionSliver extends StatelessWidget {
         final collection = collections[index];
         final subtitle = collection.subtitle;
         return CupertinoListTile(
+          key: ValueKey(('youtube', collection.category, collection.browseId)),
           leadingSize: 52,
           leading: AlbumArtwork(
             artworkUrl: collection.artworkUrl,

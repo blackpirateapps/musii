@@ -12,11 +12,13 @@ class YouTubeMusicAccountTile extends ConsumerStatefulWidget {
     this.reconnect = false,
     this.showStatus = false,
     this.manageAccount = false,
+    this.compact = false,
   });
 
   final bool reconnect;
   final bool showStatus;
   final bool manageAccount;
+  final bool compact;
 
   @override
   ConsumerState<YouTubeMusicAccountTile> createState() =>
@@ -104,6 +106,40 @@ class _YouTubeMusicAccountTileState
         ? 'Reconnect YouTube Music'
         : account.name;
     final showProfile = widget.showStatus && account != null && !reconnect;
+    final action = busy
+        ? null
+        : state.hasError && account == null
+        ? () => ref.invalidate(youtubeMusicAccountProvider)
+        : account == null || (reconnect && !widget.manageAccount)
+        ? () => _changeAccount(signIn: true)
+        : () => _showAccountActions(account.name);
+    if (widget.compact) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: CupertinoButton(
+          minimumSize: const Size.square(48),
+          padding: EdgeInsets.zero,
+          onPressed: action,
+          child: Row(
+            children: [
+              if (busy) const CupertinoActivityIndicator(),
+              if (busy) const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: busy
+                        ? homeSecondaryColor(context)
+                        : homeActionColor(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return CupertinoListTile(
       leadingSize: showProfile ? 36 : 28,
       leading: showProfile
@@ -124,13 +160,7 @@ class _YouTubeMusicAccountTileState
           : widget.showStatus && account != null
           ? null
           : const CupertinoListTileChevron(),
-      onTap: busy
-          ? null
-          : state.hasError && account == null
-          ? () => ref.invalidate(youtubeMusicAccountProvider)
-          : account == null || (reconnect && !widget.manageAccount)
-          ? () => _changeAccount(signIn: true)
-          : () => _showAccountActions(account.name),
+      onTap: action,
     );
   }
 }

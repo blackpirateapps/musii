@@ -5,12 +5,18 @@ import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../playlists/domain/entities/playlist.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
+import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../../youtube_music/presentation/youtube_music_account_feed_page.dart';
+import '../../../youtube_music/presentation/youtube_music_catalog_widgets.dart';
 import '../../domain/entities/music_entities.dart';
+import '../providers/home_feed_provider.dart';
+import '../providers/library_feed_provider.dart';
 import '../widgets/album_card.dart';
 import '../widgets/artist_card.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/library_list_controls.dart';
+import '../widgets/library_surfaces.dart';
+import '../widgets/section_header.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/song_row.dart';
 import '../widgets/track_overflow_sheet.dart';
@@ -38,10 +44,12 @@ class LibraryPage extends ConsumerStatefulWidget {
     super.key,
     this.initialCategory,
     this.drivePlaylistsOnly = false,
+    this.scopedSource,
   });
 
   final LibraryCategory? initialCategory;
   final bool drivePlaylistsOnly;
+  final HomeSource? scopedSource;
 
   @override
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
@@ -61,6 +69,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       subtitle: 'Try a different filter.',
     ),
   );
+
+  static const _localNoMatches = SliverToBoxAdapter(
+    child: EmptyState(
+      icon: CupertinoIcons.search,
+      title: 'No matching items',
+      subtitle: 'Try a different filter.',
+    ),
+  );
+
+  Widget _localStatus(Widget child) => widget.scopedSource == null
+      ? SliverFillRemaining(child: child)
+      : SliverToBoxAdapter(child: child);
 
   void _showNewPlaylistDialog() {
     final controller = TextEditingController();
@@ -153,22 +173,61 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     final category = _selectedCategory;
     final sort = _sortByCategory[category] ?? LibrarySort.libraryOrder;
-    final albumsAsync = ref.watch(allAlbumsProvider);
-    final artistsAsync = ref.watch(allArtistsProvider);
-    final songsAsync = ref.watch(
-      allTracksProvider(sort == LibrarySort.recentlyAdded ? 'recent' : null),
-    );
-    final playlistsAsync = ref.watch(
-      widget.drivePlaylistsOnly ? drivePlaylistsProvider : playlistsProvider,
-    );
-    final currentTrackId = ref.watch(
-      playerStateProvider.select((s) => s.value?.currentTrack?.id),
+    final scope = widget.scopedSource;
+    final showLocal = scope != HomeSource.youtube;
+    final showRemote = scope == HomeSource.all || scope == HomeSource.youtube;
+    final playlists = category == LibraryCategory.playlists;
+    final remoteCategory = playlists
+        ? YouTubeMusicCategory.playlists
+        : YouTubeMusicCategory.artists;
+    final albumsAsync = category == LibraryCategory.albums
+        ? ref.watch(allAlbumsProvider)
+        : const AsyncData<List<Album>>([]);
+    final artistsAsync = showLocal && category == LibraryCategory.artists
+        ? ref.watch(allArtistsProvider)
+        : const AsyncData<List<Artist>>([]);
+    final songsAsync = category == LibraryCategory.songs
+        ? ref.watch(
+            allTracksProvider(
+              sort == LibrarySort.recentlyAdded ? 'recent' : null,
+            ),
+          )
+        : const AsyncData<List<Track>>([]);
+    final playlistsAsync = showLocal && playlists
+        ? ref.watch(
+            widget.drivePlaylistsOnly
+                ? drivePlaylistsProvider
+                : playlistsProvider,
+          )
+        : const AsyncData<List<Playlist>>([]);
+    final currentTrackId = category == LibraryCategory.songs
+        ? ref.watch(
+            playerStateProvider.select((s) => s.value?.currentTrack?.id),
+          )
+        : null;
+    final account = showRemote
+        ? ref.watch(activeYouTubeMusicAccountProvider)
+        : null;
+    final remote = account == null
+        ? null
+        : ref.watch(libraryAccountFeedProvider((account, remoteCategory)));
+    final remoteCollections = filterAndSortLibraryItems(
+      remote?.asData?.value.collections ?? const <YouTubeMusicCollection>[],
+      filter: _filter,
+      sort: switch (sort) {
+        LibrarySort.nameAscending || LibrarySort.nameDescending => sort,
+        _ => LibrarySort.libraryOrder,
+      },
+      name: (item) => item.title,
+      searchFields: (item) => [item.title, item.subtitle],
     );
 
     return CupertinoPageScaffold(
       navigationBar: widget.initialCategory == null
           ? null
-          : const CupertinoNavigationBar(previousPageTitle: 'Home'),
+          : CupertinoNavigationBar(
+              previousPageTitle: scope == null ? 'Home' : 'Library',
+            ),
       child: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         cacheExtent: 600.0,
@@ -202,7 +261,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 : CupertinoColors.black,
                           ),
                         ),
-                        if (_selectedCategory == LibraryCategory.playlists &&
+                        if (showLocal &&
+                            playlists &&
                             !widget.drivePlaylistsOnly)
                           CupertinoButton(
                             padding: EdgeInsets.zero,
@@ -235,7 +295,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       physics: const BouncingScrollPhysics(),
                       child: Row(
                         children: [
-                          for (final tab in LibraryCategory.values)
+                          for (final tab
+                              in scope == null
+                                  ? LibraryCategory.values
+                                  : [category])
                             _buildTab(tab, isDark),
                         ],
                       ),
@@ -246,7 +309,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       onFilterChanged: (filter) =>
                           setState(() => _filter = filter),
                       sort: sort,
-                      extraSortOptions: category.sortOptions,
+                      extraSortOptions: showLocal
+                          ? category.sortOptions
+                          : const [],
                       onSortChanged: (value) =>
                           setState(() => _sortByCategory[category] = value),
                     ),
@@ -256,8 +321,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
           ),
 
-          // Content based on Selected Category
+          if (scope == HomeSource.all)
+            SliverToBoxAdapter(
+              child: SectionHeader(
+                title: playlists ? 'Musii Playlists' : HomeSource.drive.label,
+              ),
+            ),
           switch (_selectedCategory) {
+            LibraryCategory.artists || LibraryCategory.playlists
+                when !showLocal =>
+              const SliverToBoxAdapter(),
             // 0: Albums Grid
             LibraryCategory.albums => albumsAsync.when(
               loading: () => const SliverFillRemaining(
@@ -341,11 +414,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
             // 1: Artists List
             LibraryCategory.artists => artistsAsync.when(
-              loading: () => const SliverFillRemaining(
-                child: Center(child: CupertinoActivityIndicator()),
+              loading: () => _localStatus(
+                const Center(child: CupertinoActivityIndicator()),
               ),
-              error: (e, _) => SliverFillRemaining(
-                child: EmptyState(
+              error: (e, _) => _localStatus(
+                EmptyState(
                   icon: CupertinoIcons.exclamationmark_triangle,
                   title: 'Error loading artists',
                   subtitle: e.toString(),
@@ -353,8 +426,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               ),
               data: (allArtists) {
                 if (allArtists.isEmpty) {
-                  return const SliverFillRemaining(
-                    child: EmptyState(
+                  return _localStatus(
+                    const EmptyState(
                       icon: CupertinoIcons.person_2,
                       title: 'No Artists Found',
                       subtitle:
@@ -372,7 +445,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       ? (a, b) => b.trackCount.compareTo(a.trackCount)
                       : null,
                 );
-                if (artists.isEmpty) return _noMatches;
+                if (artists.isEmpty) {
+                  return scope == null ? _noMatches : _localNoMatches;
+                }
 
                 final screenWidth = MediaQuery.of(context).size.width;
                 final crossAxisCount = screenWidth > 600 ? 4 : 2;
@@ -483,11 +558,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
             // 3: Playlists List
             LibraryCategory.playlists => playlistsAsync.when(
-              loading: () => const SliverFillRemaining(
-                child: Center(child: CupertinoActivityIndicator()),
+              loading: () => _localStatus(
+                const Center(child: CupertinoActivityIndicator()),
               ),
-              error: (e, _) => SliverFillRemaining(
-                child: EmptyState(
+              error: (e, _) => _localStatus(
+                EmptyState(
                   icon: CupertinoIcons.exclamationmark_triangle,
                   title: 'Error loading playlists',
                   subtitle: e.toString(),
@@ -495,14 +570,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               ),
               data: (allPlaylists) {
                 if (allPlaylists.isEmpty) {
-                  return SliverFillRemaining(
-                    child: EmptyState(
+                  final driveScope = scope == HomeSource.drive;
+                  return _localStatus(
+                    EmptyState(
                       icon: CupertinoIcons.music_note_list,
-                      title: 'No Playlists Yet',
-                      subtitle:
-                          'Create a playlist to organize your favorite songs.',
-                      actionLabel: 'Create Playlist',
-                      onAction: _showNewPlaylistDialog,
+                      title: driveScope
+                          ? 'No Google Drive Playlists'
+                          : 'No Playlists Yet',
+                      subtitle: driveScope ? null : 'Create a playlist to organize your favorite songs.',
+                      actionLabel: driveScope ? null : 'Create Playlist',
+                      onAction: driveScope ? null : _showNewPlaylistDialog,
                     ),
                   );
                 }
@@ -526,7 +603,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     _ => null,
                   },
                 );
-                if (playlists.isEmpty) return _noMatches;
+                if (playlists.isEmpty) {
+                  return scope == null ? _noMatches : _localNoMatches;
+                }
 
                 final screenWidth = MediaQuery.of(context).size.width;
                 final crossAxisCount = screenWidth > 600 ? 4 : 2;
@@ -569,8 +648,30 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
           },
 
-          // Bottom padding for mini-player
-          const SliverToBoxAdapter(child: SizedBox(height: 100)),
+          if (showRemote) ...[
+            if (scope == HomeSource.all)
+              const SliverToBoxAdapter(
+                child: SectionHeader(title: 'YouTube Music'),
+              ),
+            if (remoteCollections.isNotEmpty)
+              YouTubeMusicCollectionSliver(
+                collections: remoteCollections,
+                account: account,
+              ),
+            if (remote?.asData?.value.collections.isNotEmpty == true &&
+                remoteCollections.isEmpty)
+              _localNoMatches,
+            SliverToBoxAdapter(
+              child: LibraryAccountStatus(
+                account: account,
+                category: remoteCategory,
+                feed: remote,
+              ),
+            ),
+          ],
+          SliverToBoxAdapter(
+            child: SizedBox(height: scope == null ? 100 : AppSpacing.md),
+          ),
         ],
       ),
     );

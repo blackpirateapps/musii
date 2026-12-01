@@ -26,6 +26,7 @@ class Track {
   final String? format;
   final int fileSize;
   final String? mimeType;
+  final DateTime? addedAt;
   final DateTime? driveModifiedAt;
   final String? localPath;
   final bool isCached;
@@ -57,6 +58,7 @@ class Track {
     this.format,
     this.fileSize = 0,
     this.mimeType,
+    this.addedAt,
     this.driveModifiedAt,
     this.localPath,
     this.isCached = false,
@@ -92,6 +94,7 @@ class Track {
     String? format,
     int? fileSize,
     String? mimeType,
+    DateTime? addedAt,
     DateTime? driveModifiedAt,
     String? localPath,
     bool? isCached,
@@ -123,6 +126,7 @@ class Track {
       format: format ?? this.format,
       fileSize: fileSize ?? this.fileSize,
       mimeType: mimeType ?? this.mimeType,
+      addedAt: addedAt ?? this.addedAt,
       driveModifiedAt: driveModifiedAt ?? this.driveModifiedAt,
       localPath: localPath ?? this.localPath,
       isCached: isCached ?? this.isCached,

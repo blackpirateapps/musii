@@ -9,11 +9,13 @@ class HomeSectionHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.onSeeAll,
+    this.minimumActionSize,
   });
 
   final String title;
   final String? subtitle;
   final VoidCallback? onSeeAll;
+  final Size? minimumActionSize;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +44,7 @@ class HomeSectionHeader extends StatelessWidget {
     final action = onSeeAll == null
         ? null
         : CupertinoButton(
+            minimumSize: minimumActionSize,
             padding: const EdgeInsets.only(left: AppSpacing.xs),
             onPressed: onSeeAll,
             child: Semantics(
@@ -157,12 +160,14 @@ class HomeStatus extends StatelessWidget {
     this.action,
     this.onPressed,
     this.loading = false,
+    this.minimumActionSize,
   });
 
   final String message;
   final String? action;
   final VoidCallback? onPressed;
   final bool loading;
+  final Size? minimumActionSize;
 
   @override
   Widget build(BuildContext context) {
@@ -193,6 +198,7 @@ class HomeStatus extends StatelessWidget {
               ),
               if (action != null)
                 CupertinoButton(
+                  minimumSize: minimumActionSize,
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.xxs,
                   ),

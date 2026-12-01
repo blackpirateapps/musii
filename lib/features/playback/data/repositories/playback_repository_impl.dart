@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -140,6 +141,9 @@ class MusiiAudioHandler extends BaseAudioHandler
     queue.add(_currentQueue.map((item) => _toMediaItem(item.track)).toList());
   }
 
+  AudioServiceShuffleMode get _mediaShuffleMode =>
+      _shuffleMode ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none;
+
   void _broadcastPlaybackState({
     bool isRestore = false,
     bool jumpStart = false,
@@ -185,6 +189,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
         queueIndex: _currentIndex,
+        shuffleMode: _mediaShuffleMode,
         updateTime: DateTime.now(),
       ),
     );
@@ -312,6 +317,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     List<Track>? queue,
     List<QueueItem>? queueItems,
     int? queueIndex,
+    bool? shuffle,
     Duration initialPosition = Duration.zero,
   }) async {
     if (queueItems != null) {
@@ -352,6 +358,11 @@ class MusiiAudioHandler extends BaseAudioHandler
       _playNextCount = 0;
     }
 
+    if (shuffle != null) {
+      _shuffleMode = shuffle;
+      if (shuffle) _shuffleQueue();
+    }
+
     // Sync media session queue immediately
     _syncMediaQueue();
     unawaited(_persistQueue());
@@ -383,6 +394,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         isLoadingTrack: true,
         hasLoadError: false,
         isPlaying: false,
+        shuffleMode: _shuffleMode,
         queueItems: _currentQueue,
         queueIndex: _currentIndex,
         position: position,
@@ -418,6 +430,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         bufferedPosition: Duration.zero,
         speed: 1.0,
         queueIndex: _currentIndex,
+        shuffleMode: _mediaShuffleMode,
         updateTime: DateTime.now(),
       ),
     );
@@ -778,16 +791,20 @@ class MusiiAudioHandler extends BaseAudioHandler
     }
   }
 
+  void _shuffleQueue() {
+    final current = _currentQueueItem;
+    final copy = List<QueueItem>.from(_unshuffledQueue);
+    if (current != null) copy.removeWhere((q) => q.id == current.id);
+    copy.shuffle();
+    if (current != null) copy.insert(0, current);
+    _currentQueue = copy;
+    _currentIndex = 0;
+  }
+
   void toggleShuffle() {
     _shuffleMode = !_shuffleMode;
     if (_shuffleMode) {
-      final current = _currentQueueItem;
-      final copy = List<QueueItem>.from(_unshuffledQueue);
-      if (current != null) copy.removeWhere((q) => q.id == current.id);
-      copy.shuffle();
-      if (current != null) copy.insert(0, current);
-      _currentQueue = copy;
-      _currentIndex = 0;
+      _shuffleQueue();
     } else {
       final current = _currentQueueItem;
       _currentQueue = List.from(_unshuffledQueue);
@@ -803,6 +820,14 @@ class MusiiAudioHandler extends BaseAudioHandler
         shuffleMode: _shuffleMode,
         queueItems: _currentQueue,
         queueIndex: _currentIndex,
+      ),
+    );
+    final mediaState = playbackState.value;
+    playbackState.add(
+      mediaState.copyWith(
+        shuffleMode: _mediaShuffleMode,
+        queueIndex: _currentIndex,
+        updatePosition: mediaState.position,
       ),
     );
     unawaited(_persistState());
@@ -1175,6 +1200,22 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
       queue: queue,
       queueIndex: queueIndex,
       initialPosition: initialPosition,
+    );
+  }
+
+  @override
+  Future<void> playCollection(
+    List<Track> tracks, {
+    required int startIndex,
+    required bool shuffle,
+  }) {
+    if (tracks.isEmpty) return Future.value();
+    final index = shuffle ? Random().nextInt(tracks.length) : startIndex;
+    return _audioHandler.loadAndPlayTrack(
+      tracks[index],
+      queue: tracks,
+      queueIndex: index,
+      shuffle: shuffle,
     );
   }
 

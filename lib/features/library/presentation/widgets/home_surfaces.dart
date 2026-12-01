@@ -51,3 +51,75 @@ class HomeIconButton extends StatelessWidget {
     child: Semantics(label: label, excludeSemantics: true, child: child),
   );
 }
+
+class TwilightBackdrop extends StatelessWidget {
+  const TwilightBackdrop({super.key, this.light = false});
+
+  final bool light;
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: light
+          ? const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment(0.9, 0.1),
+                  colors: [
+                    Color(0xFFF9E5DC),
+                    Color(0xFFE7E9F6),
+                    Color(0x00FFFFFF),
+                  ],
+                  stops: [0, 0.36, 0.75],
+                ),
+              ),
+            )
+          : const Stack(
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 430,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment(0.94, -0.92),
+                        radius: 1.12,
+                        colors: [
+                          Color(0xE51C2941),
+                          Color(0x75192336),
+                          Color(0x00192336),
+                        ],
+                        stops: [0, 0.50, 1],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 400,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment(-0.65, -0.76),
+                        radius: 0.98,
+                        colors: [
+                          Color(0xDF49302B),
+                          Color(0xAD38262D),
+                          Color(0x40322333),
+                          Color(0x00322333),
+                        ],
+                        stops: [0, 0.38, 0.68, 1],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}

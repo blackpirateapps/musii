@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audio_service/audio_service.dart' show AudioServiceShuffleMode;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -349,6 +350,50 @@ void main() {
       expect(restored.currentSnapshot.currentTrack?.albumName, 'YouTube Album');
       expect(restored.currentSnapshot.isPlaying, isFalse);
       expect(restored.currentSnapshot.canSeek, isFalse);
+
+      final transport = PlaybackRepositoryImpl(audioHandler: playback);
+      final collection = [first, imported, last];
+      await transport.playCollection(collection, startIndex: 0, shuffle: true);
+      expect(playback.currentSnapshot.shuffleMode, isTrue);
+      expect(
+        playback.currentSnapshot.queue.map((track) => track.id),
+        unorderedEquals(collection.map((track) => track.id)),
+      );
+      expect(
+        playback.currentSnapshot.currentTrack?.id,
+        playback.currentSnapshot.queue.first.id,
+      );
+      expect(
+        playback.playbackState.value.shuffleMode,
+        AudioServiceShuffleMode.all,
+      );
+
+      await transport.toggleShuffle();
+      expect(
+        playback.playbackState.value.shuffleMode,
+        AudioServiceShuffleMode.none,
+      );
+
+      expect(
+        playback.currentSnapshot.queue.map((track) => track.id),
+        collection.map((track) => track.id),
+      );
+      final selected = playback.currentSnapshot.currentTrack?.id;
+      expect(collection[playback.currentSnapshot.queueIndex].id, selected);
+
+      await transport.playCollection(collection, startIndex: 0, shuffle: true);
+      await transport.playCollection(collection, startIndex: 1, shuffle: false);
+      expect(
+        playback.currentSnapshot.queue.map((track) => track.id),
+        collection.map((track) => track.id),
+      );
+      expect(playback.currentSnapshot.currentTrack?.id, imported.id);
+      expect(playback.currentSnapshot.queueIndex, 1);
+      expect(playback.currentSnapshot.shuffleMode, isFalse);
+      expect(
+        playback.playbackState.value.shuffleMode,
+        AudioServiceShuffleMode.none,
+      );
     },
   );
 }

@@ -27,6 +27,7 @@ Future<void> showTrackActionSheet({
   TrackActionContext trackContext = TrackActionContext.library,
   String? queueItemId,
   int? queueIndex,
+  VoidCallback? onPlay,
   VoidCallback? onRemovedFromQueue,
   VoidCallback? onRemoveFromPlaylist,
 }) async {
@@ -112,7 +113,11 @@ Future<void> showTrackActionSheet({
             onPressed: () {
               Navigator.pop(ctx);
               HapticFeedback.lightImpact();
-              ref.read(playbackRepositoryProvider).playTrack(track);
+              if (onPlay != null) {
+                onPlay();
+              } else {
+                ref.read(playbackRepositoryProvider).playTrack(track);
+              }
             },
             child: const Text('Play'),
           ),
