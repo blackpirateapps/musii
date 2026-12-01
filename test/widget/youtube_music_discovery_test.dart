@@ -9,6 +9,7 @@ import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
+import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
@@ -45,6 +46,11 @@ const YouTubeMusicCollection _playlist = (
   title: 'Featured playlist',
   subtitle: 'YouTube Music',
   artworkUrl: null,
+);
+
+Finder _seeAll(String category) => find.descendant(
+  of: find.widgetWithText(HomeSectionHeader, category),
+  matching: find.text('See All'),
 );
 
 void main() {
@@ -118,7 +124,11 @@ void main() {
     messenger.setMockMethodCallHandler(
       channel,
       (call) async => switch (call.method) {
-        'signIn' => {'cookie': 'SAPISID=fixture', 'name': 'YouTube listener'},
+        'signIn' => {
+          'cookie': 'SAPISID=fixture',
+          'name': 'YouTube listener',
+          'photoUrl': 'https://yt3.ggpht.com/fixture',
+        },
         _ => throw StateError('Unexpected YouTube Music call ${call.method}'),
       },
     );
@@ -196,6 +206,13 @@ void main() {
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
     expect(find.text('YouTube listener'), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.play_circle), findsNothing);
+    final accountPhoto = tester.widget<Image>(find.byType(Image));
+    final photoProvider = (accountPhoto.image as ResizeImage).imageProvider;
+    expect(
+      (photoProvider as NetworkImage).url,
+      'https://yt3.ggpht.com/fixture',
+    );
     expect(find.text(mix.title), findsOneWidget);
 
     await tester.tap(find.text('Your Library'));
@@ -246,11 +263,11 @@ void main() {
     expect(find.text('Sign in to YouTube Music'), findsOneWidget);
     expect(find.text(mix.title), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('Quick picks'),
+      find.text('Songs'),
       170,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Quick picks'), findsOneWidget);
+    expect(find.text('Songs'), findsOneWidget);
   });
 
   testWidgets('signed-out YouTube Music filter plays a public recommendation', (
@@ -262,9 +279,13 @@ void main() {
     expect(find.text('Google Drive').first, findsOneWidget);
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
-    expect(find.text('Quick picks'), findsOneWidget);
+    expect(find.text('Songs'), findsOneWidget);
+    expect(find.byType(CupertinoSearchTextField), findsNothing);
+    expect(
+      find.byType(CupertinoSlidingSegmentedControl<YouTubeMusicCategory>),
+      findsNothing,
+    );
     expect(find.text('First artist'), findsOneWidget);
-    expect(find.text('First album'), findsOneWidget);
     await tester.tap(find.text('Second song'));
     await tester.pumpAndSettle();
     verifyInOrder([
@@ -308,7 +329,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Albums'));
+    await tester.tap(_seeAll('Albums'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(album.title));
     await tester.pumpAndSettle();
@@ -348,11 +369,11 @@ void main() {
 
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
-    expect(find.text('Quick picks'), findsOneWidget);
+    expect(find.text('Songs'), findsOneWidget);
 
     await tester.tap(find.text('Google Drive'));
     await tester.pumpAndSettle();
-    expect(find.text('Quick picks'), findsNothing);
+    expect(find.text('Songs'), findsNothing);
     expect(find.text('Select Music Folder'), findsOneWidget);
   });
 
@@ -393,7 +414,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Playlists'));
+    await tester.tap(_seeAll('Playlists'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(_playlist.title));
     await tester.pumpAndSettle();
@@ -409,6 +430,79 @@ void main() {
           playback.playTrack(_second, queue: [_first, _second], queueIndex: 1),
     ).called(1);
   });
+
+  testWidgets(
+    'public Home shelves show all categories with their own See All pages',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 1600);
+      addTearDown(tester.view.reset);
+      const album = (
+        browseId: 'MPREb_album',
+        category: YouTubeMusicCategory.albums,
+        title: 'Regional Album',
+        subtitle: null,
+        artworkUrl: null,
+      );
+      const artist = (
+        browseId: 'UC_artist',
+        category: YouTubeMusicCategory.artists,
+        title: 'Regional Artist',
+        subtitle: null,
+        artworkUrl: null,
+      );
+      when(() => catalog.browseHome()).thenAnswer(
+        (_) async => [
+          (
+            title: 'Regional picks',
+            tracks: [_first, _second],
+            collections: [album, artist, _playlist],
+          ),
+          (title: 'More picks', tracks: [_first], collections: [artist]),
+        ],
+      );
+
+      await tester.pumpWidget(home());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('YouTube Music').first);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HomeArtworkShelf), findsNWidgets(4));
+      for (final shelf in tester.widgetList<ListView>(find.byType(ListView))) {
+        expect(shelf.scrollDirection, Axis.horizontal);
+      }
+      final headings = tester.widgetList<HomeSectionHeader>(
+        find.byType(HomeSectionHeader),
+      );
+      expect(headings.map((heading) => heading.title), [
+        'Recently Played',
+        'Songs',
+        'Albums',
+        'Artists',
+        'Playlists',
+      ]);
+      for (final (category, title) in [
+        ('Songs', _first.title),
+        ('Albums', album.title),
+        ('Artists', artist.title),
+        ('Playlists', _playlist.title),
+      ]) {
+        await tester.tap(_seeAll(category));
+        await tester.pumpAndSettle();
+        expect(
+          find.widgetWithText(CupertinoNavigationBar, category),
+          findsOneWidget,
+        );
+        expect(find.text(title), findsOneWidget);
+        if (category == 'Songs') {
+          expect(find.byType(SongRow), findsNWidgets(2));
+          expect(find.text('First album'), findsOneWidget);
+        }
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+    },
+  );
 
   testWidgets(
     'search discards stale queries and queues paginated results once',

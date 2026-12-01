@@ -7,6 +7,8 @@ import '../../../core/error/failures.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
 import '../../library/presentation/widgets/empty_state.dart';
+import '../../library/presentation/widgets/home_artwork_card.dart';
+import '../../library/presentation/widgets/home_sections.dart';
 import '../../library/presentation/widgets/section_header.dart';
 import '../../library/presentation/widgets/song_row.dart';
 import '../../library/presentation/widgets/track_overflow_sheet.dart';
@@ -23,10 +25,15 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
     super.key,
     required this.tracks,
     this.showPlayButton = false,
-  });
+  }) : horizontal = false;
+
+  const YouTubeMusicTrackSliver.shelf({super.key, required this.tracks})
+    : showPlayButton = false,
+      horizontal = true;
 
   final List<Track> tracks;
   final bool showPlayButton;
+  final bool horizontal;
 
   @override
   ConsumerState<YouTubeMusicTrackSliver> createState() =>
@@ -83,6 +90,23 @@ class _YouTubeMusicTrackSliverState
 
   @override
   Widget build(BuildContext context) {
+    if (widget.horizontal) {
+      return SliverToBoxAdapter(
+        child: HomeArtworkShelf(
+          itemCount: widget.tracks.length,
+          itemBuilder: (_, index, width) {
+            final track = widget.tracks[index];
+            return HomeArtworkCard.fromTrack(
+              key: ValueKey(track.id),
+              track: track,
+              width: width,
+              onTap: () => _play(index),
+              onMore: () => _options(track),
+            );
+          },
+        ),
+      );
+    }
     final (currentId, currentAlbum) = ref.watch(
       currentTrackDetailsProvider.select(
         (details) => (details.track?.id, details.album),

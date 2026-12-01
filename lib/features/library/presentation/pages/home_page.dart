@@ -6,7 +6,7 @@ import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../playback/presentation/widgets/mini_player.dart';
 import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
-import '../../../youtube_music/presentation/youtube_music_discovery_sliver.dart';
+import '../../../youtube_music/presentation/youtube_music_home_sliver.dart';
 import '../providers/home_feed_provider.dart';
 import '../widgets/account_info_sheet.dart';
 import '../widgets/continue_listening_card.dart';
@@ -94,12 +94,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                 _RecentlyPlayed(key: ValueKey(_source), source: _source),
                 if (_source == HomeSource.all)
                   const HomeYouTubeMixes(compact: true),
-                if (youtube) ...[
-                  const SliverToBoxAdapter(
-                    child: HomeSectionHeader(title: 'Discover YouTube Music'),
-                  ),
-                  const YouTubeMusicDiscoverySliver(browse: true),
-                ] else
+                if (youtube)
+                  const YouTubeMusicHomeSliver()
+                else
                   HomeDriveShelves(
                     key: ValueKey((HomeDriveShelves, _source)),
                     showSetup: _source == HomeSource.drive,

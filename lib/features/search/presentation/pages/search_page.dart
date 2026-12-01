@@ -16,7 +16,7 @@ import '../../../library/presentation/widgets/song_row.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
 import '../../../youtube_music/presentation/youtube_music_link_page.dart';
-import '../../../youtube_music/presentation/youtube_music_discovery_sliver.dart';
+import '../../../youtube_music/presentation/youtube_music_search_sliver.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -113,7 +113,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           ),
           if (_youtubeSelected)
-            const YouTubeMusicDiscoverySliver()
+            const YouTubeMusicSearchSliver()
           else if (query.trim().isEmpty)
             const SliverFillRemaining(
               child: EmptyState(

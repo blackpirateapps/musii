@@ -16,6 +16,7 @@ class HomeArtworkCard extends ConsumerWidget {
   final bool circularArtwork;
   final String? artworkPath;
   final VoidCallback onTap;
+  final VoidCallback? onMore;
   final double width;
   final TrackActionContext trackContext;
 
@@ -29,6 +30,7 @@ class HomeArtworkCard extends ConsumerWidget {
     this.circularArtwork = false,
     this.artworkPath,
     required this.onTap,
+    this.onMore,
     this.width = 132.0,
     this.trackContext = TrackActionContext.library,
   });
@@ -37,6 +39,7 @@ class HomeArtworkCard extends ConsumerWidget {
     Key? key,
     required Track track,
     required VoidCallback onTap,
+    VoidCallback? onMore,
     String? subtitle,
     double width = 132.0,
     TrackActionContext trackContext = TrackActionContext.library,
@@ -49,6 +52,7 @@ class HomeArtworkCard extends ConsumerWidget {
       artworkUrl: track.artworkUrl,
       artworkPath: track.artworkPath,
       onTap: onTap,
+      onMore: onMore,
       width: width,
       trackContext: trackContext,
     );
@@ -79,17 +83,19 @@ class HomeArtworkCard extends ConsumerWidget {
       onPressed: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onLongPress: track == null
-            ? null
-            : () {
-                HapticFeedback.mediumImpact();
-                showTrackActionSheet(
-                  context: context,
-                  track: track!,
-                  ref: ref,
-                  trackContext: trackContext,
-                );
-              },
+        onLongPress:
+            onMore ??
+            (track == null
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    showTrackActionSheet(
+                      context: context,
+                      track: track!,
+                      ref: ref,
+                      trackContext: trackContext,
+                    );
+                  }),
         child: SizedBox(
           width: width,
           child: Column(

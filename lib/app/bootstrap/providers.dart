@@ -296,6 +296,13 @@ final activeYouTubeMusicAccountProvider = Provider<YouTubeMusicAccount?>((ref) {
       : account;
 });
 
+final youtubeMusicAccountPhotoProvider = FutureProvider.autoDispose
+    .family<String?, YouTubeMusicAccount>((ref, account) {
+      return ref
+          .watch(youtubeMusicAccountRepositoryProvider)
+          .loadPhoto(account);
+    }, retry: (_, _) => null);
+
 final youtubeMusicHomeProvider = FutureProvider<List<YouTubeMusicSection>>(
   (ref) => ref.watch(youtubeMusicRepositoryProvider).browseHome(),
   retry: (_, _) => null,

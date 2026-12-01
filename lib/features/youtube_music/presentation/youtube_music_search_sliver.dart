@@ -7,23 +7,19 @@ import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/empty_state.dart';
-import '../../library/presentation/widgets/home_sections.dart';
-import '../data/youtube_music_repository.dart';
 import '../domain/youtube_music_collection.dart';
 import 'youtube_music_catalog_widgets.dart';
 
-class YouTubeMusicDiscoverySliver extends ConsumerStatefulWidget {
-  const YouTubeMusicDiscoverySliver({super.key, this.browse = false});
-
-  final bool browse;
+class YouTubeMusicSearchSliver extends ConsumerStatefulWidget {
+  const YouTubeMusicSearchSliver({super.key});
 
   @override
-  ConsumerState<YouTubeMusicDiscoverySliver> createState() =>
-      _YouTubeMusicDiscoverySliverState();
+  ConsumerState<YouTubeMusicSearchSliver> createState() =>
+      _YouTubeMusicSearchSliverState();
 }
 
-class _YouTubeMusicDiscoverySliverState
-    extends ConsumerState<YouTubeMusicDiscoverySliver> {
+class _YouTubeMusicSearchSliverState
+    extends ConsumerState<YouTubeMusicSearchSliver> {
   Timer? _debounce;
   String _query = '';
   List<Track> _results = const [];
@@ -105,8 +101,6 @@ class _YouTubeMusicDiscoverySliverState
 
   @override
   Widget build(BuildContext context) {
-    final showHome = widget.browse && _query.isEmpty;
-    final home = showHome ? ref.watch(youtubeMusicHomeProvider) : null;
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
@@ -149,70 +143,9 @@ class _YouTubeMusicDiscoverySliverState
             ),
           ),
         ),
-        if (home != null)
-          ..._home(home)
-        else if (_query.isNotEmpty)
-          ..._search(),
-        if (!widget.browse)
-          const SliverToBoxAdapter(child: SizedBox(height: 110)),
+        if (_query.isNotEmpty) ..._search(),
+        const SliverToBoxAdapter(child: SizedBox(height: 110)),
       ],
-    );
-  }
-
-  List<Widget> _home(AsyncValue<List<YouTubeMusicSection>> home) {
-    return home.when(
-      skipError: true,
-      loading: () => [_progress()],
-      error: (error, _) => [
-        SliverToBoxAdapter(
-          child: EmptyState(
-            icon: CupertinoIcons.music_note_2,
-            title: 'Could not load YouTube Music',
-            subtitle: youtubeMusicErrorMessage(error),
-            actionLabel: 'Retry',
-            onAction: () => ref.invalidate(youtubeMusicHomeProvider),
-          ),
-        ),
-      ],
-      data: (sections) {
-        final songs = _category == YouTubeMusicCategory.songs;
-        final visible = sections.where(
-          (section) => songs
-              ? section.tracks.isNotEmpty
-              : section.collections.any((item) => item.category == _category),
-        );
-        return [
-          if (home.hasError)
-            SliverToBoxAdapter(
-              child: CupertinoButton(
-                onPressed: () => ref.invalidate(youtubeMusicHomeProvider),
-                child: const Text('Retry YouTube Music discovery'),
-              ),
-            ),
-          if (visible.isEmpty)
-            const SliverToBoxAdapter(
-              child: EmptyState(
-                icon: CupertinoIcons.music_note_2,
-                title: 'No recommendations available',
-                subtitle: 'Try searching YouTube Music.',
-              ),
-            ),
-          for (final section in visible) ...[
-            if (section.title.isNotEmpty)
-              SliverToBoxAdapter(
-                child: HomeSectionHeader(title: section.title),
-              ),
-            if (songs)
-              YouTubeMusicTrackSliver(tracks: section.tracks)
-            else
-              YouTubeMusicCollectionSliver(
-                collections: section.collections
-                    .where((item) => item.category == _category)
-                    .toList(),
-              ),
-          ],
-        ];
-      },
     );
   }
 

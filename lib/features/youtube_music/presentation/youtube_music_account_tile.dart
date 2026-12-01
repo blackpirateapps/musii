@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/bootstrap/providers.dart';
 import '../../../core/error/failures.dart';
 import '../../library/presentation/widgets/home_surfaces.dart';
+import '../domain/youtube_music_account.dart';
 
 class YouTubeMusicAccountTile extends ConsumerStatefulWidget {
   const YouTubeMusicAccountTile({
@@ -102,15 +103,17 @@ class _YouTubeMusicAccountTileState
         : reconnect
         ? 'Reconnect YouTube Music'
         : account.name;
+    final showProfile = widget.showStatus && account != null && !reconnect;
     return CupertinoListTile(
-      leading: Icon(
-        widget.showStatus
-            ? CupertinoIcons.play_circle
-            : CupertinoIcons.person_crop_circle,
-        color: CupertinoTheme.of(context).primaryColor,
-      ),
+      leadingSize: showProfile ? 36 : 28,
+      leading: showProfile
+          ? _YouTubeMusicProfileAvatar(account: account)
+          : Icon(
+              CupertinoIcons.person_crop_circle,
+              color: CupertinoTheme.of(context).primaryColor,
+            ),
       title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: widget.showStatus && account != null && !reconnect
+      subtitle: showProfile
           ? Text(
               'Signed in',
               style: TextStyle(color: homeSecondaryColor(context)),
@@ -128,6 +131,43 @@ class _YouTubeMusicAccountTileState
           : account == null || (reconnect && !widget.manageAccount)
           ? () => _changeAccount(signIn: true)
           : () => _showAccountActions(account.name),
+    );
+  }
+}
+
+class _YouTubeMusicProfileAvatar extends ConsumerWidget {
+  const _YouTubeMusicProfileAvatar({required this.account});
+
+  final YouTubeMusicAccount account;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final photoUrl =
+        account.photoUrl ??
+        ref.watch(youtubeMusicAccountPhotoProvider(account)).value;
+    final fallback = ColoredBox(
+      color: CupertinoColors.systemGrey5.resolveFrom(context),
+      child: Center(
+        child: Icon(
+          CupertinoIcons.person_fill,
+          size: 18,
+          color: CupertinoColors.label.resolveFrom(context),
+        ),
+      ),
+    );
+    return ExcludeSemantics(
+      child: ClipOval(
+        child: photoUrl == null
+            ? fallback
+            : Image.network(
+                photoUrl,
+                key: ValueKey(account),
+                fit: BoxFit.cover,
+                cacheWidth: (36 * MediaQuery.devicePixelRatioOf(context))
+                    .round(),
+                errorBuilder: (_, _, _) => fallback,
+              ),
+      ),
     );
   }
 }

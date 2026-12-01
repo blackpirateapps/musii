@@ -332,7 +332,7 @@ void main() {
       expect(find.text('Your Library'), findsNothing);
       expect(find.text('New Mix'), findsNothing);
       expect(find.text('Reconnect YouTube Music'), findsOneWidget);
-      expect(find.text('Regional Picks'), findsOneWidget);
+      expect(_section('Songs'), findsOneWidget);
     },
   );
 
@@ -487,7 +487,20 @@ void main() {
           140,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(find.byType(HomeArtworkCard), findsNWidgets(2));
+        expect(
+          find.widgetWithText(
+            HomeArtworkCard,
+            'First really long playlist title',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.widgetWithText(
+            HomeArtworkCard,
+            'Second very long playlist title',
+          ),
+          findsOneWidget,
+        );
       },
     );
   }

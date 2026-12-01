@@ -55,7 +55,7 @@ class YouTubeMusicClient {
     return track;
   }
 
-  Future<({String name, String cookie})?> signIn() async {
+  Future<({String name, String cookie, String? photoUrl})?> signIn() async {
     final response = await _request('signIn', const {}, timeout: null);
     if (response.isEmpty) return null;
     final cookie = response['cookie'];
@@ -68,7 +68,16 @@ class YouTubeMusicClient {
         'Could not verify the YouTube Music account.',
       );
     }
-    return (name: name, cookie: cookie);
+    return (
+      name: name,
+      cookie: cookie,
+      photoUrl: _httpsUri(response['photoUrl'])?.toString(),
+    );
+  }
+
+  Future<String?> getAccountPhoto(String cookie) async {
+    final response = await _request('getAccountProfile', {'cookie': cookie});
+    return _httpsUri(response['photoUrl'])?.toString();
   }
 
   Future<List<YouTubeHomeShelf>> getHome({String? cookie}) async {
