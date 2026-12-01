@@ -1,10 +1,10 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.27.0
+> **Document Version**: 1.28.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
-> **Last Verified**: 2026-12-02 on the album details redesign for `codex/unified-home`
+> **Last Verified**: 2026-12-02 on the Android updater for `codex/android-updater`
 > **App Identifier**: `com.blackpirateapps.musii`  
-> **Verification**: See the [album details verification](#15-album-details-and-favourites) and the [previous Android APK workflow](https://github.com/blackpirateapps/musii/actions/runs/46470070536).
+> **Verification**: See [Android app updates](#16-android-app-updates) for the updater checks and device test procedure.
 
 ---
 
@@ -320,6 +320,15 @@ For `eac7633`, live signed-out Home loaded songs and collections in India and th
 - Drift v14 adds `album_favorites` with a composite primary key of source and album identity. Drive uses the library album ID. YouTube Music prefers the release playlist ID when the catalog provides it and saves a browse ID for reopening. Each row also stores display metadata and the save date. The heart watches the stored state and reports write failures. The Library Favourites list is deferred. [Schema](../lib/core/database/tables.dart) · [Repository](../lib/features/favorites/data/repositories/album_favorite_repository.dart)
 
 Static analysis reported zero issues and the full Flutter suite passed 404 tests. The migration test reopens SQLite and checks saved albums, removal, provider separation, duplicate writes and preservation of existing track favourites. The album widget test covers the controls and both heart states. A Java 17 compile and fixtures exercise the modern and legacy YouTube Music album headers. A live Android playback and account pass remains pending. [Migration test](../test/integration/database_migration_test.dart) · [Widget test](../test/widget/youtube_music_discovery_test.dart)
+
+### 16. Android app updates
+
+- Musii checks GitHub after the Android navigation shell renders on launch. **Settings → About → Check for Updates** also checks on demand and displays the version and build number from the installed package. A startup check only presents a dialog when a newer compatible release is available. [Startup](../lib/app/router/app_router.dart) · [Update flow](../lib/features/app_update/presentation/app_update_flow.dart)
+- The GitHub client reads the latest stable release, compares the `v<major>.<minor>.<patch>` tag to the installed version, and chooses an uploaded `app-<abi>-release.apk` in Android's ABI preference order. An empty release feed produces no update. Downloads require consent and can be cancelled. Musii checks the byte count and GitHub's SHA-256 digest when supplied before renaming the staged file. The verified APK can be reused from the private cache after an interrupted install. [GitHub client](../lib/features/app_update/data/github_app_updates.dart) · [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
+- After download, **Install** opens Android's package installer. If Android 8 or later requires permission, **Open Settings** opens Musii's **Allow from this source** screen. Musii rechecks permission when the user returns and opens the installer if granted. The native bridge verifies the APK's package, release version and increasing Android build number before sharing it through a scoped `FileProvider` URI. Android enforces signing compatibility and asks the user to confirm installation. [Android bridge](../android/app/src/main/kotlin/com/blackpirateapps/musii/AppUpdatePlugin.kt) · [Android install settings](https://developer.android.com/reference/android/provider/Settings#ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+- Publish the APKs to GitHub Releases under a new version tag with a higher Android build number and the same signing key used by installed copies. [Release workflow](release.md#5-build-and-publish-apks)
+
+The Flutter regressions exercise numeric version comparison, ABI selection, an empty release feed, invalid assets, download integrity, cache reuse, cancellation, and the install permission flow with a mock Android channel. To verify on a device, install an updater-enabled build signed with the release key and publish a newer signed release. Start with **Allow from this source** off. Verify denial and retry, grant permission and return to the installer, confirm the update, then relaunch and check the installed version in About. [Service test](../test/unit/github_app_updates_test.dart) · [Flow test](../test/widget/app_update_flow_test.dart)
 
 ---
 

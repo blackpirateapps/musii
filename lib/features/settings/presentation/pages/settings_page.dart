@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/services/notification_permission_service.dart';
+import '../../../app_update/presentation/app_update_flow.dart';
 import '../../../google_drive/presentation/pages/drive_connect_page.dart';
 import '../../../google_drive/presentation/pages/drive_folder_picker_page.dart';
 import '../../../last_fm/presentation/pages/last_fm_settings_page.dart';
@@ -306,6 +307,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final cacheSize = cacheSizeAsync.value ?? 0;
     final lastFmAccount = ref.watch(lastFmAccountProvider).value;
     final themeMode = ref.watch(themeModeProvider);
+    final updates = ref.watch(appUpdateFlowProvider);
+    final installedApp = ref.watch(installedAppProvider).value;
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
     return CupertinoPageScaffold(
@@ -585,16 +588,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               CupertinoListSection.insetGrouped(
                 header: const Text('ABOUT'),
                 children: [
-                  const CupertinoListTile(
-                    title: Text('Musii'),
-                    subtitle: Text(
+                  CupertinoListTile(
+                    title: const Text('Musii'),
+                    subtitle: const Text(
                       'Cupertino Personal Music Player for Android',
                     ),
-                    trailing: Text(
-                      'v1.0.0 (1)',
-                      style: TextStyle(color: CupertinoColors.systemGrey),
-                    ),
+                    trailing: installedApp == null
+                        ? null
+                        : Text(
+                            'v${installedApp.version} (${installedApp.buildNumber})',
+                            style: const TextStyle(
+                              color: CupertinoColors.systemGrey,
+                            ),
+                          ),
                   ),
+                  if (updates != null)
+                    CupertinoListTile(
+                      title: const Text('Check for Updates'),
+                      onTap: () => updates.check(context),
+                    ),
                   CupertinoListTile(
                     title: const Text('Open Source Licenses'),
                     trailing: const Icon(
