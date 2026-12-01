@@ -86,6 +86,47 @@ class _LastFmRow extends ConsumerWidget {
   final Track track;
   final VoidCallback onConnect;
 
+  Future<void> _openTrackHistory(
+    BuildContext context,
+    String username,
+    String artist,
+    String title,
+  ) async {
+    final opened = await const DefaultUrlLauncherService().launch(
+      Uri(
+        scheme: 'https',
+        host: 'www.last.fm',
+        pathSegments: [
+          'user',
+          username,
+          'library',
+          'music',
+          artist,
+          '_',
+          title,
+        ],
+      ),
+    );
+    if (!opened && context.mounted) {
+      await _showError(context, 'Could Not Open Last.fm', 'Try again.');
+    }
+  }
+
+  Widget _action(String label, VoidCallback onPressed) => CupertinoButton(
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    minimumSize: const Size(44, 32),
+    onPressed: onPressed,
+    child: Text(
+      label,
+      textAlign: TextAlign.end,
+      style: const TextStyle(
+        color: Color(0xFFFF859F),
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final account = ref.watch(lastFmAccountProvider);
@@ -93,21 +134,13 @@ class _LastFmRow extends ConsumerWidget {
     final title = track.title.trim();
     final status = account.when(
       loading: () => const Text('Loading…'),
-      error: (_, _) => const Text('Unavailable'),
+      error: (_, _) =>
+          _action('Retry', () => ref.invalidate(lastFmAccountProvider)),
       data: (account) {
         if (account == null || !account.isConnected) {
-          return CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            minimumSize: const Size(44, 32),
-            onPressed: onConnect,
-            child: Text(
-              account?.requiresReauth == true ? 'Reconnect' : 'Connect',
-              style: const TextStyle(
-                color: Color(0xFFFF859F),
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+          return _action(
+            account?.requiresReauth == true ? 'Reconnect' : 'Connect',
+            onConnect,
           );
         }
         if (artist == null || artist.isEmpty || title.isEmpty) {
@@ -122,7 +155,35 @@ class _LastFmRow extends ConsumerWidget {
             .watch(provider)
             .when(
               loading: () => const Text('Loading…'),
-              error: (_, _) => const Text('Unavailable'),
+              error: (error, _) {
+                if (error is LastFmNetworkFailure ||
+                    error is LastFmRateLimitFailure) {
+                  return _action('Retry', () => ref.invalidate(provider));
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (error case LastFmApiFailure(errorCode: 33))
+                      const Padding(
+                        padding: EdgeInsets.only(top: 5, right: 6),
+                        child: Text(
+                          'API key needs Pro',
+                          textAlign: TextAlign.end,
+                          style: TextStyle(color: _secondary, fontSize: 12),
+                        ),
+                      ),
+                    _action(
+                      'View on Last.fm',
+                      () => _openTrackHistory(
+                        context,
+                        account.username,
+                        artist,
+                        title,
+                      ),
+                    ),
+                  ],
+                );
+              },
               data: (count) => Text(
                 '${NumberFormat.decimalPattern().format(count)} ${count == 1 ? 'scrobble' : 'scrobbles'}',
                 textAlign: TextAlign.end,

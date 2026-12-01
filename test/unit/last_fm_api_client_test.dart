@@ -203,6 +203,39 @@ void main() {
         );
         expect(result.failureOrNull, isA<LastFmApiFailure>());
       });
+
+      for (final code in [33, '33']) {
+        test(
+          'preserves the Pro restriction for error ${jsonEncode(code)}',
+          () async {
+            final client = LastFmApiClient(
+              client: MockClient(
+                (_) async => http.Response(
+                  jsonEncode({
+                    'error': code,
+                    'message': 'Last.fm Pro required',
+                  }),
+                  403,
+                ),
+              ),
+            );
+            final result = await client.getTrackScrobbleCount(
+              apiKey: testApiKey,
+              username: 'listener',
+              artist: 'Artist',
+              title: 'Song',
+            );
+            expect(
+              result.failureOrNull,
+              isA<LastFmApiFailure>().having(
+                (failure) => failure.errorCode,
+                'code',
+                33,
+              ),
+            );
+          },
+        );
+      }
     });
 
     group('getToken', () {

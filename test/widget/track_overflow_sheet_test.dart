@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/core/error/failures.dart';
 import 'package:musii/core/result/result.dart';
 import 'package:musii/features/last_fm/domain/entities/last_fm_account.dart';
 import 'package:musii/features/last_fm/domain/entities/scrobble_settings.dart';
@@ -138,6 +139,63 @@ void main() {
         title: any(named: 'title'),
       ),
     );
+  });
+
+  testWidgets('scrobbling-only keys can open the account track history', (
+    tester,
+  ) async {
+    when(
+      () => lastFm.getTrackScrobbleCount(
+        username: 'listener',
+        artist: 'Jimmy Fontanez',
+        title: 'Floaters',
+      ),
+    ).thenAnswer(
+      (_) async => const Failure(
+        LastFmApiFailure('Last.fm Pro required', errorCode: 33),
+      ),
+    );
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final opened = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'launch');
+      opened.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await openMenu(tester);
+    expect(find.text('API key needs Pro'), findsOneWidget);
+    expect(find.text('Connect'), findsNothing);
+    await tester.tap(find.text('View on Last.fm'));
+    await tester.pumpAndSettle();
+    expect(opened, [
+      'https://www.last.fm/user/listener/library/music/Jimmy%20Fontanez/_/Floaters',
+    ]);
+  });
+
+  testWidgets('a temporary Last.fm read failure can be retried', (
+    tester,
+  ) async {
+    var attempts = 0;
+    when(
+      () => lastFm.getTrackScrobbleCount(
+        username: 'listener',
+        artist: 'Jimmy Fontanez',
+        title: 'Floaters',
+      ),
+    ).thenAnswer(
+      (_) async => ++attempts == 1
+          ? const Failure(LastFmNetworkFailure('Timed out'))
+          : const Success(12),
+    );
+
+    await openMenu(tester);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('12 scrobbles'), findsOneWidget);
+    expect(attempts, 2);
   });
 
   testWidgets('playlist picker goes back and adds to the chosen playlist', (

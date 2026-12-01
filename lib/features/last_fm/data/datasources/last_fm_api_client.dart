@@ -545,7 +545,7 @@ class LastFmApiClient {
   }
 
   AppFailure _mapApiError(Map<String, dynamic> json) {
-    final code = json['error'] as int? ?? 0;
+    final code = int.tryParse('${json['error']}') ?? 0;
     final message = json['message'] as String? ?? 'Unknown Last.fm error';
 
     AppLogger.warning(LogCategory.lastFm, 'Last.fm API error $code: $message');

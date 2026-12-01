@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
+import '../../../../core/services/url_launcher_service.dart';
 import '../../../last_fm/presentation/pages/last_fm_settings_page.dart';
 import '../../../last_fm/presentation/providers/last_fm_providers.dart';
 import '../../../lyrics/presentation/pages/lyrics_sheet.dart';
