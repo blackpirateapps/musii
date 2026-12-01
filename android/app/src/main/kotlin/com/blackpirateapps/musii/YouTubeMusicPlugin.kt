@@ -37,7 +37,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
             return
         }
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
-        val needsVideo = isPlayback || call.method == "getLyrics"
+        val needsVideo = isPlayback || call.method == "getLyrics" || call.method == "getTrackCollections"
         val needsAccount = call.method in setOf("getLibrary", "getMixes", "getAccountProfile")
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
@@ -69,6 +69,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                         call.argument<List<String>>("videoIds").orEmpty(),
                     )
                     "getLyrics" -> catalog.getLyrics(videoId!!)
+                    "getTrackCollections" -> catalog.getTrackCollections(videoId!!)
                     "getLibrary" -> catalog.getLibrary(
                         call.argument<String>("kind").orEmpty(),
                         call.argument<String>("nextPage"),

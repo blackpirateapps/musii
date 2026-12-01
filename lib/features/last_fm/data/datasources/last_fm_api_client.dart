@@ -244,6 +244,58 @@ class LastFmApiClient {
     }
   }
 
+  /// Reads the personal play count returned by track.getInfo.
+  Future<Result<int, AppFailure>> getTrackScrobbleCount({
+    required String apiKey,
+    required String username,
+    required String artist,
+    required String title,
+  }) async {
+    final uri = Uri.parse(baseUrl).replace(
+      queryParameters: {
+        'method': 'track.getInfo',
+        'api_key': apiKey,
+        'username': username,
+        'artist': artist,
+        'track': title,
+        'autocorrect': '1',
+        'format': 'json',
+      },
+    );
+
+    try {
+      final response = await _client.get(uri).timeout(defaultTimeout);
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      if (json.containsKey('error')) return Failure(_mapApiError(json));
+
+      final track = json['track'];
+      final count = track is Map
+          ? int.tryParse('${track['userplaycount']}')
+          : null;
+      if (response.statusCode != 200 || count == null || count < 0) {
+        return const Failure(
+          LastFmApiFailure('Last.fm did not return a personal scrobble count.'),
+        );
+      }
+      return Success(count);
+    } on TimeoutException catch (error) {
+      return Failure(
+        LastFmNetworkFailure('Last.fm request timed out', cause: error),
+      );
+    } on FormatException catch (error) {
+      return Failure(
+        LastFmApiFailure('Invalid Last.fm response', cause: error),
+      );
+    } catch (error) {
+      return Failure(
+        LastFmNetworkFailure(
+          'Could not fetch the scrobble count',
+          cause: error,
+        ),
+      );
+    }
+  }
+
   /// Sends real-time currently playing track notification (track.updateNowPlaying).
   Future<Result<void, AppFailure>> updateNowPlaying({
     required String apiKey,

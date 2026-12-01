@@ -46,6 +46,13 @@ class FakeLastFmRepository implements LastFmRepository {
   Future<LastFmAccount?> getAccount() async => null;
 
   @override
+  Future<Result<int, AppFailure>> getTrackScrobbleCount({
+    required String username,
+    required String artist,
+    required String title,
+  }) async => throw UnimplementedError();
+
+  @override
   Future<String?> getApiKey() async => null;
 
   @override

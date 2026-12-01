@@ -30,6 +30,18 @@ void main() {
   });
 
   test(
+    'creating a playlist rolls back if its initial track is missing',
+    () async {
+      final result = await playlistRepo.createPlaylist(
+        'With missing track',
+        initialTrackId: 'missing',
+      );
+      expect(result.isFailure, isTrue);
+      expect(await playlistRepo.watchPlaylists().first, isEmpty);
+    },
+  );
+
+  test(
     'history orders canonical IDs across sources and carries pause positions',
     () async {
       final timestamp = DateTime.utc(2026, 1, 1);
@@ -100,9 +112,15 @@ void main() {
         const Duration(seconds: 71),
       ]);
 
-      final playlistId = (await playlistRepo.createPlaylist('Mixed'))
-          .dataOrNull!;
-      await playlistRepo.addTrackToPlaylist(playlistId, youtubeId);
+      final playlistId = (await playlistRepo.createPlaylist(
+        'Mixed',
+        initialTrackId: youtubeId,
+      )).dataOrNull!;
+      expect((await playlistRepo.watchPlaylists().first).single.trackCount, 1);
+      expect(
+        (await playlistRepo.watchPlaylistTracks(playlistId).first).single.id,
+        youtubeId,
+      );
       final drivePlaylists = StreamIterator(
         playlistRepo.watchPlaylists(driveOnly: true),
       );

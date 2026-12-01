@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/app/router/app_router.dart';
 import 'package:musii/app/theme/app_theme.dart';
 import 'package:musii/core/error/failures.dart';
@@ -157,6 +158,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
           youtubeMusicAccountProvider.overrideWith(() => session),
           youtubeMusicRepositoryProvider.overrideWithValue(catalog),
           playbackRepositoryProvider.overrideWithValue(playback),
@@ -413,8 +415,8 @@ void main() {
         find.bySemanticsLabel('More actions for Same Song').last,
       );
       expect(find.text('Download for Offline'), findsNothing);
-      expect(find.text('Add to Playlist...'), findsOneWidget);
-      await _tap(tester, find.text('Cancel'));
+      expect(find.text('Add to Playlist'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('Close'));
       await tester.longPress(
         find.descendant(of: drive, matching: find.text('Same Song')),
       );

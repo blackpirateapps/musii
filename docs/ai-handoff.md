@@ -305,6 +305,15 @@ For `eac7633`, live signed-out Home loaded songs and collections in India and th
 
 ---
 
+### 14. Track actions and playlist picker
+
+- The track overflow popup uses one scrollable sheet for its track actions and playlist picker. The picker uses local playlist artwork or the first available track cover. It watches the library for updates and creates a new playlist and its initial track in one database transaction. [Overflow](../lib/features/library/presentation/widgets/track_overflow_sheet.dart) · [Picker](../lib/features/library/presentation/widgets/track_playlist_picker.dart)
+- The Last.fm row watches the existing account provider. Connected accounts fetch the selected track's personal play count through `track.getInfo` with the configured API key. The Connect button opens Last.fm settings. [Last.fm API](https://www.last.fm/it/api/show/track.getInfo) · [Providers](../lib/features/last_fm/presentation/providers/last_fm_providers.dart)
+- YouTube Music album and artist actions resolve browse IDs from the selected video and its catalog-linked counterpart. If the catalog supplies no direct link, the action opens a category search with the available track metadata. [Android catalog](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) · [Widget coverage](../test/widget/track_overflow_sheet_test.dart)
+- Bundled brand marks were sourced from the YouTube Music asset on Wikimedia Commons and the Last.fm asset from Simple Icons. [YouTube Music](https://commons.wikimedia.org/wiki/File:YouTube_Music_icon_2024.svg) · [Last.fm](https://github.com/simple-icons/simple-icons/blob/develop/icons/lastdotfm.svg)
+
+---
+
 ## 4. Important Pitfalls, Caveats & Solutions
 
 1. **Drift Column Naming Shadowing**:

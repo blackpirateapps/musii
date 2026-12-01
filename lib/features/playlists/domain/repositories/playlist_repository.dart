@@ -14,6 +14,7 @@ abstract class PlaylistRepository {
   Future<Result<String, AppFailure>> createPlaylist(
     String name, {
     String? description,
+    String? initialTrackId,
   });
   Future<Result<void, AppFailure>> renamePlaylist(
     String playlistId,

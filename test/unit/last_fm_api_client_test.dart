@@ -131,6 +131,53 @@ void main() {
       });
     });
 
+    group('getTrackScrobbleCount', () {
+      test(
+        'requests the account and returns the personal play count',
+        () async {
+          final client = LastFmApiClient(
+            client: MockClient((request) async {
+              expect(request.url.queryParameters, {
+                'method': 'track.getInfo',
+                'api_key': testApiKey,
+                'username': 'listener',
+                'artist': 'Artist & Friends',
+                'track': 'A Song',
+                'autocorrect': '1',
+                'format': 'json',
+              });
+              return http.Response(
+                '{"track":{"userplaycount":"0","playcount":"12345"}}',
+                200,
+              );
+            }),
+          );
+          final result = await client.getTrackScrobbleCount(
+            apiKey: testApiKey,
+            username: 'listener',
+            artist: 'Artist & Friends',
+            title: 'A Song',
+          );
+          expect(result.dataOrNull, 0);
+        },
+      );
+
+      test('reports an unavailable count when Last.fm omits it', () async {
+        final client = LastFmApiClient(
+          client: MockClient(
+            (_) async => http.Response('{"track":{"playcount":"12345"}}', 200),
+          ),
+        );
+        final result = await client.getTrackScrobbleCount(
+          apiKey: testApiKey,
+          username: 'listener',
+          artist: 'Artist',
+          title: 'Song',
+        );
+        expect(result.failureOrNull, isA<LastFmApiFailure>());
+      });
+    });
+
     group('getToken', () {
       test('returns token string on successful response', () async {
         final mockClient = MockClient((request) async {

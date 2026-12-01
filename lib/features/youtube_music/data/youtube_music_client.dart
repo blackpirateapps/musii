@@ -140,6 +140,15 @@ class YouTubeMusicClient {
     return response['lyrics'] as String?;
   }
 
+  Future<List<YouTubeMusicCollection>> getTrackCollections(
+    String videoId,
+  ) async {
+    final response = await _request('getTrackCollections', {
+      'videoId': videoId,
+    }, timeout: const Duration(seconds: 8));
+    return _collections(response['collections']);
+  }
+
   List<YouTubeHomeShelf> _sections(Object? sections) {
     if (sections is! List) return [];
     return sections

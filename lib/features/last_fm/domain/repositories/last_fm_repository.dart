@@ -47,6 +47,13 @@ abstract class LastFmRepository {
   /// Returns currently configured API key, if any.
   Future<String?> getApiKey();
 
+  /// Fetches the connected user's scrobble count for a specific track.
+  Future<Result<int, AppFailure>> getTrackScrobbleCount({
+    required String username,
+    required String artist,
+    required String title,
+  });
+
   /// Returns currently configured API secret, if any.
   Future<String?> getApiSecret();
 

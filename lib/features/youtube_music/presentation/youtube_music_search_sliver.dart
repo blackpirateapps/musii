@@ -11,7 +11,14 @@ import '../domain/youtube_music_collection.dart';
 import 'youtube_music_catalog_widgets.dart';
 
 class YouTubeMusicSearchSliver extends ConsumerStatefulWidget {
-  const YouTubeMusicSearchSliver({super.key});
+  const YouTubeMusicSearchSliver({
+    super.key,
+    this.initialQuery = '',
+    this.initialCategory = YouTubeMusicCategory.songs,
+  });
+
+  final String initialQuery;
+  final YouTubeMusicCategory initialCategory;
 
   @override
   ConsumerState<YouTubeMusicSearchSliver> createState() =>
@@ -20,6 +27,7 @@ class YouTubeMusicSearchSliver extends ConsumerStatefulWidget {
 
 class _YouTubeMusicSearchSliverState
     extends ConsumerState<YouTubeMusicSearchSliver> {
+  late final TextEditingController _searchController;
   Timer? _debounce;
   String _query = '';
   List<Track> _results = const [];
@@ -31,8 +39,16 @@ class _YouTubeMusicSearchSliverState
   int _searchGeneration = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(text: widget.initialQuery);
+    _resetSearch(widget.initialQuery, widget.initialCategory);
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -110,6 +126,7 @@ class _YouTubeMusicSearchSliverState
               vertical: AppSpacing.sm,
             ),
             child: CupertinoSearchTextField(
+              controller: _searchController,
               placeholder: 'Search YouTube Music',
               onChanged: _searchChanged,
             ),

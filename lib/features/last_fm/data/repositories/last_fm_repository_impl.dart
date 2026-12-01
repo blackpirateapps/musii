@@ -67,6 +67,26 @@ class LastFmRepositoryImpl implements LastFmRepository {
   Future<String?> getApiKey() => _getEffectiveApiKey();
 
   @override
+  Future<Result<int, AppFailure>> getTrackScrobbleCount({
+    required String username,
+    required String artist,
+    required String title,
+  }) async {
+    final apiKey = await _getEffectiveApiKey();
+    if (apiKey == null || apiKey.isEmpty) {
+      return const Failure(
+        LastFmConfigurationFailure('Last.fm API key not configured.'),
+      );
+    }
+    return _apiClient.getTrackScrobbleCount(
+      apiKey: apiKey,
+      username: username,
+      artist: artist,
+      title: title,
+    );
+  }
+
+  @override
   Future<String?> getApiSecret() => _getEffectiveApiSecret();
 
   @override

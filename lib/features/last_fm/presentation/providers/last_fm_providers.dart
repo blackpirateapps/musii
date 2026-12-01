@@ -42,6 +42,24 @@ final lastFmAccountProvider = StreamProvider<LastFmAccount?>((ref) {
   return repo.watchAccount();
 });
 
+final lastFmTrackScrobbleCountProvider = FutureProvider.autoDispose
+    .family<int, ({String username, String artist, String title})>((
+      ref,
+      track,
+    ) async {
+      final result = await ref
+          .watch(lastFmRepositoryProvider)
+          .getTrackScrobbleCount(
+            username: track.username,
+            artist: track.artist,
+            title: track.title,
+          );
+      return result.fold(
+        onSuccess: (count) => count,
+        onFailure: (error) => throw error,
+      );
+    }, retry: (_, _) => null);
+
 final lastFmSettingsProvider = StreamProvider<ScrobbleSettings>((ref) {
   final repo = ref.watch(lastFmRepositoryProvider);
   return repo.watchSettings();
