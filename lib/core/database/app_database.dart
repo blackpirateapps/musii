@@ -33,6 +33,7 @@ extension TrackAudioVersion on TrackRow {
     Playlists,
     PlaylistTracks,
     Favorites,
+    AlbumFavorites,
     RecentlyPlayed,
     PlaybackQueue,
     CacheEntries,
@@ -54,7 +55,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration {
@@ -262,6 +263,9 @@ class AppDatabase extends _$AppDatabase {
               newColumns: [tracks.youtubeVideoId, tracks.artworkUrl],
             ),
           );
+        }
+        if (from < 14) {
+          await _createTableSafely(m, albumFavorites);
         }
       },
       beforeOpen: (details) async {

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../../../../core/error/failures.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/result/result.dart';
+import '../../domain/entities/last_fm_album_stats.dart';
 import '../../domain/entities/pending_scrobble.dart';
 
 class LastFmScrobbleBatchResult {
@@ -292,6 +293,55 @@ class LastFmApiClient {
           'Could not fetch the scrobble count',
           cause: error,
         ),
+      );
+    }
+  }
+
+  Future<Result<LastFmAlbumStats, AppFailure>> getAlbumStats({
+    required String apiKey,
+    required String artist,
+    required String album,
+    String? username,
+  }) async {
+    final uri = Uri.parse(baseUrl).replace(
+      queryParameters: {
+        'method': 'album.getInfo',
+        'api_key': apiKey,
+        'artist': artist,
+        'album': album,
+        'username': ?username,
+        'autocorrect': '1',
+        'format': 'json',
+      },
+    );
+    try {
+      final response = await _client.get(uri).timeout(defaultTimeout);
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      if (json.containsKey('error')) return Failure(_mapApiError(json));
+
+      final details = json['album'];
+      if (response.statusCode != 200 || details is! Map) {
+        return const Failure(
+          LastFmApiFailure('Album information unavailable.'),
+        );
+      }
+
+      int? count(String field) {
+        final value = int.tryParse('${details[field]}');
+        return value != null && value >= 0 ? value : null;
+      }
+
+      return Success((
+        userScrobbles: username == null ? null : count('userplaycount'),
+        listeners: count('listeners'),
+      ));
+    } on FormatException catch (error) {
+      return Failure(
+        LastFmApiFailure('Invalid Last.fm response', cause: error),
+      );
+    } catch (error) {
+      return Failure(
+        LastFmNetworkFailure('Could not fetch album statistics', cause: error),
       );
     }
   }

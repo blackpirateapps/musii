@@ -1,10 +1,10 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.26.0
+> **Document Version**: 1.27.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
-> **Last Verified**: 2026-12-02 on the Library redesign for `codex/unified-home`
+> **Last Verified**: 2026-12-02 on the album details redesign for `codex/unified-home`
 > **App Identifier**: `com.blackpirateapps.musii`  
-> **Verification**: Static analysis and the full Flutter suite cover the Library redesign. The previous native build verification is recorded separately. [Library verification](#13-library-tab) · [Previous Android APK workflow](https://github.com/blackpirateapps/musii/actions/runs/46470070536)
+> **Verification**: See the [album details verification](#15-album-details-and-favourites) and the [previous Android APK workflow](https://github.com/blackpirateapps/musii/actions/runs/46470070536).
 
 ---
 
@@ -35,7 +35,7 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
    - `constants/app_constants.dart`: Design tokens (`AppRadii`, `AppSpacing`, `AppAudioConstants`, `AppGreeting`).
    - `filesystem/app_file_system.dart`: Centralized cache directory management, `.partial` file staging, and atomic commits.
    - `storage/secure_credential_store.dart`: Abstract `SecureCredentialStore` with hardware-backed Android Keystore (`FlutterSecureStorage`) and in-memory test store.
-   - `database/`: Drift SQLite setup, 26 tables with `@DataClassName` annotations and schema v13 migration.
+   - `database/`: Drift SQLite setup with schema v14 and provider-scoped album favourites.
 2. **Domain (`lib/features/*/domain/`)**:
    - Pure Dart entities (`Track`, `Album`, `Artist`, `Genre`, `Playlist`, `CacheEntry`, `PlayerStateSnapshot`, `TrackLyrics`, `LyricLine`, `LyricWord`, `LyricSource`, `SyncProgress`, `SyncPhase`, `SyncCancellationToken`).
    - Repository interfaces declaring business contracts (`MusicLibraryRepository`, `GoogleDriveRepository`, `CacheRepository`, `PlaybackRepository`, `LyricsRepository`, `PlaylistRepository`, etc.).
@@ -311,6 +311,15 @@ For `eac7633`, live signed-out Home loaded songs and collections in India and th
 - The Last.fm row watches the existing account provider. Connected accounts fetch the selected track's personal play count through `track.getInfo` with the configured API key. The Connect button opens Last.fm settings. [Last.fm API](https://www.last.fm/it/api/show/track.getInfo) · [Providers](../lib/features/last_fm/presentation/providers/last_fm_providers.dart)
 - YouTube Music album and artist actions resolve browse IDs from the selected video and its catalog-linked counterpart. If the catalog supplies no direct link, the action opens a category search with the available track metadata. [Android catalog](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) · [Widget coverage](../test/widget/track_overflow_sheet_test.dart)
 - Bundled brand marks were sourced from the YouTube Music asset on Wikimedia Commons and the Last.fm asset from Simple Icons. [YouTube Music](https://commons.wikimedia.org/wiki/File:YouTube_Music_icon_2024.svg) · [Last.fm](https://github.com/simple-icons/simple-icons/blob/develop/icons/lastdotfm.svg)
+
+### 15. Album details and favourites
+
+- Google Drive and YouTube Music share the artwork-led album view and the album queue controls. Play starts at the first track, Shuffle uses the playback repository's shuffle mode, and a track starts at its album position. YouTube Music tracks are saved before playback or track actions. Album routes keep the shared tab bar and mini-player. [Album view](../lib/features/library/presentation/widgets/album_detail_view.dart)
+- The YouTube Music browse response supplies the available release artwork, artist link, year and canonical IDs. The page retains the loaded tracks on continuation failure and retries the failed page. The source list and track credits supply metadata when the release header omits it. [Catalog bridge](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) · [Repository](../lib/features/youtube_music/data/youtube_music_repository.dart)
+- The Last.fm card uses `album.getInfo` with the configured API key. A connected username supplies personal scrobbles. The global listener count is available without a connected username. Missing counts appear as dashes. [Last.fm API](https://www.last.fm/it/api/show/album.getInfo)
+- Drift v14 adds `album_favorites` with a composite primary key of source and album identity. Drive uses the library album ID. YouTube Music prefers the release playlist ID when the catalog provides it and saves a browse ID for reopening. Each row also stores display metadata and the save date. The heart watches the stored state and reports write failures. The Library Favourites list is deferred. [Schema](../lib/core/database/tables.dart) · [Repository](../lib/features/favorites/data/repositories/album_favorite_repository.dart)
+
+Static analysis reported zero issues and the full Flutter suite passed 404 tests. The migration test reopens SQLite and checks saved albums, removal, provider separation, duplicate writes and preservation of existing track favourites. The album widget test covers the controls and both heart states. A Java 17 compile and fixtures exercise the modern and legacy YouTube Music album headers. A live Android playback and account pass remains pending. [Migration test](../test/integration/database_migration_test.dart) · [Widget test](../test/widget/youtube_music_discovery_test.dart)
 
 ---
 

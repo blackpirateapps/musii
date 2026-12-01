@@ -13,7 +13,9 @@ import '../../features/authentication/data/repositories/google_auth_repository.d
 import '../../features/authentication/domain/entities/auth_user.dart';
 import '../../features/cache/data/repositories/cache_repository_impl.dart';
 import '../../features/cache/domain/entities/cache_entry.dart';
+import '../../features/favorites/data/repositories/album_favorite_repository.dart';
 import '../../features/favorites/data/repositories/favorite_repository_impl.dart';
+import '../../features/favorites/domain/album_favorite.dart';
 import '../../features/google_drive/data/repositories/google_drive_repository_impl.dart';
 import '../../features/google_drive/domain/entities/drive_item.dart';
 import '../../features/library/data/repositories/music_library_repository_impl.dart';
@@ -106,6 +108,17 @@ final playbackHistoryProvider = StreamProvider<List<RecentPlayback>>((ref) {
 });
 
 // Favorites
+final albumFavoriteRepositoryProvider = Provider<AlbumFavoriteRepository>(
+  (ref) => AlbumFavoriteRepository(ref.watch(appDatabaseProvider)),
+);
+
+final isAlbumFavoriteProvider = StreamProvider.autoDispose
+    .family<bool, AlbumIdentity>((ref, identity) {
+      return ref
+          .watch(albumFavoriteRepositoryProvider)
+          .watchIsFavorite(identity);
+    });
+
 final favoriteRepositoryProvider = Provider<FavoriteRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   final fs = ref.watch(appFileSystemProvider);

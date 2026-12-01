@@ -10,6 +10,7 @@ import '../../../../core/services/connectivity_service.dart';
 import '../../../../core/storage/secure_credential_store.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../domain/entities/last_fm_account.dart';
+import '../../domain/entities/last_fm_album_stats.dart';
 import '../../domain/entities/pending_scrobble.dart';
 import '../../domain/entities/scrobble_history_item.dart';
 import '../../domain/entities/scrobble_settings.dart';
@@ -88,6 +89,26 @@ class LastFmRepositoryImpl implements LastFmRepository {
 
   @override
   Future<String?> getApiSecret() => _getEffectiveApiSecret();
+
+  @override
+  Future<Result<LastFmAlbumStats, AppFailure>> getAlbumStats({
+    required String artist,
+    required String album,
+    String? username,
+  }) async {
+    final apiKey = await _getEffectiveApiKey();
+    if (apiKey == null || apiKey.isEmpty) {
+      return const Failure(
+        LastFmConfigurationFailure('Last.fm API key not configured.'),
+      );
+    }
+    return _apiClient.getAlbumStats(
+      apiKey: apiKey,
+      artist: artist,
+      album: album,
+      username: username,
+    );
+  }
 
   @override
   Future<void> setApiCredentials({

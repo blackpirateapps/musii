@@ -5876,6 +5876,573 @@ class FavoritesCompanion extends UpdateCompanion<Favorite> {
   }
 }
 
+class $AlbumFavoritesTable extends AlbumFavorites
+    with TableInfo<$AlbumFavoritesTable, AlbumFavoriteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AlbumFavoritesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _albumIdMeta = const VerificationMeta(
+    'albumId',
+  );
+  @override
+  late final GeneratedColumn<String> albumId = GeneratedColumn<String>(
+    'album_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _browseIdMeta = const VerificationMeta(
+    'browseId',
+  );
+  @override
+  late final GeneratedColumn<String> browseId = GeneratedColumn<String>(
+    'browse_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _artistMeta = const VerificationMeta('artist');
+  @override
+  late final GeneratedColumn<String> artist = GeneratedColumn<String>(
+    'artist',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _yearMeta = const VerificationMeta('year');
+  @override
+  late final GeneratedColumn<int> year = GeneratedColumn<int>(
+    'year',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _artworkPathMeta = const VerificationMeta(
+    'artworkPath',
+  );
+  @override
+  late final GeneratedColumn<String> artworkPath = GeneratedColumn<String>(
+    'artwork_path',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _artworkUrlMeta = const VerificationMeta(
+    'artworkUrl',
+  );
+  @override
+  late final GeneratedColumn<String> artworkUrl = GeneratedColumn<String>(
+    'artwork_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _addedAtMeta = const VerificationMeta(
+    'addedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> addedAt = GeneratedColumn<DateTime>(
+    'added_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    source,
+    albumId,
+    browseId,
+    title,
+    artist,
+    year,
+    artworkPath,
+    artworkUrl,
+    addedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'album_favorites';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AlbumFavoriteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceMeta);
+    }
+    if (data.containsKey('album_id')) {
+      context.handle(
+        _albumIdMeta,
+        albumId.isAcceptableOrUnknown(data['album_id']!, _albumIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_albumIdMeta);
+    }
+    if (data.containsKey('browse_id')) {
+      context.handle(
+        _browseIdMeta,
+        browseId.isAcceptableOrUnknown(data['browse_id']!, _browseIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_browseIdMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('artist')) {
+      context.handle(
+        _artistMeta,
+        artist.isAcceptableOrUnknown(data['artist']!, _artistMeta),
+      );
+    }
+    if (data.containsKey('year')) {
+      context.handle(
+        _yearMeta,
+        year.isAcceptableOrUnknown(data['year']!, _yearMeta),
+      );
+    }
+    if (data.containsKey('artwork_path')) {
+      context.handle(
+        _artworkPathMeta,
+        artworkPath.isAcceptableOrUnknown(
+          data['artwork_path']!,
+          _artworkPathMeta,
+        ),
+      );
+    }
+    if (data.containsKey('artwork_url')) {
+      context.handle(
+        _artworkUrlMeta,
+        artworkUrl.isAcceptableOrUnknown(data['artwork_url']!, _artworkUrlMeta),
+      );
+    }
+    if (data.containsKey('added_at')) {
+      context.handle(
+        _addedAtMeta,
+        addedAt.isAcceptableOrUnknown(data['added_at']!, _addedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_addedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {source, albumId};
+  @override
+  AlbumFavoriteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AlbumFavoriteRow(
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      albumId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}album_id'],
+      )!,
+      browseId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}browse_id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      artist: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artist'],
+      ),
+      year: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}year'],
+      ),
+      artworkPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artwork_path'],
+      ),
+      artworkUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artwork_url'],
+      ),
+      addedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}added_at'],
+      )!,
+    );
+  }
+
+  @override
+  $AlbumFavoritesTable createAlias(String alias) {
+    return $AlbumFavoritesTable(attachedDatabase, alias);
+  }
+}
+
+class AlbumFavoriteRow extends DataClass
+    implements Insertable<AlbumFavoriteRow> {
+  final String source;
+  final String albumId;
+  final String browseId;
+  final String title;
+  final String? artist;
+  final int? year;
+  final String? artworkPath;
+  final String? artworkUrl;
+  final DateTime addedAt;
+  const AlbumFavoriteRow({
+    required this.source,
+    required this.albumId,
+    required this.browseId,
+    required this.title,
+    this.artist,
+    this.year,
+    this.artworkPath,
+    this.artworkUrl,
+    required this.addedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['source'] = Variable<String>(source);
+    map['album_id'] = Variable<String>(albumId);
+    map['browse_id'] = Variable<String>(browseId);
+    map['title'] = Variable<String>(title);
+    if (!nullToAbsent || artist != null) {
+      map['artist'] = Variable<String>(artist);
+    }
+    if (!nullToAbsent || year != null) {
+      map['year'] = Variable<int>(year);
+    }
+    if (!nullToAbsent || artworkPath != null) {
+      map['artwork_path'] = Variable<String>(artworkPath);
+    }
+    if (!nullToAbsent || artworkUrl != null) {
+      map['artwork_url'] = Variable<String>(artworkUrl);
+    }
+    map['added_at'] = Variable<DateTime>(addedAt);
+    return map;
+  }
+
+  AlbumFavoritesCompanion toCompanion(bool nullToAbsent) {
+    return AlbumFavoritesCompanion(
+      source: Value(source),
+      albumId: Value(albumId),
+      browseId: Value(browseId),
+      title: Value(title),
+      artist: artist == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artist),
+      year: year == null && nullToAbsent ? const Value.absent() : Value(year),
+      artworkPath: artworkPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artworkPath),
+      artworkUrl: artworkUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artworkUrl),
+      addedAt: Value(addedAt),
+    );
+  }
+
+  factory AlbumFavoriteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AlbumFavoriteRow(
+      source: serializer.fromJson<String>(json['source']),
+      albumId: serializer.fromJson<String>(json['albumId']),
+      browseId: serializer.fromJson<String>(json['browseId']),
+      title: serializer.fromJson<String>(json['title']),
+      artist: serializer.fromJson<String?>(json['artist']),
+      year: serializer.fromJson<int?>(json['year']),
+      artworkPath: serializer.fromJson<String?>(json['artworkPath']),
+      artworkUrl: serializer.fromJson<String?>(json['artworkUrl']),
+      addedAt: serializer.fromJson<DateTime>(json['addedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'source': serializer.toJson<String>(source),
+      'albumId': serializer.toJson<String>(albumId),
+      'browseId': serializer.toJson<String>(browseId),
+      'title': serializer.toJson<String>(title),
+      'artist': serializer.toJson<String?>(artist),
+      'year': serializer.toJson<int?>(year),
+      'artworkPath': serializer.toJson<String?>(artworkPath),
+      'artworkUrl': serializer.toJson<String?>(artworkUrl),
+      'addedAt': serializer.toJson<DateTime>(addedAt),
+    };
+  }
+
+  AlbumFavoriteRow copyWith({
+    String? source,
+    String? albumId,
+    String? browseId,
+    String? title,
+    Value<String?> artist = const Value.absent(),
+    Value<int?> year = const Value.absent(),
+    Value<String?> artworkPath = const Value.absent(),
+    Value<String?> artworkUrl = const Value.absent(),
+    DateTime? addedAt,
+  }) => AlbumFavoriteRow(
+    source: source ?? this.source,
+    albumId: albumId ?? this.albumId,
+    browseId: browseId ?? this.browseId,
+    title: title ?? this.title,
+    artist: artist.present ? artist.value : this.artist,
+    year: year.present ? year.value : this.year,
+    artworkPath: artworkPath.present ? artworkPath.value : this.artworkPath,
+    artworkUrl: artworkUrl.present ? artworkUrl.value : this.artworkUrl,
+    addedAt: addedAt ?? this.addedAt,
+  );
+  AlbumFavoriteRow copyWithCompanion(AlbumFavoritesCompanion data) {
+    return AlbumFavoriteRow(
+      source: data.source.present ? data.source.value : this.source,
+      albumId: data.albumId.present ? data.albumId.value : this.albumId,
+      browseId: data.browseId.present ? data.browseId.value : this.browseId,
+      title: data.title.present ? data.title.value : this.title,
+      artist: data.artist.present ? data.artist.value : this.artist,
+      year: data.year.present ? data.year.value : this.year,
+      artworkPath: data.artworkPath.present
+          ? data.artworkPath.value
+          : this.artworkPath,
+      artworkUrl: data.artworkUrl.present
+          ? data.artworkUrl.value
+          : this.artworkUrl,
+      addedAt: data.addedAt.present ? data.addedAt.value : this.addedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AlbumFavoriteRow(')
+          ..write('source: $source, ')
+          ..write('albumId: $albumId, ')
+          ..write('browseId: $browseId, ')
+          ..write('title: $title, ')
+          ..write('artist: $artist, ')
+          ..write('year: $year, ')
+          ..write('artworkPath: $artworkPath, ')
+          ..write('artworkUrl: $artworkUrl, ')
+          ..write('addedAt: $addedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    source,
+    albumId,
+    browseId,
+    title,
+    artist,
+    year,
+    artworkPath,
+    artworkUrl,
+    addedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AlbumFavoriteRow &&
+          other.source == this.source &&
+          other.albumId == this.albumId &&
+          other.browseId == this.browseId &&
+          other.title == this.title &&
+          other.artist == this.artist &&
+          other.year == this.year &&
+          other.artworkPath == this.artworkPath &&
+          other.artworkUrl == this.artworkUrl &&
+          other.addedAt == this.addedAt);
+}
+
+class AlbumFavoritesCompanion extends UpdateCompanion<AlbumFavoriteRow> {
+  final Value<String> source;
+  final Value<String> albumId;
+  final Value<String> browseId;
+  final Value<String> title;
+  final Value<String?> artist;
+  final Value<int?> year;
+  final Value<String?> artworkPath;
+  final Value<String?> artworkUrl;
+  final Value<DateTime> addedAt;
+  final Value<int> rowid;
+  const AlbumFavoritesCompanion({
+    this.source = const Value.absent(),
+    this.albumId = const Value.absent(),
+    this.browseId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.artist = const Value.absent(),
+    this.year = const Value.absent(),
+    this.artworkPath = const Value.absent(),
+    this.artworkUrl = const Value.absent(),
+    this.addedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AlbumFavoritesCompanion.insert({
+    required String source,
+    required String albumId,
+    required String browseId,
+    required String title,
+    this.artist = const Value.absent(),
+    this.year = const Value.absent(),
+    this.artworkPath = const Value.absent(),
+    this.artworkUrl = const Value.absent(),
+    required DateTime addedAt,
+    this.rowid = const Value.absent(),
+  }) : source = Value(source),
+       albumId = Value(albumId),
+       browseId = Value(browseId),
+       title = Value(title),
+       addedAt = Value(addedAt);
+  static Insertable<AlbumFavoriteRow> custom({
+    Expression<String>? source,
+    Expression<String>? albumId,
+    Expression<String>? browseId,
+    Expression<String>? title,
+    Expression<String>? artist,
+    Expression<int>? year,
+    Expression<String>? artworkPath,
+    Expression<String>? artworkUrl,
+    Expression<DateTime>? addedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (source != null) 'source': source,
+      if (albumId != null) 'album_id': albumId,
+      if (browseId != null) 'browse_id': browseId,
+      if (title != null) 'title': title,
+      if (artist != null) 'artist': artist,
+      if (year != null) 'year': year,
+      if (artworkPath != null) 'artwork_path': artworkPath,
+      if (artworkUrl != null) 'artwork_url': artworkUrl,
+      if (addedAt != null) 'added_at': addedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AlbumFavoritesCompanion copyWith({
+    Value<String>? source,
+    Value<String>? albumId,
+    Value<String>? browseId,
+    Value<String>? title,
+    Value<String?>? artist,
+    Value<int?>? year,
+    Value<String?>? artworkPath,
+    Value<String?>? artworkUrl,
+    Value<DateTime>? addedAt,
+    Value<int>? rowid,
+  }) {
+    return AlbumFavoritesCompanion(
+      source: source ?? this.source,
+      albumId: albumId ?? this.albumId,
+      browseId: browseId ?? this.browseId,
+      title: title ?? this.title,
+      artist: artist ?? this.artist,
+      year: year ?? this.year,
+      artworkPath: artworkPath ?? this.artworkPath,
+      artworkUrl: artworkUrl ?? this.artworkUrl,
+      addedAt: addedAt ?? this.addedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (albumId.present) {
+      map['album_id'] = Variable<String>(albumId.value);
+    }
+    if (browseId.present) {
+      map['browse_id'] = Variable<String>(browseId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (artist.present) {
+      map['artist'] = Variable<String>(artist.value);
+    }
+    if (year.present) {
+      map['year'] = Variable<int>(year.value);
+    }
+    if (artworkPath.present) {
+      map['artwork_path'] = Variable<String>(artworkPath.value);
+    }
+    if (artworkUrl.present) {
+      map['artwork_url'] = Variable<String>(artworkUrl.value);
+    }
+    if (addedAt.present) {
+      map['added_at'] = Variable<DateTime>(addedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AlbumFavoritesCompanion(')
+          ..write('source: $source, ')
+          ..write('albumId: $albumId, ')
+          ..write('browseId: $browseId, ')
+          ..write('title: $title, ')
+          ..write('artist: $artist, ')
+          ..write('year: $year, ')
+          ..write('artworkPath: $artworkPath, ')
+          ..write('artworkUrl: $artworkUrl, ')
+          ..write('addedAt: $addedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $RecentlyPlayedTable extends RecentlyPlayed
     with TableInfo<$RecentlyPlayedTable, RecentlyPlayedData> {
   @override
@@ -14298,6 +14865,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $PlaylistsTable playlists = $PlaylistsTable(this);
   late final $PlaylistTracksTable playlistTracks = $PlaylistTracksTable(this);
   late final $FavoritesTable favorites = $FavoritesTable(this);
+  late final $AlbumFavoritesTable albumFavorites = $AlbumFavoritesTable(this);
   late final $RecentlyPlayedTable recentlyPlayed = $RecentlyPlayedTable(this);
   late final $PlaybackQueueTable playbackQueue = $PlaybackQueueTable(this);
   late final $CacheEntriesTable cacheEntries = $CacheEntriesTable(this);
@@ -14335,6 +14903,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     playlists,
     playlistTracks,
     favorites,
+    albumFavorites,
     recentlyPlayed,
     playbackQueue,
     cacheEntries,
@@ -17555,6 +18124,301 @@ typedef $$FavoritesTableProcessedTableManager =
       $$FavoritesTableUpdateCompanionBuilder,
       (Favorite, BaseReferences<_$AppDatabase, $FavoritesTable, Favorite>),
       Favorite,
+      PrefetchHooks Function()
+    >;
+typedef $$AlbumFavoritesTableCreateCompanionBuilder =
+    AlbumFavoritesCompanion Function({
+      required String source,
+      required String albumId,
+      required String browseId,
+      required String title,
+      Value<String?> artist,
+      Value<int?> year,
+      Value<String?> artworkPath,
+      Value<String?> artworkUrl,
+      required DateTime addedAt,
+      Value<int> rowid,
+    });
+typedef $$AlbumFavoritesTableUpdateCompanionBuilder =
+    AlbumFavoritesCompanion Function({
+      Value<String> source,
+      Value<String> albumId,
+      Value<String> browseId,
+      Value<String> title,
+      Value<String?> artist,
+      Value<int?> year,
+      Value<String?> artworkPath,
+      Value<String?> artworkUrl,
+      Value<DateTime> addedAt,
+      Value<int> rowid,
+    });
+
+class $$AlbumFavoritesTableFilterComposer
+    extends Composer<_$AppDatabase, $AlbumFavoritesTable> {
+  $$AlbumFavoritesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get albumId => $composableBuilder(
+    column: $table.albumId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get browseId => $composableBuilder(
+    column: $table.browseId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artist => $composableBuilder(
+    column: $table.artist,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get year => $composableBuilder(
+    column: $table.year,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artworkPath => $composableBuilder(
+    column: $table.artworkPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AlbumFavoritesTableOrderingComposer
+    extends Composer<_$AppDatabase, $AlbumFavoritesTable> {
+  $$AlbumFavoritesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get albumId => $composableBuilder(
+    column: $table.albumId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get browseId => $composableBuilder(
+    column: $table.browseId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artist => $composableBuilder(
+    column: $table.artist,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get year => $composableBuilder(
+    column: $table.year,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artworkPath => $composableBuilder(
+    column: $table.artworkPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AlbumFavoritesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AlbumFavoritesTable> {
+  $$AlbumFavoritesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<String> get albumId =>
+      $composableBuilder(column: $table.albumId, builder: (column) => column);
+
+  GeneratedColumn<String> get browseId =>
+      $composableBuilder(column: $table.browseId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get artist =>
+      $composableBuilder(column: $table.artist, builder: (column) => column);
+
+  GeneratedColumn<int> get year =>
+      $composableBuilder(column: $table.year, builder: (column) => column);
+
+  GeneratedColumn<String> get artworkPath => $composableBuilder(
+    column: $table.artworkPath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get addedAt =>
+      $composableBuilder(column: $table.addedAt, builder: (column) => column);
+}
+
+class $$AlbumFavoritesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AlbumFavoritesTable,
+          AlbumFavoriteRow,
+          $$AlbumFavoritesTableFilterComposer,
+          $$AlbumFavoritesTableOrderingComposer,
+          $$AlbumFavoritesTableAnnotationComposer,
+          $$AlbumFavoritesTableCreateCompanionBuilder,
+          $$AlbumFavoritesTableUpdateCompanionBuilder,
+          (
+            AlbumFavoriteRow,
+            BaseReferences<
+              _$AppDatabase,
+              $AlbumFavoritesTable,
+              AlbumFavoriteRow
+            >,
+          ),
+          AlbumFavoriteRow,
+          PrefetchHooks Function()
+        > {
+  $$AlbumFavoritesTableTableManager(
+    _$AppDatabase db,
+    $AlbumFavoritesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AlbumFavoritesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AlbumFavoritesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AlbumFavoritesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> source = const Value.absent(),
+                Value<String> albumId = const Value.absent(),
+                Value<String> browseId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String?> artist = const Value.absent(),
+                Value<int?> year = const Value.absent(),
+                Value<String?> artworkPath = const Value.absent(),
+                Value<String?> artworkUrl = const Value.absent(),
+                Value<DateTime> addedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AlbumFavoritesCompanion(
+                source: source,
+                albumId: albumId,
+                browseId: browseId,
+                title: title,
+                artist: artist,
+                year: year,
+                artworkPath: artworkPath,
+                artworkUrl: artworkUrl,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String source,
+                required String albumId,
+                required String browseId,
+                required String title,
+                Value<String?> artist = const Value.absent(),
+                Value<int?> year = const Value.absent(),
+                Value<String?> artworkPath = const Value.absent(),
+                Value<String?> artworkUrl = const Value.absent(),
+                required DateTime addedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AlbumFavoritesCompanion.insert(
+                source: source,
+                albumId: albumId,
+                browseId: browseId,
+                title: title,
+                artist: artist,
+                year: year,
+                artworkPath: artworkPath,
+                artworkUrl: artworkUrl,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AlbumFavoritesTable, AlbumFavoriteRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $AlbumFavoritesTable,
+                    AlbumFavoriteRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AlbumFavoritesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AlbumFavoritesTable,
+      AlbumFavoriteRow,
+      $$AlbumFavoritesTableFilterComposer,
+      $$AlbumFavoritesTableOrderingComposer,
+      $$AlbumFavoritesTableAnnotationComposer,
+      $$AlbumFavoritesTableCreateCompanionBuilder,
+      $$AlbumFavoritesTableUpdateCompanionBuilder,
+      (
+        AlbumFavoriteRow,
+        BaseReferences<_$AppDatabase, $AlbumFavoritesTable, AlbumFavoriteRow>,
+      ),
+      AlbumFavoriteRow,
       PrefetchHooks Function()
     >;
 typedef $$RecentlyPlayedTableCreateCompanionBuilder =
@@ -21899,6 +22763,8 @@ class $AppDatabaseManager {
       $$PlaylistTracksTableTableManager(_db, _db.playlistTracks);
   $$FavoritesTableTableManager get favorites =>
       $$FavoritesTableTableManager(_db, _db.favorites);
+  $$AlbumFavoritesTableTableManager get albumFavorites =>
+      $$AlbumFavoritesTableTableManager(_db, _db.albumFavorites);
   $$RecentlyPlayedTableTableManager get recentlyPlayed =>
       $$RecentlyPlayedTableTableManager(_db, _db.recentlyPlayed);
   $$PlaybackQueueTableTableManager get playbackQueue =>

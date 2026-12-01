@@ -209,12 +209,90 @@ final class YouTubeMusicCatalog {
             return getMixQueue(playlistId, continuation.substring(5), session);
         }
         try {
-            Map<String, Object> page = browsePage(browse(browseId, continuation, session));
+            JsonObject response = browse(browseId, continuation, session);
+            Map<String, Object> page = browsePage(response);
+            if (continuation == null && (browseId.startsWith("MPRE")
+                    || playlistId.startsWith("OLAK5uy_"))) {
+                page.put("albumHeader", albumHeader(response));
+            }
             if (!isMix || continuation != null || hasTracks(page)) return page;
         } catch (ContentNotAvailableException error) {
             if (!isMix || continuation != null) throw error;
         }
         return getMixQueue(playlistId, null, session);
+    }
+
+    private static Map<String, Object> albumHeader(JsonObject response) {
+        JsonObject header = response.getObject("header").getObject("musicDetailHeaderRenderer");
+        if (header.isEmpty()) {
+            JsonObject contents = response.getObject("contents");
+            for (String layout : List.of("twoColumnBrowseResultsRenderer",
+                    "singleColumnBrowseResultsRenderer")) {
+                for (Object value : contents.getObject(layout).getArray("tabs")) {
+                    if (!(value instanceof JsonObject tab)) continue;
+                    JsonArray sections = tab.getObject("tabRenderer").getObject("content")
+                        .getObject("sectionListRenderer").getArray("contents");
+                    for (Object entry : sections) {
+                        if (!(entry instanceof JsonObject section)) continue;
+                        header = section.getObject("musicResponsiveHeaderRenderer");
+                        if (!header.isEmpty()) break;
+                    }
+                    if (!header.isEmpty()) break;
+                }
+                if (!header.isEmpty()) break;
+            }
+        }
+        Map<String, Object> result = new HashMap<>();
+        JsonObject microformat = response.getObject("microformat");
+        for (String renderer : List.of("microformatDataRenderer", "musicMicroformatRenderer")) {
+            String canonical = microformat.getObject(renderer).getString("urlCanonical", "");
+            if (!canonical.isEmpty()) {
+                result.put("canonicalUrl", canonical);
+                break;
+            }
+        }
+        if (header.isEmpty()) return result;
+
+        result.put("title", text(header.getObject("title")));
+        JsonObject cover = header.getObject("thumbnail").getObject("croppedSquareThumbnailRenderer");
+        result.put("artworkUrl", thumbnail(cover.isEmpty()
+            ? header.getObject("thumbnail") : cover.getObject("thumbnail")));
+
+        JsonObject subtitle = header.getObject("subtitle");
+        JsonObject artistText = header.getObject("straplineTextOne");
+        for (JsonObject byline : List.of(artistText, subtitle)) {
+            for (Object value : byline.getArray("runs")) {
+                if (!(value instanceof JsonObject run)) continue;
+                JsonObject endpoint = run.getObject("navigationEndpoint").getObject("browseEndpoint");
+                String id = endpoint.getString("browseId", "");
+                if (!"artists".equals(collectionKind(endpoint, id))) continue;
+                String artist = run.getString("text", "").trim();
+                if (artist.isEmpty()) continue;
+                result.put("artist", artist);
+                result.put("artistId", id);
+                break;
+            }
+            if (result.containsKey("artist")) break;
+        }
+        if (!result.containsKey("artist")) result.put("artist", text(artistText));
+        for (String part : text(subtitle).split(" • ")) {
+            if (part.trim().matches("(?:18|19|20|21)[0-9]{2}")) {
+                result.put("year", Integer.parseInt(part.trim()));
+                break;
+            }
+        }
+        for (Object value : header.getArray("buttons")) {
+            if (!(value instanceof JsonObject button)) continue;
+            JsonObject navigation = button.getObject("musicPlayButtonRenderer")
+                .getObject("playNavigationEndpoint");
+            String id = navigation.getObject("watchPlaylistEndpoint").getString("playlistId", "");
+            if (id.isEmpty()) id = navigation.getObject("watchEndpoint").getString("playlistId", "");
+            if (id.startsWith("OLAK5uy_")) {
+                result.put("playlistId", id);
+                break;
+            }
+        }
+        return result;
     }
 
     private static boolean hasTracks(Map<String, Object> page) {

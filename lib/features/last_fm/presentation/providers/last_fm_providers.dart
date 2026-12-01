@@ -10,6 +10,7 @@ import '../../data/repositories/last_fm_repository_impl.dart';
 import '../../data/services/last_fm_playback_coordinator.dart';
 import '../../data/services/last_fm_sync_service.dart';
 import '../../domain/entities/last_fm_account.dart';
+import '../../domain/entities/last_fm_album_stats.dart';
 import '../../domain/entities/pending_scrobble.dart';
 import '../../domain/entities/scrobble_history_item.dart';
 import '../../domain/entities/scrobble_settings.dart';
@@ -57,6 +58,24 @@ final lastFmTrackScrobbleCountProvider = FutureProvider.autoDispose
       return result.fold(
         onSuccess: (count) => count,
         onFailure: (error) => throw error,
+      );
+    }, retry: (_, _) => null);
+
+final lastFmAlbumStatsProvider = FutureProvider.autoDispose
+    .family<
+      LastFmAlbumStats,
+      ({String artist, String album, String? username})
+    >((ref, album) async {
+      final result = await ref
+          .watch(lastFmRepositoryProvider)
+          .getAlbumStats(
+            artist: album.artist,
+            album: album.album,
+            username: album.username,
+          );
+      return result.fold(
+        onSuccess: (stats) => stats,
+        onFailure: (failure) => throw failure,
       );
     }, retry: (_, _) => null);
 

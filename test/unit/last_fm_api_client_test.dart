@@ -14,6 +14,33 @@ void main() {
     const testApiKey = 'test_api_key_123';
     const testApiSecret = 'test_api_secret_456';
 
+    test('album statistics use personal plays and global listeners', () async {
+      final client = LastFmApiClient(
+        client: MockClient((request) async {
+          expect(request.url.queryParameters['method'], 'album.getInfo');
+          expect(request.url.queryParameters['artist'], 'Amy Macdonald');
+          expect(request.url.queryParameters['album'], 'This Is the Life');
+          return http.Response(
+            '{"album":{"userplaycount":"0","listeners":"1200000","playcount":"12345678"}}',
+            200,
+          );
+        }),
+      );
+      final signedIn = await client.getAlbumStats(
+        apiKey: testApiKey,
+        artist: 'Amy Macdonald',
+        album: 'This Is the Life',
+        username: 'listener',
+      );
+      expect(signedIn.dataOrNull, (userScrobbles: 0, listeners: 1200000));
+      final public = await client.getAlbumStats(
+        apiKey: testApiKey,
+        artist: 'Amy Macdonald',
+        album: 'This Is the Life',
+      );
+      expect(public.dataOrNull, (userScrobbles: null, listeners: 1200000));
+    });
+
     group('generateSignature', () {
       test('correctly orders keys alphabetically and computes MD5 hash', () {
         final params = {

@@ -6,6 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/core/result/result.dart';
+import 'package:musii/features/favorites/data/repositories/album_favorite_repository.dart';
+import 'package:musii/features/favorites/domain/album_favorite.dart';
+import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
@@ -22,6 +26,8 @@ import 'package:musii/features/youtube_music/domain/youtube_music_collection.dar
 class _Catalog extends Mock implements YouTubeMusicRepository {}
 
 class _Playback extends Mock implements PlaybackRepository {}
+
+class _AlbumFavorites extends Mock implements AlbumFavoriteRepository {}
 
 const _first = Track(
   id: 'youtube_dQw4w9WgXcQ',
@@ -87,9 +93,16 @@ void main() {
   Widget home({
     AuthUser? user,
     YouTubeMusicClient client = const YouTubeMusicClient(),
+    AlbumFavoriteRepository? albumFavorites,
   }) => ProviderScope(
     overrides: [
       youtubeMusicClientProvider.overrideWithValue(client),
+      if (albumFavorites != null)
+        albumFavoriteRepositoryProvider.overrideWithValue(albumFavorites),
+      lastFmAccountProvider.overrideWith((_) => Stream.value(null)),
+      lastFmAlbumStatsProvider.overrideWith(
+        (_, _) async => (userScrobbles: 42, listeners: 1200000),
+      ),
       youtubeMusicRepositoryProvider.overrideWithValue(catalog),
       playbackRepositoryProvider.overrideWithValue(playback),
       playerStateProvider.overrideWith(
@@ -295,65 +308,100 @@ void main() {
     ]);
   });
 
-  testWidgets('album playback uses the collection title for uncataloged rows', (
-    tester,
-  ) async {
-    const album = (
-      browseId: 'MPREb_123',
-      category: YouTubeMusicCategory.albums,
-      title: 'Featured album',
-      subtitle: null,
-      artworkUrl: null,
-    );
-    when(() => catalog.browseHome()).thenAnswer(
-      (_) async => [
-        (title: 'Featured', tracks: <Track>[], collections: [album]),
-      ],
-    );
-    when(
-      () => catalog.browseCollection(album.browseId, albumTitle: album.title),
-    ).thenAnswer(
-      (_) async => (
-        sections: [
-          (
-            title: '',
-            tracks: [_second.copyWith(albumName: album.title)],
-            collections: <YouTubeMusicCollection>[],
-          ),
+  testWidgets(
+    'album detail plays and shuffles tracks and reflects favourites',
+    (tester) async {
+      const album = (
+        browseId: 'MPREb_123',
+        category: YouTubeMusicCategory.albums,
+        title: 'Featured album',
+        subtitle: null,
+        artworkUrl: null,
+      );
+      const playlistId = 'OLAK5uy_fixture';
+      const identity = (source: AlbumSource.youtube, id: playlistId);
+      final tracks = [_first, _second.copyWith(albumName: album.title)];
+      final favorites = _AlbumFavorites();
+      final changes = StreamController<bool>();
+      addTearDown(changes.close);
+      changes.add(false);
+      when(() => favorites.watchIsFavorite(identity))
+          .thenAnswer((_) => changes.stream);
+      const storedAlbum = (
+        identity: identity,
+        browseId: 'MPREb_123',
+        title: 'Featured album',
+        artist: 'Album artist',
+        year: 2007,
+        artworkPath: null,
+        artworkUrl: null,
+      );
+      for (final selected in [true, false]) {
+        when(() => favorites.setFavorite(storedAlbum, selected))
+            .thenAnswer((_) async {
+              changes.add(selected);
+              return const Success(null);
+            });
+      }
+      when(() => catalog.browseHome()).thenAnswer(
+        (_) async => [
+          (title: 'Featured', tracks: <Track>[], collections: [album]),
         ],
-        nextPage: null,
-      ),
-    );
+      );
+      when(() => catalog.browseAlbum(album)).thenAnswer(
+        (_) async => (
+          tracks: tracks,
+          header: (
+            title: album.title,
+            artist: 'Album artist',
+            artistId: 'UCartist',
+            artworkUrl: null,
+            year: 2007,
+            canonicalBrowseId: album.browseId,
+            playlistId: playlistId,
+          ),
+          nextPage: null,
+        ),
+      );
+      when(() => playback.playCollection(tracks, startIndex: 1, shuffle: false))
+          .thenAnswer((_) async {});
+      when(() => playback.playCollection(tracks, startIndex: 0, shuffle: true))
+          .thenAnswer((_) async {});
 
-    await tester.pumpWidget(home());
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('YouTube Music').first);
-    await tester.pumpAndSettle();
-    await tester.tap(_seeAll('Albums'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(album.title));
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.byType(SongRow),
-        matching: find.text(album.title),
-      ),
-      findsOneWidget,
-    );
+      await tester.pumpWidget(home(albumFavorites: favorites));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('YouTube Music').first);
+      await tester.pumpAndSettle();
+      await tester.tap(_seeAll('Albums'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(album.title));
+      await tester.pumpAndSettle();
+      expect(find.text('Album artist'), findsOneWidget);
+      expect(find.text('YouTube Music · 2007'), findsOneWidget);
+      expect(find.text('42'), findsOneWidget);
+      expect(find.text('1.2M'), findsOneWidget);
 
-    await tester.tap(find.text('Second song'));
-    await tester.pumpAndSettle();
-    final queue =
-        verify(
-              () => playback.playTrack(
-                any(),
-                queue: captureAny(named: 'queue'),
-                queueIndex: 0,
-              ),
-            ).captured.single
-            as List<Track>;
-    expect(queue.single.albumName, album.title);
-  });
+      await tester.tap(find.bySemanticsLabel('Add album to favourites'));
+      await tester.pumpAndSettle();
+      verify(() => favorites.setFavorite(storedAlbum, true)).called(1);
+      expect(find.byIcon(CupertinoIcons.heart_fill), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Remove album from favourites'));
+      await tester.pumpAndSettle();
+      verify(() => favorites.setFavorite(storedAlbum, false)).called(1);
+
+      await tester.tap(find.text('Second song'));
+      await tester.pumpAndSettle();
+      verifyInOrder([
+        () => catalog.saveTracks(tracks),
+        () => playback.playCollection(tracks, startIndex: 1, shuffle: false),
+      ]);
+      await tester.tap(find.text('Shuffle'));
+      await tester.pumpAndSettle();
+      verify(
+        () => playback.playCollection(tracks, startIndex: 0, shuffle: true),
+      ).called(1);
+    },
+  );
 
   testWidgets('connected Home can switch between Drive and YouTube Music', (
     tester,

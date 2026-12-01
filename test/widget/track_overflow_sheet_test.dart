@@ -75,6 +75,7 @@ void main() {
           youtubeMusicRepositoryProvider.overrideWithValue(catalog),
           lastFmRepositoryProvider.overrideWithValue(lastFm),
           lastFmAccountProvider.overrideWith((_) => Stream.value(account)),
+          isAlbumFavoriteProvider.overrideWith((_, _) => Stream.value(false)),
           lastFmSettingsProvider.overrideWith(
             (_) => Stream.value(const ScrobbleSettings()),
           ),
@@ -182,15 +183,9 @@ void main() {
     expect(find.byType(TrackOverflowSheet), findsNothing);
   });
 
-  for (final (label, kind, id, title, albumTitle) in [
-    (
-      'Go to Album',
-      'albums',
-      'MPREalbum',
-      'YouTube Audio Library',
-      'YouTube Audio Library',
-    ),
-    ('Go to Artist', 'artists', 'UCartist', 'Jimmy Fontanez', null),
+  for (final (label, kind, id, title) in [
+    ('Go to Album', 'albums', 'MPREalbum', 'YouTube Audio Library'),
+    ('Go to Artist', 'artists', 'UCartist', 'Jimmy Fontanez'),
   ]) {
     testWidgets('$label opens the linked YouTube Music collection', (
       tester,
@@ -207,18 +202,33 @@ void main() {
         };
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      when(() => catalog.browseCollection(id, albumTitle: albumTitle))
-          .thenAnswer(
-            (_) async => (sections: <YouTubeMusicSection>[], nextPage: null),
-          );
+      final album = (
+        browseId: id,
+        category: YouTubeMusicCategory.albums,
+        title: title,
+        subtitle: null,
+        artworkUrl: null,
+      );
+      if (kind == 'albums') {
+        when(() => catalog.browseAlbum(album)).thenAnswer(
+          (_) async => (tracks: <Track>[], nextPage: null, header: null),
+        );
+      } else {
+        when(() => catalog.browseCollection(id)).thenAnswer(
+          (_) async => (sections: <YouTubeMusicSection>[], nextPage: null),
+        );
+      }
 
       await openMenu(tester, client: const YouTubeMusicClient(channel));
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();
       expect(find.byType(TrackOverflowSheet), findsNothing);
       expect(find.text(title), findsOneWidget);
-      verify(() => catalog.browseCollection(id, albumTitle: albumTitle))
-          .called(1);
+      if (kind == 'albums') {
+        verify(() => catalog.browseAlbum(album)).called(1);
+      } else {
+        verify(() => catalog.browseCollection(id)).called(1);
+      }
     });
   }
 

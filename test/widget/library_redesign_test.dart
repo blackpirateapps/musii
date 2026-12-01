@@ -159,6 +159,10 @@ void main() {
       ProviderScope(
         overrides: [
           lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
+          isAlbumFavoriteProvider.overrideWith((_, _) => Stream.value(false)),
+          lastFmAlbumStatsProvider.overrideWith(
+            (_, _) async => (userScrobbles: null, listeners: null),
+          ),
           youtubeMusicAccountProvider.overrideWith(() => session),
           youtubeMusicRepositoryProvider.overrideWithValue(catalog),
           playbackRepositoryProvider.overrideWithValue(playback),
@@ -564,13 +568,10 @@ void main() {
           nextPage: 'albums',
         ),
       ).thenAnswer((_) async => _page(collections: [second]));
-      when(
-        () => catalog.browseCollection(
-          _youtubeAlbum.browseId,
-          account: _owner,
-          albumTitle: _youtubeAlbum.title,
-        ),
-      ).thenAnswer((_) async => _page(songs: [_youtubeSong]));
+      when(() => catalog.browseAlbum(_youtubeAlbum, account: _owner))
+          .thenAnswer(
+            (_) async => (tracks: [_youtubeSong], nextPage: null, header: null),
+          );
 
       await mount(tester, location: '/library/albums');
       final drive = find.byKey(const ValueKey('drive:shared'));
@@ -599,13 +600,8 @@ void main() {
         'Artist A',
       );
       await _tap(tester, youtube);
-      verify(
-        () => catalog.browseCollection(
-          'shared',
-          account: _owner,
-          albumTitle: 'Shared Album',
-        ),
-      ).called(1);
+      verify(() => catalog.browseAlbum(_youtubeAlbum, account: _owner))
+          .called(1);
       expect(find.text('Shared Album'), findsWidgets);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

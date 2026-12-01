@@ -19,6 +19,7 @@ import 'package:musii/features/recently_played/data/repositories/recently_played
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
+import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_link.dart';
 
 class _Player extends Mock implements AudioPlayer {}
@@ -82,8 +83,20 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'getHome':
-          case 'getCollection':
             return page;
+          case 'getCollection':
+            return {
+              ...page,
+              'albumHeader': {
+                'title': 'Collection Title',
+                'artist': 'Album Artist',
+                'artistId': 'UCartist',
+                'year': 2007,
+                'canonicalUrl': 'https://music.youtube.com/browse/MPRE_album',
+                'playlistId': 'OLAK5uy_album',
+                'artworkUrl': 'https://lh3.googleusercontent.com/cover',
+              },
+            };
           case 'searchSongs':
             return {'tracks': tracks};
           case 'getAlbumNames':
@@ -115,11 +128,22 @@ void main() {
         [unknownId],
       ]);
 
-      final album = await repository.browseCollection(
-        'MPRE_album',
-        albumTitle: 'Collection Title',
+      final album = await repository.browseAlbum((
+        browseId: 'VLOLAK5uy_album',
+        category: YouTubeMusicCategory.albums,
+        title: 'Search result',
+        subtitle: null,
+        artworkUrl: null,
+      ));
+      expect(album.header?.artistId, 'UCartist');
+      expect(album.header?.year, 2007);
+      expect(album.header?.canonicalBrowseId, 'MPRE_album');
+      expect(album.header?.playlistId, 'OLAK5uy_album');
+      expect(
+        album.header?.artworkUrl,
+        'https://lh3.googleusercontent.com/cover',
       );
-      expect(album.sections.single.tracks.map((track) => track.albumName), [
+      expect(album.tracks.map((track) => track.albumName), [
         'Collection Title',
         'Collection Title',
       ]);
