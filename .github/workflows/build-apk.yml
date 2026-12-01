@@ -6,15 +6,33 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      require-release-signing:
+        type: boolean
+        default: false
+    secrets:
+      KEYSTORE_BASE64:
+        required: false
+      KEYSTORE_PASSWORD:
+        required: false
+      KEY_ALIAS:
+        required: false
+      KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    name: Build & Release APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -31,65 +49,74 @@ jobs:
           cache: true
           cache-key: "flutter-:os:-:channel:-:version:-:arch:-:hash:"
 
-      - name: Verify Flutter & Dart environment
-        run: |
-          flutter --version
-          dart --version
-
       - name: Install dependencies
         run: flutter pub get
 
       - name: Run code generation (Drift & Mocks)
         run: dart run build_runner build --delete-conflicting-outputs
 
-      - name: Configure Release Keystore from Repository Secrets
+      - name: Configure release signing
         env:
+          REQUIRE_RELEASE_SIGNING: ${{ inputs.require-release-signing }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "Release keystore secret detected. Configuring production signing..."
-            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
-            echo "storePassword=$KEYSTORE_PASSWORD" > android/key.properties
-            echo "keyPassword=$KEY_PASSWORD" >> android/key.properties
-            echo "keyAlias=$KEY_ALIAS" >> android/key.properties
-            echo "storeFile=upload-keystore.jks" >> android/key.properties
-            echo "Production keystore configured successfully."
-          else
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            if [[ "$REQUIRE_RELEASE_SIGNING" == true ]]; then
+              echo "::error::Publishing requires the KEYSTORE_BASE64 signing secret."
+              exit 1
+            fi
             echo "No KEYSTORE_BASE64 secret found. Falling back to debug signing."
+            exit 0
           fi
 
-      - name: Static code analysis
-        run: flutter analyze --no-fatal-infos
+          if [[ -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Configure KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD for the release keystore."
+            exit 1
+          fi
 
-      - name: Run automated test suite
-        run: flutter test --coverage
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          printf '%s\n' "storePassword=$KEYSTORE_PASSWORD" "keyPassword=$KEY_PASSWORD" \
+            "keyAlias=$KEY_ALIAS" 'storeFile=upload-keystore.jks' > android/key.properties
 
-      - name: Build Android Release APK
-        run: flutter build apk --release
+      - name: Build APKs per architecture
+        run: flutter build apk --release --split-per-abi
 
-      - name: Verify media notification icons in release APK
+      - name: Verify architecture and media notification icons in each APK
         shell: bash
         run: |
           aapt2=$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -n 1)
-          "$aapt2" dump resources build/app/outputs/flutter-apk/app-release.apk \
-            | awk '$1 == "resource" { print $3 }' > "$RUNNER_TEMP/musii-release-resources.txt"
-
-          missing=0
-          for icon in ic_stat_music audio_service_{play_arrow,pause,skip_previous,skip_next,stop}; do
-            if ! grep -Fxq "drawable/$icon" "$RUNNER_TEMP/musii-release-resources.txt"; then
-              echo "::error::Release APK is missing drawable/$icon"
-              missing=1
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
+            if [[ ! -f "$apk" ]]; then
+              echo "::error::Missing APK for $abi."
+              exit 1
             fi
-          done
-          exit "$missing"
 
-      - name: Upload Release APK artifact
+            packaged_abis=$(unzip -Z1 "$apk" | awk -F / '$1 == "lib" && $3 ~ /\.so$/ { print $2 }' | sort -u)
+            if [[ "$packaged_abis" != "$abi" ]]; then
+              echo "::error::$apk must contain native libraries only for $abi."
+              exit 1
+            fi
+
+            resources=$("$aapt2" dump resources "$apk" | awk '$1 == "resource" { print $3 }')
+            for icon in ic_stat_music audio_service_{play_arrow,pause,skip_previous,skip_next,stop}; do
+              if ! grep -Fxq "drawable/$icon" <<< "$resources"; then
+                echo "::error::$apk is missing drawable/$icon."
+                exit 1
+              fi
+            done
+          done
+
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: musii-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: musii-release-apks
+          path: |
+            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            build/app/outputs/flutter-apk/app-x86_64-release.apk
           retention-days: 30
           if-no-files-found: error

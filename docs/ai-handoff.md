@@ -15,7 +15,7 @@ Musii is a Cupertino-styled Android music player with Google Drive and YouTube M
 ### ⚠️ Strict Operational Rules for AI Assistants
 1. **DO NOT BUILD APK LOCALLY**:
    - **Rule**: Never run `flutter build apk` or local Gradle build tasks in this development environment.
-   - **Rationale**: Local Android SDK/Gradle dependencies and memory constraints are reserved for development and testing. All APK compilation, keystore signing, and release artifact generation are strictly delegated to GitHub Actions CI (`.github/workflows/build-apk.yml`).
+   - **Rationale**: Local Android SDK/Gradle dependencies and memory constraints are reserved for development and testing. GitHub Actions handles APK compilation and signing in `build-apk.yml` and publishes signed APKs through `release-apk.yml`.
 2. **Standard Workflow Protocol**:
    - Verify all Dart code with `flutter analyze` (enforce 0 issues).
    - Run the automated test suite with `flutter test` (must maintain 100% passing).
@@ -453,17 +453,25 @@ dart format path/to/changed_file.dart
 
 ## 6. CI/CD & Build Workflows
 
-Both Android workflows pin Flutter 3.50.1 and use Java 17. The project uses Gradle 9.5.0, Android Gradle Plugin 9.3.2, and Kotlin 2.4.20. When updating Flutter in CI, update both workflow pins and check the Android toolchain against that Flutter release.
+The APK build, signing report, and test workflows pin Flutter 3.50.1. The Android jobs use Java 17, Gradle 9.5.0, Android Gradle Plugin 9.3.2, and Kotlin 2.4.20. When updating Flutter in CI, update all three pins and check the Android toolchain against that Flutter release.
 
 ### 1. Build APK Workflow (`.github/workflows/build-apk.yml`)
 - **Trigger**: Push to `main`, PR, or manual `workflow_dispatch`.
 - **Keystore Secrets**: Automatically checks for `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
-- **Output Artifact**: `musii-release-apk` (`build/app/outputs/flutter-apk/app-release.apk`).
+- **Output Artifact**: `musii-release-apks` contains `app-<abi>-release.apk` for `armeabi-v7a`, `arm64-v8a`, and `x86_64`. The build verifies the native ABI and media notification drawables in each APK.
 - **Fallback**: Gracefully uses debug signing if secrets are not populated.
 
-For an authorized device update, download `musii-release-apk` from the successful run for the intended commit. Verify the artifact digest and use `apksigner verify --print-certs` to compare the new APK's signing certificate with the installed package. With a matching signer, use `adb install -r app-release.apk` to retain app data. Confirm the installed APK matches the downloaded APK and launch `com.blackpirateapps.musii/.MainActivity`. A signer mismatch calls for an APK signed with the installed app's key.
+For an authorized device update, download `musii-release-apks` from the successful run for the intended commit. Use `adb shell getprop ro.product.cpu.abilist` to identify the device's preferred supported ABI. Verify the artifact digest and use `apksigner verify --print-certs` to compare the matching APK's signing certificate with the installed package. When both use the same signing key, install with `adb install -r app-arm64-v8a-release.apk`, substituting the device's ABI as needed. Confirm the installed APK matches the downloaded APK and launch `com.blackpirateapps.musii/.MainActivity`. A signer mismatch calls for an APK signed with the installed app's key.
 
-### 2. Signing Report Workflow (`.github/workflows/signing-report.yml`)
+### 2. Build and Release Workflow (`.github/workflows/release-apk.yml`)
+
+Manually dispatch **Build and Release Musii APKs** from **Actions** on the branch or tag you intend to release. It calls the APK build with release signing required, then publishes those APKs as separate GitHub Release assets under the `v<version>` tag from `pubspec.yaml`. [Release guide](release.md#5-build-and-publish-apks)
+
+### 3. Test Workflow (`.github/workflows/test.yml`)
+
+**Test Musii** runs `flutter test --coverage test tool/audit` on pushes and pull requests to `main` and on manual dispatch.
+
+### 4. Signing Report Workflow (`.github/workflows/signing-report.yml`)
 - **Trigger**: Manual `workflow_dispatch` or push affecting Android configs.
 - **Function**: Executes Gradle `signingReport` and `keytool` on the release keystore to output SHA-1, SHA-256, and MD5 fingerprints.
 - **Output**: Posts a Markdown summary directly to `$GITHUB_STEP_SUMMARY` and uploads `android-signing-report` artifact.

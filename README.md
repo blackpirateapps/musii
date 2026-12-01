@@ -110,16 +110,9 @@ For full technical specifications, see [`docs/architecture.md`](docs/architectur
 
 ## Continuous Integration & APK Builds
 
-APK builds are automated through GitHub Actions:
-- Workflow file: [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)
-- Triggers on `push` to `main`, pull requests, and manual triggers (`workflow_dispatch`).
-- The pipeline sets up Java 17 and Flutter stable, runs code generation, static analysis, unit tests, builds `app-release.apk`, and uploads the release artifact.
+**Build Musii Android APK** and **Test Musii** run independently on pushes and pull requests to `main` and can be run manually from the **Actions** tab. The build uploads `musii-release-apks`, containing one installable APK each for `arm64-v8a`, `armeabi-v7a`, and `x86_64`. [Build workflow](.github/workflows/build-apk.yml) · [Test workflow](.github/workflows/test.yml)
 
-To trigger an APK build manually:
-1. Navigate to the **Actions** tab on GitHub.
-2. Select **Build Musii Android APK**.
-3. Click **Run workflow** on branch `main`.
-4. Download the resulting `musii-release-apk` artifact.
+Select **Build and Release Musii APKs** in the **Actions** tab to publish the signed APKs to GitHub Releases. The release tag comes from the app version in `pubspec.yaml`. [Release and signing guide](docs/release.md)
 
 ---
 
