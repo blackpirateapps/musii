@@ -312,6 +312,17 @@ class AppSettings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+@DataClassName('PendingListenBrainzListenRow')
+class PendingListenBrainzListens extends Table {
+  TextColumn get username => text()();
+  TextColumn get trackId => text()();
+  IntColumn get listenedAt => integer()();
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column> get primaryKey => {username, listenedAt, trackId};
+}
+
 class PlaybackStates extends Table {
   TextColumn get id => text()(); // 'current'
   TextColumn get currentTrackId => text().nullable()();

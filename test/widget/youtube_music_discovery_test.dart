@@ -9,7 +9,7 @@ import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/result/result.dart';
 import 'package:musii/features/favorites/data/repositories/album_favorite_repository.dart';
 import 'package:musii/features/favorites/domain/album_favorite.dart';
-import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
+import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
@@ -99,9 +99,13 @@ void main() {
       youtubeMusicClientProvider.overrideWithValue(client),
       if (albumFavorites != null)
         albumFavoriteRepositoryProvider.overrideWithValue(albumFavorites),
-      lastFmAccountProvider.overrideWith((_) => Stream.value(null)),
-      lastFmAlbumStatsProvider.overrideWith(
-        (_, _) async => (userScrobbles: 42, listeners: 1200000),
+      listenBrainzAccountProvider.overrideWith((_) => Stream.value(null)),
+      listenBrainzStatsProvider.overrideWith(
+        (_, _) async => (
+          mbid: 'b1392450-e666-3926-a536-22c65f834433',
+          listens: 42,
+          listeners: 1200000,
+        ),
       ),
       youtubeMusicRepositoryProvider.overrideWithValue(catalog),
       playbackRepositoryProvider.overrideWithValue(playback),
@@ -380,6 +384,26 @@ void main() {
       expect(find.text('YouTube Music · 2007'), findsOneWidget);
       expect(find.text('42'), findsOneWidget);
       expect(find.text('1.2M'), findsOneWidget);
+      expect(find.text('Global listens'), findsOneWidget);
+
+      const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final opened = <String>[];
+      messenger.setMockMethodCallHandler(launcher, (call) async {
+        opened.add(call.arguments['url'] as String);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+      await tester.tap(find.bySemanticsLabel('Album options'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CupertinoActionSheetAction, 'View on ListenBrainz'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        opened.single,
+        'https://listenbrainz.org/album/b1392450-e666-3926-a536-22c65f834433/',
+      );
 
       await tester.tap(find.bySemanticsLabel('Add album to favourites'));
       await tester.pumpAndSettle();

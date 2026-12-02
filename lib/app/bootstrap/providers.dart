@@ -39,6 +39,7 @@ import '../../features/search/data/repositories/search_repository_impl.dart';
 import '../../features/settings/data/repositories/settings_repository_impl.dart';
 import '../../features/settings/domain/entities/app_theme_mode.dart';
 import '../../features/last_fm/presentation/providers/last_fm_providers.dart';
+import '../../features/listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../features/youtube_music/data/youtube_music_account_repository.dart';
 import '../../features/youtube_music/data/youtube_music_client.dart';
 import '../../features/youtube_music/data/youtube_music_repository.dart';
@@ -350,6 +351,7 @@ final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
     database: db,
     connectivityService: connectivity,
     lastFmCoordinator: lastFmCoordinator,
+    listenBrainzCoordinator: ref.watch(listenBrainzPlaybackCoordinatorProvider),
     youtubeMusic: ref.watch(youtubeMusicClientProvider),
   );
   return handler;

@@ -14,6 +14,8 @@ import '../../../last_fm/presentation/pages/last_fm_settings_page.dart';
 import '../../../last_fm/presentation/providers/last_fm_providers.dart';
 import '../../../library/domain/entities/sync_progress.dart';
 import '../../../library/presentation/widgets/sync_progress_sheet.dart';
+import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
+import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
 import '../../domain/entities/app_theme_mode.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -306,6 +308,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final cacheSizeAsync = ref.watch(cacheSizeProvider);
     final cacheSize = cacheSizeAsync.value ?? 0;
     final lastFmAccount = ref.watch(lastFmAccountProvider).value;
+    final listenBrainzAccount = ref.watch(listenBrainzAccountProvider).value;
     final themeMode = ref.watch(themeModeProvider);
     final updates = ref.watch(appUpdateFlowProvider);
     final installedApp = ref.watch(installedAppProvider).value;
@@ -528,6 +531,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               CupertinoListSection.insetGrouped(
                 header: const Text('SERVICES'),
                 children: [
+                  CupertinoListTile(
+                    title: const Text('ListenBrainz'),
+                    subtitle: Text(
+                      listenBrainzAccount == null
+                          ? 'Listen submission & history'
+                          : listenBrainzAccount.needsReconnect
+                          ? 'Reconnect needed'
+                          : 'Connected as @${listenBrainzAccount.username}',
+                    ),
+                    trailing: const Icon(
+                      CupertinoIcons.chevron_forward,
+                      size: 18,
+                      color: CupertinoColors.systemGrey,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        CupertinoPageRoute(
+                          builder: (_) => const ListenBrainzSettingsPage(),
+                        ),
+                      );
+                    },
+                  ),
                   CupertinoListTile(
                     title: const Text('Last.fm'),
                     subtitle: Text(

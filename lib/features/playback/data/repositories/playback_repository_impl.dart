@@ -15,6 +15,7 @@ import '../../../../core/services/connectivity_service.dart';
 import '../../../cache/domain/entities/cache_entry.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../last_fm/data/services/last_fm_playback_coordinator.dart';
+import '../../../listenbrainz/data/listenbrainz_playback_coordinator.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 import '../../../playlists/domain/entities/playlist_entities.dart';
 import '../../../recently_played/data/repositories/recently_played_repository_impl.dart';
@@ -32,6 +33,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   final ConnectivityService _connectivityService;
   final YouTubeMusicClient _youtubeMusic;
   LastFmPlaybackCoordinator? _lastFmCoordinator;
+  ListenBrainzPlaybackCoordinator? listenBrainzCoordinator;
 
   List<QueueItem> _currentQueue = [];
   int _currentIndex = 0;
@@ -55,6 +57,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     required AppDatabase database,
     ConnectivityService? connectivityService,
     LastFmPlaybackCoordinator? lastFmCoordinator,
+    this.listenBrainzCoordinator,
     YouTubeMusicClient youtubeMusic = const YouTubeMusicClient(),
     AudioPlayer? player,
   }) : _player = player ?? AudioPlayer(),
@@ -229,6 +232,10 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (state.playing && _currentTrack != null) {
         _lastFmCoordinator?.onTrackStarted(_currentTrack!);
       }
+      _updateListenBrainz(
+        playing:
+            state.playing && state.processingState == ProcessingState.ready,
+      );
       _broadcastPlaybackState();
       _emitSnapshot(
         _snapshot.copyWith(
@@ -248,6 +255,10 @@ class MusiiAudioHandler extends BaseAudioHandler
         return;
       }
       _lastFmCoordinator?.onPositionUpdated(pos, _player.duration);
+      _updateListenBrainz(
+        playing:
+            _player.playing && _player.processingState == ProcessingState.ready,
+      );
       _emitSnapshot(_snapshot.copyWith(position: pos));
     });
 
@@ -261,6 +272,17 @@ class MusiiAudioHandler extends BaseAudioHandler
     });
   }
 
+  void _updateListenBrainz({required bool playing}) {
+    final track = _snapshot.currentTrack;
+    if (track != null) {
+      listenBrainzCoordinator?.update(
+        track,
+        playing: playing,
+        duration: _player.duration,
+      );
+    }
+  }
+
   void _emitSnapshot(PlayerStateSnapshot snapshot) {
     _snapshot = snapshot.copyWith(
       canSeek:
@@ -272,6 +294,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _onTrackCompleted() async {
+    listenBrainzCoordinator?.endSession();
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
     if (current != null) {
@@ -377,6 +400,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     Duration position = Duration.zero,
     bool retryingStream = false,
   }) async {
+    _updateListenBrainz(playing: false);
+    if (!retryingStream) {
+      listenBrainzCoordinator?.endSession();
+    }
     final videoId = targetTrack.youtubeVideoId;
     _cacheRepository.setCurrentlyPlayingTrackId(
       targetTrack.driveFileId == null ? null : targetTrack.id,
@@ -566,6 +593,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void _publishLoadFailure([String? message]) {
+    _updateListenBrainz(playing: false);
     _loadingTrackId = null;
     _loadedTrackId = null;
     _cacheRepository.setCurrentlyPlayingTrackId(null);
@@ -674,6 +702,8 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    _updateListenBrainz(playing: false);
+    listenBrainzCoordinator?.endSession();
     final stoppedGeneration = ++_loadGeneration;
     _loadedTrackId = null;
     _loadingTrackId = null;
@@ -694,7 +724,18 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> seek(Duration position) async {
+    final restartsTrack =
+        _player.position > const Duration(seconds: 10) &&
+        position < const Duration(seconds: 2);
+    final generation = _loadGeneration;
     await _player.seek(position);
+    if (restartsTrack && generation == _loadGeneration) {
+      listenBrainzCoordinator?.endSession();
+      _updateListenBrainz(
+        playing:
+            _player.playing && _player.processingState == ProcessingState.ready,
+      );
+    }
     _lastFmCoordinator?.onPositionUpdated(position, _player.duration);
     _broadcastPlaybackState();
   }

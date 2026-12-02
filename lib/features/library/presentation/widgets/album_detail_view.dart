@@ -8,10 +8,13 @@ import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/services/url_launcher_service.dart';
 import '../../../favorites/domain/album_favorite.dart';
+import '../../../listenbrainz/data/listenbrainz_api.dart';
+import '../../../listenbrainz/presentation/listenbrainz_links.dart';
+import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../../playback/presentation/widgets/mini_player.dart';
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
-import 'album_last_fm_card.dart';
+import 'album_listenbrainz_card.dart';
 import 'artwork_backdrop.dart';
 import 'track_overflow_sheet.dart';
 
@@ -116,7 +119,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
     ),
   );
 
-  void _showOptions(bool? favorite) {
+  void _showOptions(bool? favorite, ListenBrainzStats? stats) {
     final youtube = widget.album.identity.source == AlbumSource.youtube;
     final count = widget.tracks.length;
     final minutes =
@@ -132,6 +135,17 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
         title: Text(widget.album.title),
         message: summary.isEmpty ? null : Text(summary),
         actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(sheetContext).pop();
+              openListenBrainzItem(
+                context,
+                _listenBrainzAlbum,
+                mbid: stats?.mbid,
+              );
+            },
+            child: const Text('View on ListenBrainz'),
+          ),
           if (favorite != null)
             CupertinoActionSheetAction(
               onPressed: () {
@@ -168,9 +182,19 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
   String _favoriteLabel(bool selected) =>
       selected ? 'Remove album from favourites' : 'Add album to favourites';
 
+  ListenBrainzQuery get _listenBrainzAlbum => (
+    type: ListenBrainzItemType.album,
+    title: widget.album.title,
+    artist: widget.album.artist,
+    release: null,
+  );
+
   @override
   Widget build(BuildContext context) {
     final album = widget.album;
+    final stats = ref
+        .watch(listenBrainzStatsProvider(_listenBrainzAlbum))
+        .value;
     final favorite = widget.canFavorite
         ? ref.watch(isAlbumFavoriteProvider(album.identity)).value
         : null;
@@ -196,7 +220,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
               bottom: false,
               child: Column(
                 children: [
-                  _buildToolbar(context, favorite, colors),
+                  _buildToolbar(context, favorite, colors, stats),
                   Expanded(
                     child: CustomScrollView(
                       slivers: [
@@ -204,6 +228,8 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                           child: _AlbumHeader(
                             album: album,
                             colors: colors,
+                            listenBrainz: _listenBrainzAlbum,
+                            stats: stats,
                             onArtist: widget.onArtist,
                             onPlay: hasTracks ? () => _play(0) : null,
                             onShuffle: hasTracks
@@ -249,6 +275,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
     BuildContext context,
     bool? favorite,
     _AlbumColors colors,
+    ListenBrainzStats? stats,
   ) {
     final favoriteAvailable = !_savingFavorite && favorite != null;
     return Padding(
@@ -289,7 +316,8 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
             icon: CupertinoIcons.ellipsis,
             color: colors.foreground,
             fill: colors.panel,
-            onPressed: () => _showOptions(favoriteAvailable ? favorite : null),
+            onPressed: () =>
+                _showOptions(favoriteAvailable ? favorite : null, stats),
           ),
         ],
       ),
@@ -310,6 +338,8 @@ class _AlbumHeader extends StatelessWidget {
   const _AlbumHeader({
     required this.album,
     required this.colors,
+    required this.listenBrainz,
+    required this.stats,
     required this.onArtist,
     required this.onPlay,
     required this.onShuffle,
@@ -317,6 +347,8 @@ class _AlbumHeader extends StatelessWidget {
 
   final AlbumFavorite album;
   final _AlbumColors colors;
+  final ListenBrainzQuery listenBrainz;
+  final ListenBrainzStats? stats;
   final VoidCallback? onArtist;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
@@ -419,9 +451,9 @@ class _AlbumHeader extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 15),
-          AlbumLastFmCard(
-            title: album.title,
-            artist: album.artist,
+          AlbumListenBrainzCard(
+            album: listenBrainz,
+            stats: stats,
             foreground: colors.foreground,
             muted: colors.muted,
             stroke: colors.stroke,

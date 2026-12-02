@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
-import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
+import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.dart';
 import 'package:musii/app/router/app_router.dart';
 import 'package:musii/app/theme/app_theme.dart';
 import 'package:musii/core/error/failures.dart';
@@ -158,11 +158,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
+          listenBrainzAccountProvider.overrideWith((ref) => Stream.value(null)),
           isAlbumFavoriteProvider.overrideWith((_, _) => Stream.value(false)),
-          lastFmAlbumStatsProvider.overrideWith(
-            (_, _) async => (userScrobbles: null, listeners: null),
-          ),
+          listenBrainzStatsProvider.overrideWith((_, _) async => null),
           youtubeMusicAccountProvider.overrideWith(() => session),
           youtubeMusicRepositoryProvider.overrideWithValue(catalog),
           playbackRepositoryProvider.overrideWithValue(playback),

@@ -16,10 +16,6 @@ import '../../domain/entities/scrobble_history_item.dart';
 import '../../domain/entities/scrobble_settings.dart';
 import '../../domain/repositories/last_fm_repository.dart';
 
-final secureCredentialStoreProvider = Provider<SecureCredentialStore>((ref) {
-  return FlutterSecureCredentialStore();
-});
-
 final lastFmApiClientProvider = Provider<LastFmApiClient>((ref) {
   return LastFmApiClient();
 });

@@ -9,9 +9,10 @@ import 'package:intl/intl.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
-import '../../../../core/services/url_launcher_service.dart';
-import '../../../last_fm/presentation/pages/last_fm_settings_page.dart';
-import '../../../last_fm/presentation/providers/last_fm_providers.dart';
+import '../../../listenbrainz/data/listenbrainz_api.dart';
+import '../../../listenbrainz/presentation/listenbrainz_links.dart';
+import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
+import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
 import '../../../lyrics/presentation/pages/lyrics_sheet.dart';
 import '../../../playlists/domain/entities/playlist.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
@@ -165,9 +166,11 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
     }
   }
 
-  void _openLastFm() {
+  void _openListenBrainz() {
     Navigator.of(context).push(
-      CupertinoPageRoute<void>(builder: (_) => const LastFmSettingsPage()),
+      CupertinoPageRoute<void>(
+        builder: (_) => const ListenBrainzSettingsPage(),
+      ),
     );
   }
 
@@ -288,7 +291,7 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
       children: [
         _TrackHeader(track: _track, showSource: true),
         const SizedBox(height: 15),
-        _LastFmRow(track: _track, onConnect: _openLastFm),
+        _ListenBrainzRow(track: _track, onConnect: _openListenBrainz),
         const SizedBox(height: 18),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,

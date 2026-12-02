@@ -1,66 +1,27 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../../../core/services/url_launcher_service.dart';
-import '../../../last_fm/presentation/providers/last_fm_providers.dart';
+import '../../../listenbrainz/data/listenbrainz_api.dart';
+import '../../../listenbrainz/presentation/listenbrainz_links.dart';
 
-class AlbumLastFmCard extends ConsumerWidget {
-  const AlbumLastFmCard({
+class AlbumListenBrainzCard extends StatelessWidget {
+  const AlbumListenBrainzCard({
     super.key,
-    required this.title,
-    required this.artist,
+    required this.album,
+    required this.stats,
     required this.foreground,
     required this.muted,
     required this.stroke,
   });
 
-  final String title;
-  final String? artist;
+  final ListenBrainzQuery album;
+  final ListenBrainzStats? stats;
   final Color foreground;
   final Color muted;
   final Color stroke;
 
-  Future<void> _openAlbum(BuildContext context, String artist) async {
-    final opened = await const DefaultUrlLauncherService().launch(
-      Uri(
-        scheme: 'https',
-        host: 'www.last.fm',
-        pathSegments: ['music', artist, title],
-      ),
-    );
-    if (!opened && context.mounted) {
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          content: const Text('Could not open Last.fm.'),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('OK'),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final artist = this.artist;
-    final accountState = artist == null
-        ? null
-        : ref.watch(lastFmAccountProvider);
-    final account = accountState?.value;
-    final stats = artist == null || accountState?.isLoading == true
-        ? null
-        : ref.watch(
-            lastFmAlbumStatsProvider((
-              artist: artist,
-              album: title,
-              username: account?.isConnected == true ? account?.username : null,
-            )),
-          );
+  Widget build(BuildContext context) {
     final locale = Localizations.localeOf(context).toLanguageTag();
     final countFormat = NumberFormat.decimalPattern(locale);
     final listenerFormat = NumberFormat.compact(locale: locale);
@@ -78,17 +39,15 @@ class AlbumLastFmCard extends ConsumerWidget {
           children: [
             Row(
               children: [
-                Image.asset(
-                  'assets/brands/last_fm.png',
-                  width: 20,
-                  height: 14,
-                  color: const Color(0xFFEE3B64),
-                  excludeFromSemantics: true,
+                const Icon(
+                  CupertinoIcons.headphones,
+                  size: 16,
+                  color: Color(0xFFEE3B64),
                 ),
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    'Last.fm',
+                    'ListenBrainz',
                     style: textStyle.copyWith(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -96,34 +55,37 @@ class AlbumLastFmCard extends ConsumerWidget {
                     ),
                   ),
                 ),
-                if (artist != null)
-                  Expanded(
-                    flex: 3,
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size(44, 30),
-                        onPressed: () => _openAlbum(context, artist),
-                        child: Wrap(
-                          alignment: WrapAlignment.end,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 6,
-                          children: [
-                            Text(
-                              'View on Last.fm',
-                              style: TextStyle(fontSize: 10, color: muted),
-                            ),
-                            Icon(
-                              CupertinoIcons.arrow_up_right_square,
-                              size: 12,
-                              color: muted,
-                            ),
-                          ],
-                        ),
+                Expanded(
+                  flex: 3,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(44, 30),
+                      onPressed: () => openListenBrainzItem(
+                        context,
+                        album,
+                        mbid: stats?.mbid,
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        children: [
+                          Text(
+                            'View on ListenBrainz',
+                            style: TextStyle(fontSize: 10, color: muted),
+                          ),
+                          Icon(
+                            CupertinoIcons.arrow_up_right_square,
+                            size: 12,
+                            color: muted,
+                          ),
+                        ],
                       ),
                     ),
                   ),
+                ),
               ],
             ),
             const SizedBox(height: 1),
@@ -133,8 +95,8 @@ class AlbumLastFmCard extends ConsumerWidget {
                 children: [
                   Expanded(
                     child: _Stat(
-                      label: 'Your scrobbles',
-                      value: stats?.value?.userScrobbles,
+                      label: 'Global listens',
+                      value: stats?.listens,
                       format: countFormat,
                       foreground: foreground,
                       muted: muted,
@@ -145,7 +107,7 @@ class AlbumLastFmCard extends ConsumerWidget {
                   Expanded(
                     child: _Stat(
                       label: 'Global listeners',
-                      value: stats?.value?.listeners,
+                      value: stats?.listeners,
                       format: listenerFormat,
                       foreground: foreground,
                       muted: muted,
