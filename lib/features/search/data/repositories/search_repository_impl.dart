@@ -1,4 +1,5 @@
-import 'package:drift/drift.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/database/app_database.dart';
@@ -8,6 +9,7 @@ import '../../../../core/result/result.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 import '../../../playlists/domain/entities/playlist_entities.dart';
+import '../../domain/search_relevance.dart';
 
 @immutable
 class SearchResults {
@@ -89,131 +91,96 @@ class SearchRepositoryImpl implements SearchRepository {
 
   @override
   Future<Result<SearchResults, AppFailure>> search(String query) async {
-    final cleanQuery = query.trim().toLowerCase();
-    if (cleanQuery.isEmpty) {
-      return const Result.success(SearchResults());
-    }
+    if (query.trim().isEmpty) return const Result.success(SearchResults());
 
     try {
-      const escape = '!';
-      String pattern(String term) =>
-          '%${term.replaceAll(escape, '$escape$escape').replaceAll('%', '$escape%').replaceAll('_', '${escape}_')}%';
-      final likePattern = pattern(cleanQuery);
-      final normalized = MetadataNormalizationService.searchKey(cleanQuery);
-      final keyQuery = normalized.isEmpty ? cleanQuery : normalized;
-      final keyPattern = pattern(keyQuery);
-      final matchingArtists = _database.selectOnly(_database.artists)
-        ..addColumns([_database.artists.id])
-        ..where(
-          _database.artists.normalizedName.like(keyPattern, escapeChar: escape),
+      final relevance = SearchRelevance(query);
+      final trackRows = await (_database.select(
+        _database.tracks,
+      )..where((track) => track.driveFileId.isNotNull())).get();
+      final albumRows = await _database.select(_database.albums).get();
+      final artistRows = await _database.selectArtistsWithCounts().get();
+      final playlistRows = await _database.select(_database.playlists).get();
+
+      final artistNames = {
+        for (final artist in artistRows) artist.id: artist.name,
+      };
+      final albumTitles = {
+        for (final album in albumRows) album.id: album.title,
+      };
+
+      int score(String title, String normalizedTitle, List<String?> credits) {
+        final titleScore = math.max(
+          relevance.score(title),
+          relevance.score(normalizedTitle),
         );
-      final matchingAlbums = _database.selectOnly(_database.albums)
-        ..addColumns([_database.albums.id])
-        ..where(
-          _database.albums.normalizedTitle.like(keyPattern, escapeChar: escape),
-        );
+        if (titleScore > 0) return titleScore;
+        // Title matches outrank results that only match a credit or genre.
+        return credits.map(relevance.score).fold(0, math.max) ~/ 3;
+      }
 
-      // 1. Search Tracks
-      final trackRows =
-          await (_database.select(_database.tracks)..where(
-                (tbl) =>
-                    tbl.normalizedTitle.like(keyPattern, escapeChar: escape) |
-                    tbl.title.like(likePattern, escapeChar: escape) |
-                    tbl.artistId.isInQuery(matchingArtists) |
-                    tbl.albumId.isInQuery(matchingAlbums) |
-                    tbl.artistName.like(likePattern, escapeChar: escape) |
-                    tbl.albumName.like(likePattern, escapeChar: escape) |
-                    tbl.genre.like(likePattern, escapeChar: escape),
-              ))
-              .get();
-
-      // Rank exact matches first
-      final tracks = trackRows.map(_mapDbTrackToEntity).toList()
-        ..sort((a, b) {
-          final aExact =
-              a.normalizedTitle == keyQuery ||
-              a.title.toLowerCase() == cleanQuery;
-          final bExact =
-              b.normalizedTitle == keyQuery ||
-              b.title.toLowerCase() == cleanQuery;
-          if (aExact && !bExact) return -1;
-          if (!aExact && bExact) return 1;
-          return a.normalizedTitle.compareTo(b.normalizedTitle);
-        });
-
-      // 2. Search Albums
-      final albumRows =
-          await (_database.select(_database.albums)..where(
-                (tbl) =>
-                    tbl.normalizedTitle.like(keyPattern, escapeChar: escape) |
-                    tbl.title.like(likePattern, escapeChar: escape) |
-                    tbl.artistId.isInQuery(matchingArtists) |
-                    tbl.artistName.like(likePattern, escapeChar: escape),
-              ))
-              .get();
-
-      final albums =
-          albumRows
-              .map(
-                (r) => Album(
-                  id: r.id,
-                  title: r.title,
-                  normalizedTitle: r.normalizedTitle,
-                  artistId: r.artistId,
-                  artistName: r.artistName,
-                  year: r.year,
-                  artworkPath:
-                      r.artworkPath ??
-                      _resolveArtworkPath(r.title, r.artistName),
-                  trackCount: r.trackCount,
-                  totalDurationMs: r.totalDurationMs,
-                ),
-              )
-              .toList()
-            ..sort((a, b) {
-              final aExact = a.normalizedTitle == keyQuery;
-              final bExact = b.normalizedTitle == keyQuery;
-              if (aExact && !bExact) return -1;
-              if (!aExact && bExact) return 1;
-              return a.normalizedTitle.compareTo(b.normalizedTitle);
-            });
-
-      // 3. Search Artists
-      final artistRows = await _database
-          .selectArtistsWithCounts(pattern: keyPattern, escape: escape)
-          .get();
-
-      final artists = artistRows
-          .map(
-            (r) => Artist(
-              id: r.id,
-              name: r.name,
-              normalizedName: r.normalizedName,
-              artworkPath: r.artworkPath,
-              trackCount: r.trackCount,
-              albumCount: r.albumCount,
-            ),
-          )
-          .toList();
-
-      // 4. Search Playlists
-      final playlistRows = await (_database.select(
-        _database.playlists,
-      )..where((tbl) => tbl.name.like(likePattern, escapeChar: escape))).get();
-
-      final playlists = playlistRows
-          .map(
-            (r) => Playlist(
-              id: r.id,
-              name: r.name,
-              description: r.description,
-              artworkPath: r.artworkPath,
-              trackCount: r.trackCount,
-              createdAt: r.createdAt,
-              updatedAt: r.updatedAt,
-            ),
-          )
-          .toList();
+      final tracks = _rank(
+        trackRows,
+        title: (row) => row.normalizedTitle,
+        score: (row) => score(row.title, row.normalizedTitle, [
+          row.artistName,
+          artistNames[row.artistId],
+          row.albumName,
+          albumTitles[row.albumId],
+          row.albumArtist,
+          row.genre,
+          row.artistName == null ? null : '${row.title} ${row.artistName}',
+        ]),
+        map: _mapDbTrackToEntity,
+      );
+      final albums = _rank(
+        albumRows,
+        title: (row) => row.normalizedTitle,
+        score: (row) => score(row.title, row.normalizedTitle, [
+          row.artistName,
+          artistNames[row.artistId],
+          row.artistName == null ? null : '${row.title} ${row.artistName}',
+        ]),
+        map: (row) => Album(
+          id: row.id,
+          title: row.title,
+          normalizedTitle: row.normalizedTitle,
+          artistId: row.artistId,
+          artistName: row.artistName,
+          year: row.year,
+          artworkPath:
+              row.artworkPath ?? _resolveArtworkPath(row.title, row.artistName),
+          trackCount: row.trackCount,
+          totalDurationMs: row.totalDurationMs,
+        ),
+      );
+      final artists = _rank(
+        artistRows,
+        title: (row) => row.normalizedName,
+        score: (row) => relevance.score(row.name),
+        map: (row) => Artist(
+          id: row.id,
+          name: row.name,
+          normalizedName: row.normalizedName,
+          artworkPath: row.artworkPath,
+          trackCount: row.trackCount,
+          albumCount: row.albumCount,
+        ),
+      );
+      final playlists = _rank(
+        playlistRows,
+        title: (row) => row.name.toLowerCase(),
+        score: (row) => relevance.score(row.name),
+        map: (row) => Playlist(
+          id: row.id,
+          name: row.name,
+          description: row.description,
+          artworkPath: row.artworkPath,
+          trackCount: row.trackCount,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+        ),
+      );
 
       return Result.success(
         SearchResults(
@@ -226,5 +193,26 @@ class SearchRepositoryImpl implements SearchRepository {
     } catch (e) {
       return Result.failure(DatabaseFailure('Search failed', cause: e));
     }
+  }
+
+  List<T> _rank<Row, T>(
+    List<Row> rows, {
+    required String Function(Row) title,
+    required int Function(Row) score,
+    required T Function(Row) map,
+  }) {
+    final ranked = <({Row row, int score, int index})>[];
+    for (var index = 0; index < rows.length; index++) {
+      final row = rows[index];
+      final match = score(row);
+      if (match > 0) ranked.add((row: row, score: match, index: index));
+    }
+    ranked.sort((a, b) {
+      final byScore = b.score.compareTo(a.score);
+      if (byScore != 0) return byScore;
+      final byTitle = title(a.row).compareTo(title(b.row));
+      return byTitle != 0 ? byTitle : a.index.compareTo(b.index);
+    });
+    return ranked.map((match) => map(match.row)).toList();
   }
 }

@@ -67,6 +67,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_first);
+    registerFallbackValue(YouTubeMusicCategory.songs);
     registerFallbackValue(const YouTubeMusicAccount('Fallback'));
   });
 
@@ -691,6 +692,9 @@ void main() {
   testWidgets(
     'search discards stale queries and queues paginated results once',
     (tester) async {
+      when(() => catalog.searchCollections(any(), any())).thenAnswer(
+        (_) async => (collections: <YouTubeMusicCollection>[], nextPage: null),
+      );
       final oldSearch = Completer<YouTubeMusicSearchPage>();
       when(() => catalog.searchSongs('old'))
           .thenAnswer((_) => oldSearch.future);
@@ -701,6 +705,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            currentUserProvider.overrideWith((ref) => Stream.value(null)),
             youtubeMusicRepositoryProvider.overrideWithValue(catalog),
             playbackRepositoryProvider.overrideWithValue(playback),
             playerStateProvider.overrideWith(
@@ -710,8 +715,6 @@ void main() {
           child: const CupertinoApp(home: SearchPage()),
         ),
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('YouTube Music').first);
       await tester.pumpAndSettle();
       final search = find.byType(CupertinoSearchTextField);
       await tester.enterText(search, 'old');
@@ -723,6 +726,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Second song'), findsNothing);
 
+      expect(find.text('Google Drive'), findsNothing);
+      expect(find.text('YouTube Music'), findsOneWidget);
+      await tester.tap(find.text('View All'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Load More Songs'));
       await tester.pumpAndSettle();
       expect(find.text('First song'), findsOneWidget);

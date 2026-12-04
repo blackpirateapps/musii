@@ -29,15 +29,21 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
     super.key,
     required this.tracks,
     this.showPlayButton = false,
+    this.visibleIndices,
+    this.compact = false,
   }) : horizontal = false;
 
   const YouTubeMusicTrackSliver.shelf({super.key, required this.tracks})
     : showPlayButton = false,
+      visibleIndices = null,
+      compact = false,
       horizontal = true;
 
   final List<Track> tracks;
   final bool showPlayButton;
   final bool horizontal;
+  final List<int>? visibleIndices;
+  final bool compact;
 
   @override
   ConsumerState<YouTubeMusicTrackSliver> createState() =>
@@ -129,8 +135,9 @@ class _YouTubeMusicTrackSliverState
             ),
           ),
         SliverList.builder(
-          itemCount: widget.tracks.length,
-          itemBuilder: (context, index) {
+          itemCount: widget.visibleIndices?.length ?? widget.tracks.length,
+          itemBuilder: (context, rowIndex) {
+            final index = widget.visibleIndices?[rowIndex] ?? rowIndex;
             final track = widget.tracks[index];
             final isPlaying = track.id == currentId;
             return SongRow(
@@ -139,6 +146,14 @@ class _YouTubeMusicTrackSliverState
                   ? track.copyWith(albumName: currentAlbum)
                   : track,
               isPlaying: isPlaying,
+              compact: widget.compact,
+              artworkSize: widget.compact ? 46 : 52,
+              padding: widget.compact
+                  ? const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.xxs,
+                    )
+                  : null,
               onTap: () => _play(index),
               onMore: () => _options(track),
             );
@@ -154,17 +169,19 @@ class YouTubeMusicCollectionSliver extends StatelessWidget {
     super.key,
     required this.collections,
     this.account,
+    this.visibleIndices,
   });
 
   final List<YouTubeMusicCollection> collections;
   final YouTubeMusicAccount? account;
+  final List<int>? visibleIndices;
 
   @override
   Widget build(BuildContext context) {
     return SliverList.builder(
-      itemCount: collections.length,
+      itemCount: visibleIndices?.length ?? collections.length,
       itemBuilder: (context, index) {
-        final collection = collections[index];
+        final collection = collections[visibleIndices?[index] ?? index];
         final subtitle = collection.subtitle;
         return CupertinoListTile(
           key: ValueKey(('youtube', collection.category, collection.browseId)),
