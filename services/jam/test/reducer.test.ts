@@ -64,6 +64,8 @@ test('host transport is versioned and enqueues are ordered and idempotent', () =
 test('a newer accepted action uses the active baseline and schedules a projected pause', () => {
   const room = roomAt();
   const [host] = room.members;
+  commandOutcome(room, host, command(room, 'play', 'play'), time + 100);
+  assert.equal(room.pending?.positionMs, 850);
   commandOutcome(room, host, command(room, 'seek', 'seek', { positionMs: 4000 }), time + 500);
   const superseded = room.pending?.transitionId;
   commandOutcome(room, host, command(room, 'pause', 'pause'), time + 600);

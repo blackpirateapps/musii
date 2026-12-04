@@ -40,7 +40,23 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
   await action(page, 'Add to queue').click();
   await expect(guest.locator('#queue li')).toHaveCount(2);
   await action(page, 'Play').click();
-  await expect(guest.locator('#track')).toContainText('Take On Me');
+  await expect(guest.locator('#track')).toContainText('Invincible');
+  await expect(guest.locator('#player-status')).toHaveText('Playing');
+  await action(guest, 'Add simulated buffer delay').click();
+  await expect(guest.locator('#player-status')).toHaveText('Buffering');
+  await expect(page.locator('#player-status')).toHaveText('Playing');
+  await expect(guest.locator('#player-status')).toHaveText('Playing');
+  await action(page, 'Pause').click();
+  await expect(guest.locator('#player-status')).toHaveText('Paused');
+
+  await guest.locator('summary').click();
+  const firstEntry = JSON.parse((await guest.locator('#diagnostics').textContent())!).entryId;
+  await page.getByLabel('Position (seconds)').fill('20');
+  await action(page, 'Seek').click();
+  await expect(guest.locator('#diagnostics')).toContainText('"projectedMs": 20000');
+  await action(page, 'Next').click();
+  await expect(guest.locator('#queue li')).toHaveCount(0);
+  await expect(guest.locator('#diagnostics')).not.toContainText(firstEntry);
   await expect(guest.locator('#player-status')).toHaveText('Playing');
   await action(page, 'Pause').click();
   await expect(guest.locator('#player-status')).toHaveText('Paused');
@@ -84,7 +100,7 @@ test('fake YouTube adapter reports autoplay blocking, catches up and reports emb
         pauseVideo() { this.events.onStateChange({ data: 2 }); }
         seekTo(seconds) { this.position = seconds; }
         getCurrentTime() { return this.position; }
-        getDuration() { return 228; }
+        getDuration() { return 273.061; }
       }};
       window.onYouTubeIframeAPIReady();
     `,
@@ -98,7 +114,7 @@ test('fake YouTube adapter reports autoplay blocking, catches up and reports emb
   await action(page, 'Enable playback').click();
   await expect(page.locator('#player-status')).toHaveText('Playing');
   await page.locator('summary').click();
-  await expect(page.locator('#diagnostics')).toContainText('"videoId": "djV11Xbc914"');
+  await expect(page.locator('#diagnostics')).toContainText('"videoId": "J2X5mJ3HDYE"');
   await expect(page.locator('#diagnostics')).not.toContainText('credential');
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await action(page, 'Resync').click();

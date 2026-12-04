@@ -393,7 +393,7 @@ function updateDiagnostics() {
     offsetMs: clock.offset, projectedMs: projected, measuredMs: measured, measuredDurationMs: duration,
     driftMs: drift, lastCorrection: correction,
   }, null, 2);
-  return { active, drift };
+  return { active, drift, duration, mismatch };
 }
 
 function showCopyFallback(url?: string) {
@@ -497,8 +497,9 @@ element('copy-diagnostics').onclick = async () => {
 
 setInterval(() => {
   if (!membership) return;
-  const { active, drift } = updateDiagnostics();
-  if (mode.value !== 'youtube' || !active?.playing || youtube.state !== 'Playing' || drift === undefined || Math.abs(drift) <= 750) {
+  const { active, drift, duration, mismatch } = updateDiagnostics();
+  if (mode.value !== 'youtube' || !active?.playing || youtube.state !== 'Playing' ||
+      duration === null || mismatch || drift === undefined || Math.abs(drift) <= 750) {
     correctionSamples = 0;
     return;
   }

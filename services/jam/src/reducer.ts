@@ -139,7 +139,10 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
         else return 'QUEUE_EMPTY';
         break;
       case 'play':
-        if (current && pos < current.durationMs) schedule(room, anchor(current, pos, at, true));
+        if (current && pos < current.durationMs) {
+          const startPosition = active?.playing ? project(active, at) : pos;
+          schedule(room, anchor(current, startPosition, at, true));
+        }
         else if (head) schedule(room, anchor(head, 0, now + 1500, true));
         else return 'QUEUE_EMPTY';
         break;
