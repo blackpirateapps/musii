@@ -45,6 +45,8 @@ class ListenBrainzRepository {
     _connectivitySubscription ??= _connectivity.onConnectivityChanged.listen(
       (results) {
         if (results.any((result) => result != ConnectivityResult.none)) {
+          _retry?.cancel();
+          _retry = null;
           unawaited(sync());
         }
       },
@@ -222,7 +224,6 @@ class ListenBrainzRepository {
     final table = _database.pendingListenBrainzListens;
 
     try {
-      if (!await _connectivity.isOnline()) return;
       while (!_disposed && _connection.value == connection) {
         final row =
             await (_database.select(table)

@@ -96,6 +96,11 @@ Located in `lib/features/playback/presentation/pages/now_playing_page.dart`:
   - Lyrics icon (`quote_bubble`) opening synchronized `LyricsSheet`.
   - Queue icon (`text_badge_plus`) opening the dynamic playback queue sheet.
 
+#### ListenBrainz history
+
+- The [playback coordinator](../lib/features/listenbrainz/data/listenbrainz_playback_coordinator.dart) counts elapsed playback and retains the last known track duration. When a stream finishes without a duration, the final media position supplies the track length for the eligibility check.
+- The [ListenBrainz repository](../lib/features/listenbrainz/data/listenbrainz_repository.dart) persists eligible listens before sending them. Failed requests retry with backoff, and connectivity events prompt an early retry.
+
 ### 3. Docked Mini-Player Integration
 Located in `lib/features/playback/presentation/widgets/mini_player.dart`:
 - Floating translucent card with horizontal insets (14px) and rounded corners (16px) docked right above bottom tabs.

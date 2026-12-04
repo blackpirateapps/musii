@@ -294,10 +294,14 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _onTrackCompleted() async {
-    listenBrainzCoordinator?.endSession();
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
     if (current != null) {
+      listenBrainzCoordinator?.complete(
+        current,
+        duration: _player.duration,
+        position: _player.position,
+      );
       _lastFmCoordinator?.onTrackCompleted();
       await _recentlyPlayedRepository.recordPlayback(
         current.id,

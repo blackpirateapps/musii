@@ -48,6 +48,7 @@ void main() {
   late ListenBrainzApi api;
   late ListenBrainzRepository repository;
   late int responseStatus;
+  late bool transportOnline;
 
   ListenBrainzRepository openRepository() {
     final repository = ListenBrainzRepository(
@@ -67,6 +68,7 @@ void main() {
     submissions = [];
     submittedRequests = StreamController<http.Request>.broadcast();
     responseStatus = 200;
+    transportOnline = true;
     addTearDown(connectivity.dispose);
     addTearDown(submittedRequests.close);
     addTearDown(db.close);
@@ -91,6 +93,7 @@ void main() {
       expect(request.url.path, '/1/submit-listens');
       expect(request.method, 'POST');
       expect(request.headers['Content-Type'], 'application/json');
+      if (!transportOnline) throw http.ClientException('Offline', request.url);
       submissions.add(request);
       submittedRequests.add(request);
       return http.Response('{"status":"ok"}', responseStatus);
@@ -187,9 +190,68 @@ void main() {
     });
   });
 
+  for (final playedSeconds in [5, 45]) {
+    test(
+      'completion checks $playedSeconds seconds of actual playback',
+      () async {
+        await repository.connect('first-token');
+        final track = _track.copyWith(durationMs: 0);
+        final startedAt = DateTime.utc(2026, 1, 1);
+        var elapsed = Duration.zero;
+        final coordinator = ListenBrainzPlaybackCoordinator(
+          repository,
+          now: () => startedAt,
+          elapsed: () => elapsed,
+        );
+        final nowPlaying = submittedRequests.stream.first;
+        coordinator.update(track, playing: true, duration: null);
+        await nowPlaying;
+
+        const finalPosition = Duration(seconds: 45);
+        elapsed = Duration(seconds: playedSeconds);
+        coordinator.update(track, playing: false, duration: null);
+        final single = playedSeconds == 45
+            ? submittedRequests.stream.first
+            : null;
+        coordinator.complete(track, duration: null, position: finalPosition);
+        coordinator.complete(track, duration: null, position: finalPosition);
+        if (single == null) {
+          await repository.sync();
+          expect(submissions, hasLength(1));
+        } else {
+          final data = jsonDecode((await single).body);
+          expect(data['listen_type'], 'single');
+          final listen = data['payload'].single;
+          expect(
+            listen['listened_at'],
+            startedAt.millisecondsSinceEpoch ~/ 1000,
+          );
+          final info = listen['track_metadata']['additional_info'];
+          expect(info['duration_ms'], 45000);
+          expect(info['duration_played_ms'], 45000);
+          await repository.sync();
+          expect(submissions, hasLength(2));
+        }
+      },
+    );
+  }
+
+  test(
+    'submits history when the request works despite an offline signal',
+    () async {
+      expect(await connectivity.isOnline(), isFalse);
+      await repository.connect('first-token');
+      await enqueueListen();
+      await repository.sync();
+      expect(submissions, hasLength(1));
+      expect(await db.select(db.pendingListenBrainzListens).get(), isEmpty);
+    },
+  );
+
   test(
     'persists offline listens and uploads them after reconnecting',
     () async {
+      transportOnline = false;
       await repository.connect('first-token');
       await enqueueListen();
       await enqueueListen();
@@ -202,7 +264,7 @@ void main() {
       repository.dispose();
       repository = openRepository()..start();
       await repository.sync();
-      connectivity.online = true;
+      transportOnline = true;
       connectivity.changes.add([ConnectivityResult.wifi]);
       await db
           .select(db.pendingListenBrainzListens)
