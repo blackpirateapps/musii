@@ -14,6 +14,8 @@ if (hasKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val buildTestApk = providers.gradleProperty("musiiTestApk").orNull == "true"
+
 android {
     namespace = "com.blackpirateapps.musii"
     compileSdk = flutter.compileSdkVersion
@@ -27,6 +29,7 @@ android {
 
     defaultConfig {
         applicationId = "com.blackpirateapps.musii"
+        manifestPlaceholders["appLabel"] = "Musii"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -48,6 +51,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (buildTestApk) {
+                applicationIdSuffix = ".test"
+                manifestPlaceholders["appLabel"] = "Musii Test"
+            }
+        }
+
         release {
             signingConfig = if (hasKeystore) {
                 signingConfigs.getByName("release")
