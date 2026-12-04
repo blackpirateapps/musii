@@ -16,6 +16,7 @@ import '../../../cache/domain/entities/cache_entry.dart';
 import '../../../jam/domain/jam_protocol.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../last_fm/data/services/last_fm_playback_coordinator.dart';
+import '../../../listenbrainz/data/listenbrainz_playback_coordinator.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 import '../../../playlists/domain/entities/playlist_entities.dart';
 import '../../../recently_played/data/repositories/recently_played_repository_impl.dart';
@@ -43,6 +44,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     int nextCount,
   })?
   _solo;
+  ListenBrainzPlaybackCoordinator? listenBrainzCoordinator;
 
   List<QueueItem> _currentQueue = [];
   int _currentIndex = 0;
@@ -66,6 +68,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     required AppDatabase database,
     ConnectivityService? connectivityService,
     LastFmPlaybackCoordinator? lastFmCoordinator,
+    this.listenBrainzCoordinator,
     YouTubeMusicClient youtubeMusic = const YouTubeMusicClient(),
     AudioPlayer? player,
   }) : _player = player ?? AudioPlayer(),
@@ -144,6 +147,8 @@ class MusiiAudioHandler extends BaseAudioHandler
       nextCount: _playNextCount,
     );
     final savedPosition = _persistState();
+    _updateListenBrainz(playing: false);
+    listenBrainzCoordinator?.endSession();
     _jam = delegate;
     _loadGeneration++;
     _loadedTrackId = _loadingTrackId = null;
@@ -165,6 +170,8 @@ class MusiiAudioHandler extends BaseAudioHandler
   Future<void> endJam(JamPlaybackDelegate delegate) async {
     final solo = _solo;
     if (solo == null || _jam != delegate) return;
+    _updateListenBrainz(playing: false);
+    listenBrainzCoordinator?.endSession();
     _loadGeneration++;
     _loadedTrackId = _loadingTrackId = null;
     _jamEntryId = _jamStartedEntry = _jamCompletedEntry = null;
@@ -455,6 +462,10 @@ class MusiiAudioHandler extends BaseAudioHandler
       } else if (state.processingState == ProcessingState.buffering) {
         jam?.playbackBuffering();
       }
+      _updateListenBrainz(
+        playing:
+            state.playing && state.processingState == ProcessingState.ready,
+      );
       _broadcastPlaybackState();
       _emitSnapshot(
         _snapshot.copyWith(
@@ -481,6 +492,12 @@ class MusiiAudioHandler extends BaseAudioHandler
           detectReplay: _jam == null,
         );
       }
+      _updateListenBrainz(
+        playing:
+            _player.playing &&
+            _player.processingState == ProcessingState.ready &&
+            _jam?.locallySuspended != true,
+      );
       _emitSnapshot(_snapshot.copyWith(position: pos));
     });
 
@@ -492,6 +509,17 @@ class MusiiAudioHandler extends BaseAudioHandler
         _emitSnapshot(_snapshot.copyWith(duration: dur));
       }
     });
+  }
+
+  void _updateListenBrainz({required bool playing}) {
+    final track = _snapshot.currentTrack;
+    if (track != null) {
+      listenBrainzCoordinator?.update(
+        track,
+        playing: playing,
+        duration: _player.duration,
+      );
+    }
   }
 
   void _emitSnapshot(PlayerStateSnapshot snapshot) {
@@ -506,18 +534,23 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _onTrackCompleted() async {
-    if (_jam != null) {
-      if (_jamEntryId == _jamStartedEntry &&
-          _jamEntryId != _jamCompletedEntry) {
-        _jamCompletedEntry = _jamEntryId;
-        _lastFmCoordinator?.onTrackCompleted();
-        await _recordJamPosition(completed: true);
+    final inJam = _jam != null;
+    if (inJam) {
+      if (_jamEntryId == null ||
+          _jamEntryId != _jamStartedEntry ||
+          _jamEntryId == _jamCompletedEntry) {
+        return;
       }
-      return;
+      _jamCompletedEntry = _jamEntryId;
     }
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
     if (current != null) {
+      listenBrainzCoordinator?.complete(
+        current,
+        duration: _player.duration,
+        position: _player.position,
+      );
       _lastFmCoordinator?.onTrackCompleted();
       await _recentlyPlayedRepository.recordPlayback(
         current.id,
@@ -525,7 +558,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         true,
       );
     }
-    if (generation != _loadGeneration) return;
+    if (inJam || generation != _loadGeneration) return;
 
     if (_repeatMode == AudioRepeatMode.one) {
       await seek(Duration.zero);
@@ -627,6 +660,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     bool Function()? stillCurrent,
     Future<YouTubeAudioStream?>? prefetched,
   }) async {
+    _updateListenBrainz(playing: false);
+    if (!retryingStream) {
+      listenBrainzCoordinator?.endSession();
+    }
     final videoId = targetTrack.youtubeVideoId;
     _cacheRepository.setCurrentlyPlayingTrackId(
       targetTrack.driveFileId == null ? null : targetTrack.id,
@@ -840,6 +877,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void _publishLoadFailure([String? message]) {
+    _updateListenBrainz(playing: false);
     _loadingTrackId = null;
     _loadedTrackId = null;
     _cacheRepository.setCurrentlyPlayingTrackId(null);
@@ -960,6 +998,8 @@ class MusiiAudioHandler extends BaseAudioHandler
       jam.suspendLocally();
       return;
     }
+    _updateListenBrainz(playing: false);
+    listenBrainzCoordinator?.endSession();
     final stoppedGeneration = ++_loadGeneration;
     _loadedTrackId = null;
     _loadingTrackId = null;
@@ -984,7 +1024,18 @@ class MusiiAudioHandler extends BaseAudioHandler
       jam.intent(JamAction.seek, position: position);
       return;
     }
+    final restartsTrack =
+        _player.position > const Duration(seconds: 10) &&
+        position < const Duration(seconds: 2);
+    final generation = _loadGeneration;
     await _player.seek(position);
+    if (restartsTrack && generation == _loadGeneration) {
+      listenBrainzCoordinator?.endSession();
+      _updateListenBrainz(
+        playing:
+            _player.playing && _player.processingState == ProcessingState.ready,
+      );
+    }
     _lastFmCoordinator?.onPositionUpdated(position, _player.duration);
     _broadcastPlaybackState();
   }

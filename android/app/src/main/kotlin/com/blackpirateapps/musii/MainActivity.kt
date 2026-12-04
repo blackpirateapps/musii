@@ -14,6 +14,9 @@ class MainActivity : AudioServiceActivity() {
         if (!flutterEngine.plugins.has(YouTubeMusicPlugin::class.java)) {
             flutterEngine.plugins.add(YouTubeMusicPlugin())
         }
+        if (!flutterEngine.plugins.has(AppUpdatePlugin::class.java)) {
+            flutterEngine.plugins.add(AppUpdatePlugin())
+        }
 
         pendingJamInvite = jamInvite(intent)
         jamChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.blackpirateapps.musii/jam")

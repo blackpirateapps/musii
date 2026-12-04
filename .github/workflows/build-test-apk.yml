@@ -1,0 +1,63 @@
+name: Build Musii Test APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+          cache: true
+          cache-key: "flutter-:os:-:channel:-:version:-:arch:-:hash:"
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run code generation (Drift & Mocks)
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Build test APK
+        env:
+          ORG_GRADLE_PROJECT_musiiTestApk: 'true'
+        run: flutter build apk --debug
+
+      - name: Verify the APK package name
+        shell: bash
+        run: |
+          apk="build/app/outputs/flutter-apk/app-debug.apk"
+          aapt2=$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -n 1)
+          package=$("$aapt2" dump packagename "$apk")
+          if [[ "$package" != "com.blackpirateapps.musii.test" ]]; then
+            echo "::error::Unexpected package name for the test APK: $package"
+            exit 1
+          fi
+          mv "$apk" build/app/outputs/flutter-apk/musii-test.apk
+
+      - name: Upload test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: musii-test-apk
+          path: build/app/outputs/flutter-apk/musii-test.apk
+          retention-days: 30
+          if-no-files-found: error

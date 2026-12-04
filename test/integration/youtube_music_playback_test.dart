@@ -15,6 +15,7 @@ import 'package:musii/core/storage/secure_credential_store.dart';
 import 'package:musii/features/cache/domain/entities/cache_entry.dart';
 import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/listenbrainz/data/listenbrainz_playback_coordinator.dart';
 import 'package:musii/features/playback/data/repositories/playback_repository_impl.dart';
 import 'package:musii/features/recently_played/data/repositories/recently_played_repository_impl.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
@@ -30,6 +31,8 @@ class _DriveCache extends Mock implements CacheRepository {}
 class _Recents extends Mock implements RecentlyPlayedRepository {}
 
 class _Connectivity extends Mock implements ConnectivityService {}
+
+class _ListenBrainz extends Mock implements ListenBrainzPlaybackCoordinator {}
 
 class _JamDelegate implements JamPlaybackDelegate {
   final actions = <JamAction>[];
@@ -493,11 +496,12 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final player = _Player();
+    final playerStates = StreamController<PlayerState>.broadcast(sync: true);
+    addTearDown(playerStates.close);
     when(() => player.errorStream).thenAnswer((_) => const Stream.empty());
     when(() => player.playbackEventStream)
         .thenAnswer((_) => const Stream.empty());
-    when(() => player.playerStateStream)
-        .thenAnswer((_) => const Stream.empty());
+    when(() => player.playerStateStream).thenAnswer((_) => playerStates.stream);
     when(() => player.positionStream).thenAnswer((_) => const Stream.empty());
     when(() => player.durationStream).thenAnswer((_) => const Stream.empty());
     when(() => player.pause()).thenAnswer((_) async {});
@@ -519,9 +523,20 @@ void main() {
     ).thenAnswer((_) async => const Duration(seconds: 23));
     final connectivity = _Connectivity();
     when(() => connectivity.isWifiConnected()).thenAnswer((_) async => false);
+    final recents = _Recents();
+    when(
+      () => recents.recordPlayback(
+        jamTrack.id,
+        soloPosition.inMilliseconds,
+        true,
+      ),
+    ).thenAnswer((_) async {});
+    final listenBrainz = _ListenBrainz();
+    registerFallbackValue(jamTrack);
     final handler = MusiiAudioHandler(
       cacheRepository: _DriveCache(),
-      recentlyPlayedRepository: _Recents(),
+      recentlyPlayedRepository: recents,
+      listenBrainzCoordinator: listenBrainz,
       database: database,
       connectivityService: connectivity,
       youtubeMusic: client,
@@ -569,6 +584,22 @@ void main() {
     expect(delegate.actions, [JamAction.seek]);
     verify(() => player.seek(roomPosition)).called(1);
     verify(() => player.play()).called(1);
+    playerStates.add(PlayerState(true, ProcessingState.ready));
+    playerStates.add(PlayerState(true, ProcessingState.completed));
+    playerStates.add(PlayerState(false, ProcessingState.completed));
+    verify(
+      () => listenBrainz.complete(
+        any(
+          that: isA<Track>().having(
+            (track) => track.id,
+            'track ID',
+            jamTrack.id,
+          ),
+        ),
+        duration: const Duration(seconds: 23),
+        position: soloPosition,
+      ),
+    ).called(1);
 
     final saved = await database.select(database.playbackStates).getSingle();
     expect(saved.currentTrackId, solo.id);

@@ -28,6 +28,8 @@ val jamAppLinkHost = (project.findProperty("dart-defines") as? String)
         (it.path.isNullOrEmpty() || it.path == "/") }
     ?.host ?: "musii-jam.invalid"
 
+val buildTestApk = providers.gradleProperty("musiiTestApk").orNull == "true"
+
 android {
     namespace = "com.blackpirateapps.musii"
     compileSdk = flutter.compileSdkVersion
@@ -42,6 +44,7 @@ android {
     defaultConfig {
         applicationId = "com.blackpirateapps.musii"
         manifestPlaceholders["jamAppLinkHost"] = jamAppLinkHost
+        manifestPlaceholders["appLabel"] = "Musii"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -63,6 +66,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (buildTestApk) {
+                applicationIdSuffix = ".test"
+                manifestPlaceholders["appLabel"] = "Musii Test"
+            }
+        }
+
         release {
             signingConfig = if (hasKeystore) {
                 signingConfigs.getByName("release")

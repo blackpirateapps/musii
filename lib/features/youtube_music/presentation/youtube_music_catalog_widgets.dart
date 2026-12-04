@@ -8,10 +8,11 @@ import '../../favorites/domain/album_favorite.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
 import '../../library/presentation/widgets/album_detail_view.dart';
+import '../../library/presentation/widgets/artist_collection_grid.dart';
+import '../../library/presentation/widgets/artist_detail_view.dart';
 import '../../library/presentation/widgets/empty_state.dart';
 import '../../library/presentation/widgets/home_artwork_card.dart';
 import '../../library/presentation/widgets/home_sections.dart';
-import '../../library/presentation/widgets/section_header.dart';
 import '../../library/presentation/widgets/song_row.dart';
 import '../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../data/youtube_music_repository.dart';
@@ -222,6 +223,8 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
   String? _nextPage;
   String? _error;
   bool _loading = false;
+  bool _showAllArtistSongs = false;
+  int _artistPlayRequest = 0;
 
   @override
   void initState() {
@@ -351,6 +354,146 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     );
   }
 
+  bool get _artistAccountIsCurrent {
+    final account = widget.account;
+    return account == null ||
+        identical(ref.read(activeYouTubeMusicAccountProvider), account);
+  }
+
+  Future<void> _playArtistTracks(
+    List<Track> tracks,
+    int index, {
+    bool shuffle = false,
+  }) async {
+    final request = ++_artistPlayRequest;
+    try {
+      await ref.read(youtubeMusicRepositoryProvider).saveTracks(tracks);
+      if (!mounted ||
+          request != _artistPlayRequest ||
+          !_artistAccountIsCurrent) {
+        return;
+      }
+      final playback = ref.read(playbackRepositoryProvider);
+      if (shuffle) {
+        await playback.playCollection(tracks, startIndex: index, shuffle: true);
+      } else {
+        await playback.playTrack(
+          tracks[index],
+          queue: tracks,
+          queueIndex: index,
+        );
+      }
+    } catch (error) {
+      if (mounted && request == _artistPlayRequest && _artistAccountIsCurrent) {
+        await showArtistError(context, youtubeMusicErrorMessage(error));
+      }
+    }
+  }
+
+  Future<void> _artistTrackOptions(
+    BuildContext origin,
+    List<Track> tracks,
+    int index,
+  ) async {
+    final track = tracks[index];
+    try {
+      await ref.read(youtubeMusicRepositoryProvider).saveTracks([track]);
+      if (!mounted || !origin.mounted || !_artistAccountIsCurrent) return;
+      await showTrackActionSheet(
+        context: origin,
+        track: track,
+        ref: ref,
+        trackContext: TrackActionContext.search,
+        onPlay: () => _playArtistTracks(tracks, index),
+      );
+    } catch (error) {
+      if (origin.mounted && mounted && _artistAccountIsCurrent) {
+        await showArtistError(origin, youtubeMusicErrorMessage(error));
+      }
+    }
+  }
+
+  Widget _buildArtist() {
+    final collection = widget.collection;
+    final queue = {
+      for (final section in _sections)
+        for (final track in section.tracks) track.id: track,
+    }.values.toList();
+    final firstSongSection = _sections.indexWhere(
+      (section) => section.tracks.isNotEmpty,
+    );
+    return ArtistDetailView(
+      name: collection.title,
+      artworkUrl: collection.artworkUrl,
+      summary: collection.subtitle,
+      sourceUrl: Uri.https(
+        'music.youtube.com',
+        '/browse/${collection.browseId}',
+      ),
+      onPlay: queue.isEmpty ? null : () => _playArtistTracks(queue, 0),
+      onShuffle: queue.isEmpty
+          ? null
+          : () => _playArtistTracks(queue, 0, shuffle: true),
+      slivers: [
+        for (final (index, section) in _sections.indexed)
+          ..._artistSection(section, primarySongs: index == firstSongSection),
+        SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
+      ],
+    );
+  }
+
+  List<Widget> _artistSection(
+    YouTubeMusicSection section, {
+    required bool primarySongs,
+  }) {
+    final tracks = section.tracks;
+    final collections = section.collections;
+    final preview =
+        primarySongs &&
+        !_showAllArtistSongs &&
+        tracks.length > artistSongPreviewCount;
+    final title = section.title.trim();
+    final showTopSongs =
+        primarySongs && (title.isEmpty || title.toLowerCase() == 'songs');
+    return [
+      if (title.isNotEmpty || showTopSongs)
+        SliverToBoxAdapter(
+          child: HomeSectionHeader(
+            title: showTopSongs ? 'Top Songs' : title,
+            minimumActionSize: const Size.square(44),
+            onSeeAll: preview
+                ? () => setState(() => _showAllArtistSongs = true)
+                : null,
+          ),
+        ),
+      if (tracks.isNotEmpty)
+        ArtistTrackSliver(
+          tracks: tracks,
+          limit: preview ? artistSongPreviewCount : null,
+          onPlay: (index) => _playArtistTracks(tracks, index),
+          onMore: (context, index) =>
+              _artistTrackOptions(context, tracks, index),
+        ),
+      if (collections.isNotEmpty)
+        ArtistCollectionGrid(
+          itemCount: collections.length,
+          itemBuilder: (context, index) {
+            final item = collections[index];
+            return ArtistCollectionCard(
+              title: item.title,
+              subtitle: item.subtitle,
+              artworkUrl: item.artworkUrl,
+              onTap: () => openYouTubeMusicCollection(
+                context,
+                item,
+                account: widget.account,
+              ),
+            );
+          },
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = widget.account;
@@ -377,7 +520,9 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
       }
       return _buildAlbum(context);
     }
-    final artist = collection.category == YouTubeMusicCategory.artists;
+    if (collection.category == YouTubeMusicCategory.artists) {
+      return _buildArtist();
+    }
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         middle: Text(collection.title, overflow: TextOverflow.ellipsis),
@@ -395,7 +540,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                         artworkUrl: collection.artworkUrl,
                         title: collection.title,
                         size: 164,
-                        borderRadius: artist ? 82 : AppRadii.card,
+                        borderRadius: AppRadii.card,
                       ),
                       const SizedBox(height: AppSpacing.sm),
                       Text(
@@ -411,25 +556,10 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                   ),
                 ),
               ),
-            if (artist)
-              for (final section in _sections) ...[
-                if (section.title.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: SectionHeader(title: section.title),
-                  ),
-                if (section.tracks.isNotEmpty)
-                  YouTubeMusicTrackSliver(tracks: section.tracks),
-                if (section.collections.isNotEmpty)
-                  YouTubeMusicCollectionSliver(
-                    collections: section.collections,
-                    account: account,
-                  ),
-              ]
-            else
-              YouTubeMusicTrackSliver(
-                tracks: [for (final section in _sections) ...section.tracks],
-                showPlayButton: true,
-              ),
+            YouTubeMusicTrackSliver(
+              tracks: [for (final section in _sections) ...section.tracks],
+              showPlayButton: true,
+            ),
             SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
           ],

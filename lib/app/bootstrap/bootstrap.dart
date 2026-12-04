@@ -9,6 +9,7 @@ import '../../core/logging/app_logger.dart';
 import '../../core/services/notification_permission_service.dart';
 import '../../features/jam/presentation/jam_providers.dart';
 import '../../features/last_fm/presentation/providers/last_fm_providers.dart';
+import '../../features/listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../features/playback/data/repositories/playback_repository_impl.dart';
 import '../app.dart';
 import 'providers.dart';
@@ -101,9 +102,13 @@ Future<void> bootstrap() async {
   audioHandler.lastFmCoordinator = rootContainer.read(
     lastFmPlaybackCoordinatorProvider,
   );
+  audioHandler.listenBrainzCoordinator = rootContainer.read(
+    listenBrainzPlaybackCoordinatorProvider,
+  );
 
-  // Start background Last.fm connectivity sync watcher
+  // Start background listening sync watchers.
   rootContainer.read(lastFmSyncServiceProvider);
+  rootContainer.read(listenBrainzRepositoryProvider).start();
 
   try {
     // 8. Log database connection

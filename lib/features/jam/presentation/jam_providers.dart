@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/bootstrap/providers.dart';
-import '../../last_fm/presentation/providers/last_fm_providers.dart';
+import '../../../core/storage/secure_credential_store.dart';
 import '../data/jam_controller.dart';
 import '../data/jam_transport.dart';
 import '../domain/jam_protocol.dart';

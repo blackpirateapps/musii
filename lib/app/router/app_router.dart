@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../bootstrap/providers.dart';
 import '../../core/constants/app_constants.dart';
+import '../../features/app_update/presentation/app_update_flow.dart';
 import '../../features/google_drive/presentation/pages/drive_connect_page.dart';
 import '../../features/google_drive/presentation/pages/drive_folder_picker_page.dart';
 import '../../features/library/presentation/pages/album_detail_page.dart';
@@ -181,6 +184,18 @@ class RootNavigationShell extends ConsumerStatefulWidget {
 }
 
 class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final updates = ref.read(appUpdateFlowProvider);
+      if (updates != null) {
+        unawaited(updates.check(context, automatic: true));
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasActiveTrack = ref.watch(

@@ -4,22 +4,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
-import 'package:musii/core/error/failures.dart';
 import 'package:musii/core/result/result.dart';
-import 'package:musii/features/last_fm/domain/entities/last_fm_account.dart';
-import 'package:musii/features/last_fm/domain/entities/scrobble_settings.dart';
-import 'package:musii/features/last_fm/domain/repositories/last_fm_repository.dart';
-import 'package:musii/features/last_fm/presentation/pages/last_fm_settings_page.dart';
-import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
+import 'package:musii/features/listenbrainz/data/listenbrainz_api.dart';
+import 'package:musii/features/listenbrainz/data/listenbrainz_repository.dart';
+import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.dart';
+import 'package:musii/features/listenbrainz/presentation/listenbrainz_settings_page.dart';
 import 'package:musii/features/playlists/domain/entities/playlist.dart';
 import 'package:musii/features/playlists/domain/repositories/playlist_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
 
-class _LastFm extends Mock implements LastFmRepository {}
+class _ListenBrainz extends Mock implements ListenBrainzApi {}
 
 class _Playlists extends Mock implements PlaylistRepository {}
 
@@ -34,10 +32,21 @@ const _track = Track(
   artistName: 'Jimmy Fontanez',
   albumName: 'YouTube Audio Library',
 );
-const _account = LastFmAccount(username: 'listener', profileUrl: '');
+const _account = (username: 'listener', needsReconnect: false);
+const _query = (
+  type: ListenBrainzItemType.track,
+  title: 'Floaters',
+  artist: 'Jimmy Fontanez',
+  release: 'YouTube Audio Library',
+);
+const _stats = (
+  mbid: '8f3471b5-7e6a-48da-86a9-c1c07a0f47ae',
+  listens: 12,
+  listeners: 3,
+);
 
 void main() {
-  late _LastFm lastFm;
+  late _ListenBrainz listenBrainz;
   late _Playlists playlists;
   late _Catalog catalog;
   final playlist = Playlist(
@@ -49,22 +58,16 @@ void main() {
   );
 
   setUp(() {
-    lastFm = _LastFm();
+    listenBrainz = _ListenBrainz();
     playlists = _Playlists();
     catalog = _Catalog();
-    when(() => lastFm.getApiKey()).thenAnswer((_) async => null);
-    when(
-      () => lastFm.getTrackScrobbleCount(
-        username: 'listener',
-        artist: 'Jimmy Fontanez',
-        title: 'Floaters',
-      ),
-    ).thenAnswer((_) async => const Success(12));
+    when(() => listenBrainz.getStats(_query)).thenAnswer((_) async => _stats);
   });
 
   Future<void> openMenu(
     WidgetTester tester, {
-    LastFmAccount? account = _account,
+    ListenBrainzAccount? account = _account,
+    TrackActionContext actionContext = TrackActionContext.nowPlaying,
     YouTubeMusicClient client = const YouTubeMusicClient(),
   }) async {
     await tester.binding.setSurfaceSize(const Size(400, 840));
@@ -74,13 +77,11 @@ void main() {
         overrides: [
           youtubeMusicClientProvider.overrideWithValue(client),
           youtubeMusicRepositoryProvider.overrideWithValue(catalog),
-          lastFmRepositoryProvider.overrideWithValue(lastFm),
-          lastFmAccountProvider.overrideWith((_) => Stream.value(account)),
-          isAlbumFavoriteProvider.overrideWith((_, _) => Stream.value(false)),
-          lastFmSettingsProvider.overrideWith(
-            (_) => Stream.value(const ScrobbleSettings()),
+          listenBrainzApiProvider.overrideWithValue(listenBrainz),
+          listenBrainzAccountProvider.overrideWith(
+            (_) => Stream.value(account),
           ),
-          lastFmPendingScrobblesProvider.overrideWith((_) => Stream.value([])),
+          isAlbumFavoriteProvider.overrideWith((_, _) => Stream.value(false)),
           playlistsProvider.overrideWith((_) => Stream.value([playlist])),
           playlistTracksProvider('night').overrideWith((_) => Stream.value([])),
           playlistRepositoryProvider.overrideWithValue(playlists),
@@ -96,7 +97,7 @@ void main() {
                     context: context,
                     track: _track,
                     ref: ref,
-                    trackContext: TrackActionContext.nowPlaying,
+                    trackContext: actionContext,
                   ),
                   child: const Text('Track actions'),
                 ),
@@ -110,51 +111,34 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('summary uses the connected account and the selected track', (
+  testWidgets('Now Playing shows ListenBrainz stats for the selected track', (
     tester,
   ) async {
     await openMenu(tester);
     expect(find.text('YouTube Music'), findsOneWidget);
-    expect(find.text('12 scrobbles'), findsOneWidget);
+    expect(find.text('12 global listens'), findsOneWidget);
     expect(find.text('Favorited'), findsOneWidget);
     expect(find.text('Connect'), findsNothing);
-    verify(
-      () => lastFm.getTrackScrobbleCount(
-        username: 'listener',
-        artist: 'Jimmy Fontanez',
-        title: 'Floaters',
-      ),
-    ).called(1);
+    verify(() => listenBrainz.getStats(_query)).called(1);
   });
 
-  testWidgets('Connect opens existing Last.fm settings', (tester) async {
-    await openMenu(tester, account: null);
-    await tester.tap(find.text('Connect'));
-    await tester.pumpAndSettle();
-    expect(find.byType(LastFmSettingsPage), findsOneWidget);
-    verifyNever(
-      () => lastFm.getTrackScrobbleCount(
-        username: any(named: 'username'),
-        artist: any(named: 'artist'),
-        title: any(named: 'title'),
-      ),
-    );
-  });
-
-  testWidgets('scrobbling-only keys can open the account track history', (
+  testWidgets('Connect opens ListenBrainz settings from an album track', (
     tester,
   ) async {
-    when(
-      () => lastFm.getTrackScrobbleCount(
-        username: 'listener',
-        artist: 'Jimmy Fontanez',
-        title: 'Floaters',
-      ),
-    ).thenAnswer(
-      (_) async => const Failure(
-        LastFmApiFailure('Last.fm Pro required', errorCode: 33),
-      ),
+    await openMenu(
+      tester,
+      account: null,
+      actionContext: TrackActionContext.album,
     );
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ListenBrainzSettingsPage), findsOneWidget);
+    verifyNever(() => listenBrainz.getStats(_query));
+  });
+
+  testWidgets('the ListenBrainz row opens the matched track or its search', (
+    tester,
+  ) async {
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
     final messenger = tester.binding.defaultBinaryMessenger;
     final opened = <String>[];
@@ -166,35 +150,35 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
     await openMenu(tester);
-    expect(find.text('API key needs Pro'), findsOneWidget);
-    expect(find.text('Connect'), findsNothing);
-    await tester.tap(find.text('View on Last.fm'));
+    await tester.tap(find.text('ListenBrainz'));
     await tester.pumpAndSettle();
-    expect(opened, [
-      'https://www.last.fm/user/listener/library/music/Jimmy%20Fontanez/_/Floaters',
-    ]);
+    await tester.pumpWidget(const SizedBox());
+    await openMenu(tester, account: null);
+    await tester.tap(find.text('ListenBrainz'));
+    await tester.pumpAndSettle();
+    expect(opened.first, 'https://listenbrainz.org/track/${_stats.mbid}/');
+    final search = Uri.parse(opened.last);
+    expect(search.host, 'listenbrainz.org');
+    expect(search.path, '/search/');
+    expect(search.queryParameters, {
+      'search_term': 'Floaters Jimmy Fontanez',
+      'search_type': 'track',
+    });
   });
 
-  testWidgets('a temporary Last.fm read failure can be retried', (
+  testWidgets('a temporary ListenBrainz lookup failure can be retried', (
     tester,
   ) async {
     var attempts = 0;
-    when(
-      () => lastFm.getTrackScrobbleCount(
-        username: 'listener',
-        artist: 'Jimmy Fontanez',
-        title: 'Floaters',
-      ),
-    ).thenAnswer(
-      (_) async => ++attempts == 1
-          ? const Failure(LastFmNetworkFailure('Timed out'))
-          : const Success(12),
-    );
+    when(() => listenBrainz.getStats(_query)).thenAnswer((_) async {
+      if (++attempts == 1) throw const ListenBrainzApiFailure(503);
+      return _stats;
+    });
 
     await openMenu(tester);
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
-    expect(find.text('12 scrobbles'), findsOneWidget);
+    expect(find.text('12 global listens'), findsOneWidget);
     expect(attempts, 2);
   });
 
@@ -272,6 +256,8 @@ void main() {
           (_) async => (tracks: <Track>[], nextPage: null, header: null),
         );
       } else {
+        when(() => listenBrainz.getStats(listenBrainzArtistQuery(title)))
+            .thenAnswer((_) async => null);
         when(() => catalog.browseCollection(id)).thenAnswer(
           (_) async => (sections: <YouTubeMusicSection>[], nextPage: null),
         );

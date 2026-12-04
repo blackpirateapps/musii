@@ -80,37 +80,11 @@ class _TrackHeader extends StatelessWidget {
   }
 }
 
-class _LastFmRow extends ConsumerWidget {
-  const _LastFmRow({required this.track, required this.onConnect});
+class _ListenBrainzRow extends ConsumerWidget {
+  const _ListenBrainzRow({required this.track, required this.onConnect});
 
   final Track track;
   final VoidCallback onConnect;
-
-  Future<void> _openTrackHistory(
-    BuildContext context,
-    String username,
-    String artist,
-    String title,
-  ) async {
-    final opened = await const DefaultUrlLauncherService().launch(
-      Uri(
-        scheme: 'https',
-        host: 'www.last.fm',
-        pathSegments: [
-          'user',
-          username,
-          'library',
-          'music',
-          artist,
-          '_',
-          title,
-        ],
-      ),
-    );
-    if (!opened && context.mounted) {
-      await _showError(context, 'Could Not Open Last.fm', 'Try again.');
-    }
-  }
 
   Widget _action(String label, VoidCallback onPressed) => CupertinoButton(
     padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -129,68 +103,33 @@ class _LastFmRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final account = ref.watch(lastFmAccountProvider);
-    final artist = track.artistName?.trim();
-    final title = track.title.trim();
-    final status = account.when(
-      loading: () => const Text('Loading…'),
-      error: (_, _) =>
-          _action('Retry', () => ref.invalidate(lastFmAccountProvider)),
-      data: (account) {
-        if (account == null || !account.isConnected) {
-          return _action(
-            account?.requiresReauth == true ? 'Reconnect' : 'Connect',
-            onConnect,
-          );
-        }
-        if (artist == null || artist.isEmpty || title.isEmpty) {
-          return const Text('Unavailable');
-        }
-        final provider = lastFmTrackScrobbleCountProvider((
-          username: account.username,
-          artist: artist,
-          title: title,
-        ));
-        return ref
-            .watch(provider)
-            .when(
-              loading: () => const Text('Loading…'),
-              error: (error, _) {
-                if (error is LastFmNetworkFailure ||
-                    error is LastFmRateLimitFailure) {
-                  return _action('Retry', () => ref.invalidate(provider));
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (error case LastFmApiFailure(errorCode: 33))
-                      const Padding(
-                        padding: EdgeInsets.only(top: 5, right: 6),
-                        child: Text(
-                          'API key needs Pro',
-                          textAlign: TextAlign.end,
-                          style: TextStyle(color: _secondary, fontSize: 12),
-                        ),
-                      ),
-                    _action(
-                      'View on Last.fm',
-                      () => _openTrackHistory(
-                        context,
-                        account.username,
-                        artist,
-                        title,
-                      ),
-                    ),
-                  ],
-                );
-              },
-              data: (count) => Text(
-                '${NumberFormat.decimalPattern().format(count)} ${count == 1 ? 'scrobble' : 'scrobbles'}',
-                textAlign: TextAlign.end,
-              ),
-            );
-      },
+    final account = ref.watch(listenBrainzAccountProvider);
+    final query = (
+      type: ListenBrainzItemType.track,
+      title: track.title,
+      artist: track.artistName,
+      release: track.albumName,
     );
+    final provider = listenBrainzStatsProvider(query);
+    final connected = account.value?.needsReconnect == false;
+    final stats = connected ? ref.watch(provider) : null;
+    final status = switch ((account, stats)) {
+      (AsyncLoading(), _) || (_, AsyncLoading()) => const Text('Loading…'),
+      (AsyncError(), _) => _action(
+        'Retry',
+        () => ref.invalidate(listenBrainzAccountProvider),
+      ),
+      (_, AsyncError()) => _action('Retry', () => ref.invalidate(provider)),
+      (_, AsyncData(value: final data)) when data?.listens != null => Text(
+        '${NumberFormat.decimalPattern().format(data!.listens)} global listens',
+        textAlign: TextAlign.end,
+      ),
+      (_, AsyncData()) => const Text('Unavailable', textAlign: TextAlign.end),
+      _ => _action(
+        account.value?.needsReconnect == true ? 'Reconnect' : 'Connect',
+        onConnect,
+      ),
+    };
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 2),
       constraints: const BoxConstraints(minHeight: 31),
@@ -202,15 +141,38 @@ class _LastFmRow extends ConsumerWidget {
       ),
       child: Row(
         children: [
-          Image.asset(
-            'assets/brands/last_fm.png',
-            width: 20,
-            height: 20,
-            color: _accent,
-          ),
-          const SizedBox(width: 9),
-          const Expanded(
-            child: Text('Last.fm', style: TextStyle(color: _secondary)),
+          Expanded(
+            child: CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(44, 36),
+              onPressed: () => openListenBrainzItem(
+                context,
+                query,
+                mbid: stats?.value?.mbid,
+              ),
+              child: Semantics(
+                label: 'View on ListenBrainz',
+                excludeSemantics: true,
+                child: const Row(
+                  children: [
+                    Icon(CupertinoIcons.headphones, color: _accent, size: 20),
+                    SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        'ListenBrainz',
+                        style: TextStyle(color: _secondary),
+                      ),
+                    ),
+                    SizedBox(width: 4),
+                    Icon(
+                      CupertinoIcons.arrow_up_right_square,
+                      color: _secondary,
+                      size: 12,
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
           Expanded(
             child: Align(alignment: Alignment.centerRight, child: status),

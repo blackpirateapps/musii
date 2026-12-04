@@ -22,6 +22,7 @@ import 'package:musii/features/library/domain/entities/sync_progress.dart';
 import 'package:musii/features/library/presentation/pages/artist_detail_page.dart';
 import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
+import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.dart';
 import 'package:musii/features/metadata/domain/entities/parsed_audio_metadata.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playlists/data/repositories/playlist_repository_impl.dart';
@@ -282,6 +283,9 @@ void main() {
               ),
             ),
           ),
+          artistPlaylistsProvider(artist.id)
+              .overrideWith((_) => Stream.value([])),
+          listenBrainzStatsProvider.overrideWith((_, _) async => null),
           playerStateProvider.overrideWith(
             (ref) => Stream.value(const PlayerStateSnapshot()),
           ),
@@ -290,13 +294,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('7 songs'), findsOneWidget);
-    expect(find.byType(SongRow), findsNWidgets(7));
+    expect(find.text('7 songs · 0 albums'), findsOneWidget);
+    expect(find.byType(SongRow), findsNWidgets(3));
     expect(
       find.bySemanticsLabel('More options for Guest Track 1'),
       findsOneWidget,
     );
-    expect(find.text('See All'), findsNothing);
+    await tester.tap(find.text('See All'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SongRow), findsNWidgets(7));
     expect(find.text('Guest Track 6'), findsOneWidget);
     expect(find.text('Guest Track 7'), findsOneWidget);
   });

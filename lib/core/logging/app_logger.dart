@@ -10,7 +10,8 @@ enum LogCategory {
   cache('Cache'),
   playback('Playback'),
   ui('UI'),
-  lastFm('LastFm');
+  lastFm('LastFm'),
+  listenBrainz('ListenBrainz');
 
   final String label;
   const LogCategory(this.label);

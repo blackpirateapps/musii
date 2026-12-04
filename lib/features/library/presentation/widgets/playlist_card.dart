@@ -8,8 +8,14 @@ import 'album_artwork.dart';
 class PlaylistCard extends ConsumerWidget {
   final Playlist playlist;
   final VoidCallback onTap;
+  final double artworkAspectRatio;
 
-  const PlaylistCard({super.key, required this.playlist, required this.onTap});
+  const PlaylistCard({
+    super.key,
+    required this.playlist,
+    required this.onTap,
+    this.artworkAspectRatio = 1,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -123,7 +129,7 @@ class PlaylistCard extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          AspectRatio(aspectRatio: 1.0, child: artworkWidget),
+          AspectRatio(aspectRatio: artworkAspectRatio, child: artworkWidget),
           const SizedBox(height: 12),
           Text(
             playlist.name,
@@ -139,6 +145,8 @@ class PlaylistCard extends ConsumerWidget {
           const SizedBox(height: 4),
           Text(
             '${playlist.trackCount} ${playlist.trackCount == 1 ? 'song' : 'songs'}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w400,

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:rxdart/rxdart.dart';
 
 import '../../../../core/constants/app_constants.dart';
@@ -564,28 +565,51 @@ class MusicLibraryRepositoryImpl implements MusicLibraryRepository {
       _database.artists,
     )..where((tbl) => tbl.id.equals(artistId))).watchSingleOrNull();
 
+    final albums = _database.albums;
+    final tracks = _database.tracks;
+    final history = _database.recentlyPlayed;
+    final guestTracks = _database.selectOnly(tracks)
+      ..addColumns([tracks.id])
+      ..where(
+        tracks.artistId.equals(artistId) & tracks.albumId.equalsExp(albums.id),
+      );
     final albumsStream =
-        (_database.select(_database.albums)
-              ..where((tbl) => tbl.artistId.equals(artistId))
-              ..orderBy([(tbl) => OrderingTerm.asc(tbl.normalizedTitle)]))
-            .watch();
-
+        (_database.select(albums)
+              ..where(
+                (row) =>
+                    row.artistId.equals(artistId) | existsQuery(guestTracks),
+              )
+              ..orderBy([(row) => OrderingTerm.asc(row.normalizedTitle)]))
+            .watch()
+            .distinct(listEquals);
     final tracksStream =
-        (_database.select(_database.tracks)
-              ..where((tbl) => tbl.artistId.equals(artistId))
-              ..orderBy([(tbl) => OrderingTerm.asc(tbl.normalizedTitle)]))
+        (_database.select(tracks).join([
+                leftOuterJoin(
+                  history,
+                  history.trackId.equalsExp(tracks.id),
+                  useColumns: false,
+                ),
+              ])
+              ..where(tracks.artistId.equals(artistId))
+              ..groupBy([tracks.id])
+              ..orderBy([
+                OrderingTerm.desc(history.id.count()),
+                OrderingTerm.asc(tracks.normalizedTitle),
+                OrderingTerm.asc(tracks.id),
+              ]))
             .watch();
 
     return Rx.combineLatest3(artistStream, albumsStream, tracksStream, (
       artistData,
-      albums,
-      tracks,
+      releases,
+      topTracks,
     ) {
       if (artistData == null) return null;
+      final albums = releases.where((album) => album.artistId == artistId);
       var artistEntity = _mapDbArtistToEntity(artistData)
-          .copyWith(trackCount: tracks.length, albumCount: albums.length);
-      if (artistEntity.artworkPath == null && albums.isNotEmpty) {
-        final albumArt = albums
+          .copyWith(trackCount: topTracks.length, albumCount: albums.length);
+      if (artistEntity.artworkPath == null) {
+        final albumArt = releases
             .map(
               (a) =>
                   a.artworkPath ?? _resolveArtworkPath(a.title, a.artistName),
@@ -599,7 +623,13 @@ class MusicLibraryRepositoryImpl implements MusicLibraryRepository {
       return ArtistWithAlbums(
         artist: artistEntity,
         albums: albums.map(_mapDbAlbumToEntity).toList(),
-        topTracks: tracks.map(_mapDbTrackToEntity).toList(),
+        appearances: releases
+            .where((album) => album.artistId != artistId)
+            .map(_mapDbAlbumToEntity)
+            .toList(),
+        topTracks: topTracks
+            .map((row) => _mapDbTrackToEntity(row.readTable(tracks)))
+            .toList(),
       );
     });
   }

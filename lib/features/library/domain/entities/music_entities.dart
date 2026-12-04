@@ -260,11 +260,13 @@ class AlbumWithTracks {
 class ArtistWithAlbums {
   final Artist artist;
   final List<Album> albums;
+  final List<Album> appearances;
   final List<Track> topTracks;
 
   const ArtistWithAlbums({
     required this.artist,
     required this.albums,
+    this.appearances = const [],
     required this.topTracks,
   });
 }

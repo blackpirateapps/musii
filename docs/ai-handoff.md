@@ -1,10 +1,10 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.27.0
+> **Document Version**: 1.28.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
-> **Last Verified**: 2026-12-02 on the album details redesign for `codex/unified-home`
+> **Last Verified**: 2026-12-02 on the Android updater for `codex/android-updater`
 > **App Identifier**: `com.blackpirateapps.musii`  
-> **Verification**: See the [album details verification](#15-album-details-and-favourites) and the [previous Android APK workflow](https://github.com/blackpirateapps/musii/actions/runs/46470070536).
+> **Verification**: See [Android app updates](#16-android-app-updates) for the updater checks and device test procedure.
 
 ---
 
@@ -35,7 +35,7 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
    - `constants/app_constants.dart`: Design tokens (`AppRadii`, `AppSpacing`, `AppAudioConstants`, `AppGreeting`).
    - `filesystem/app_file_system.dart`: Centralized cache directory management, `.partial` file staging, and atomic commits.
    - `storage/secure_credential_store.dart`: Abstract `SecureCredentialStore` with hardware-backed Android Keystore (`FlutterSecureStorage`) and in-memory test store.
-   - `database/`: Drift SQLite setup with schema v14 and provider-scoped album favourites.
+   - `database/`: Drift SQLite setup with schema v15, provider-scoped album favourites, and ListenBrainz storage.
 2. **Domain (`lib/features/*/domain/`)**:
    - Pure Dart entities (`Track`, `Album`, `Artist`, `Genre`, `Playlist`, `CacheEntry`, `PlayerStateSnapshot`, `TrackLyrics`, `LyricLine`, `LyricWord`, `LyricSource`, `SyncProgress`, `SyncPhase`, `SyncCancellationToken`).
    - Repository interfaces declaring business contracts (`MusicLibraryRepository`, `GoogleDriveRepository`, `CacheRepository`, `PlaybackRepository`, `LyricsRepository`, `PlaylistRepository`, etc.).
@@ -68,6 +68,12 @@ The music library regressions cover Unicode identity repair on incremental sync,
 - An account instance scopes the mixes request. Authentication rejection replaces private content with reconnect controls. A network error keeps that account and any cached mixes and offers a retry. Drive OAuth and YouTube Music sign-in remain independent.
 - Home uses the existing greeting, account controls, artwork fallbacks, navigation shell, and MiniPlayer. The dark backdrop uses warm and cool gradients. Light mode uses the app's Cupertino palette. Live position ticks update the scrubber and mini-player progress independently of the Home feed.
 
+#### Artist detail
+
+- The [shared artist layout](../lib/features/library/presentation/widgets/artist_detail_view.dart) serves both the local artist route and YouTube Music. Play and Shuffle use the available queue. Track menus, source navigation, the mini-player, and the tab dock continue to use their existing app integrations.
+- The [local page](../lib/features/library/presentation/pages/artist_detail_page.dart) previews three songs ordered by Musii playback history, with title order breaking ties. See All opens the complete queue. Artist albums, guest releases, and playlists containing tracks by that artist update from the library.
+- [YouTube Music artist pages](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart) keep the provider’s sections and continuation controls. The header shows global ListenBrainz listens when the artist has an unambiguous MusicBrainz match and ListenBrainz returns a count.
+
 ### 2. Now Playing Experience (Visual Authority)
 
 Located in `lib/features/playback/presentation/pages/now_playing_page.dart`:
@@ -89,6 +95,11 @@ Located in `lib/features/playback/presentation/pages/now_playing_page.dart`:
   - Heart icon for instant favorites toggling.
   - Lyrics icon (`quote_bubble`) opening synchronized `LyricsSheet`.
   - Queue icon (`text_badge_plus`) opening the dynamic playback queue sheet.
+
+#### ListenBrainz history
+
+- The [playback coordinator](../lib/features/listenbrainz/data/listenbrainz_playback_coordinator.dart) counts elapsed playback and retains the last known track duration. When a stream finishes without a duration, the final media position supplies the track length for the eligibility check.
+- The [ListenBrainz repository](../lib/features/listenbrainz/data/listenbrainz_repository.dart) persists eligible listens before sending them. Failed requests retry with backoff, and connectivity events prompt an early retry.
 
 ### 3. Docked Mini-Player Integration
 Located in `lib/features/playback/presentation/widgets/mini_player.dart`:
@@ -321,6 +332,15 @@ For `eac7633`, live signed-out Home loaded songs and collections in India and th
 
 Static analysis reported zero issues and the full Flutter suite passed 404 tests. The migration test reopens SQLite and checks saved albums, removal, provider separation, duplicate writes and preservation of existing track favourites. The album widget test covers the controls and both heart states. A Java 17 compile and fixtures exercise the modern and legacy YouTube Music album headers. A live Android playback and account pass remains pending. [Migration test](../test/integration/database_migration_test.dart) · [Widget test](../test/widget/youtube_music_discovery_test.dart)
 
+### 16. Android app updates
+
+- Musii checks GitHub after the Android navigation shell renders on launch. **Settings → About → Check for Updates** also checks on demand and displays the version and build number from the installed package. A startup check only presents a dialog when a newer compatible release is available. [Startup](../lib/app/router/app_router.dart) · [Update flow](../lib/features/app_update/presentation/app_update_flow.dart)
+- The GitHub client reads the latest stable release, compares the `v<major>.<minor>.<patch>` tag to the installed version, and chooses an uploaded `app-<abi>-release.apk` in Android's ABI preference order. An empty release feed produces no update. Downloads require consent and can be cancelled. Musii checks the byte count and GitHub's SHA-256 digest when supplied before renaming the staged file. The verified APK can be reused from the private cache after an interrupted install. [GitHub client](../lib/features/app_update/data/github_app_updates.dart) · [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
+- After download, **Install** opens Android's package installer. If Android 8 or later requires permission, **Open Settings** opens Musii's **Allow from this source** screen. Musii rechecks permission when the user returns and opens the installer if granted. The native bridge verifies the APK's package, release version and increasing Android build number before sharing it through a scoped `FileProvider` URI. Android enforces signing compatibility and asks the user to confirm installation. [Android bridge](../android/app/src/main/kotlin/com/blackpirateapps/musii/AppUpdatePlugin.kt) · [Android install settings](https://developer.android.com/reference/android/provider/Settings#ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+- Publish the APKs to GitHub Releases under a new version tag with a higher Android build number and the same signing key used by installed copies. [Release workflow](release.md#5-build-and-publish-apks)
+
+The Flutter regressions exercise numeric version comparison, ABI selection, an empty release feed, invalid assets, download integrity, cache reuse, cancellation, and the install permission flow with a mock Android channel. To verify on a device, install an updater-enabled build signed with the release key and publish a newer signed release. Start with **Allow from this source** off. Verify denial and retry, grant permission and return to the installer, confirm the update, then relaunch and check the installed version in About. [Service test](../test/unit/github_app_updates_test.dart) · [Flow test](../test/widget/app_update_flow_test.dart)
+
 ---
 
 ## 4. Important Pitfalls, Caveats & Solutions
@@ -487,8 +507,10 @@ Manually dispatch **Build and Release Musii APKs** from **Actions** on the branc
 
 ## YouTube Music Jam
 
-Jam is enabled by the build-time `MUSII_JAM_BASE_URL`. The app-scoped controller in `lib/features/jam` owns membership, clock synchronization, and scheduled transitions. It shares the existing `MusiiAudioHandler` with app and Android media-session actions. The handler routes participant actions through the controller and applies scheduled player updates directly. Solo state is saved before entering and restored paused on exit. The room queue, anchors, and credentials stay outside Drift playback tables. Drift remains at schema v14. The selected YouTube track still uses the existing on-device catalog, local history, and stream refresh path.
+Jam is enabled by the build-time `MUSII_JAM_BASE_URL`. The app-scoped controller in `lib/features/jam` owns membership, clock synchronization, and scheduled transitions. It shares the existing `MusiiAudioHandler` with app and Android media-session actions. The handler routes participant actions through the controller and applies scheduled player updates directly. Solo state is saved before entering and restored paused on exit. The room queue, anchors, and credentials stay outside the Drift playback tables. Jam uses the existing on-device YouTube catalog and stream refresh path. Playback history, Last.fm, and ListenBrainz follow local playback. Entering or leaving a room ends the local ListenBrainz listening session, and room seeks keep the current entry’s session.
 
 The TypeScript Worker in `services/jam` commits room state and its next alarm together in a SQLite-backed Durable Object. It hosts the Vite browser client with simulated and visible YouTube playback. HTTP uses `/api/v1` and both clients negotiate `musii-jam.v1` with a one-use ticket. Host and guest credentials remain in Android secure storage or the browser tab's session storage. The host's raw invite is held for the current session. Room termination replaces stored state with a 24-hour terminal marker.
 
 Use the [Jam deployment and test instructions](../services/jam/README.md) for Cloudflare setup, APK signing associations, and the manual Android/browser role matrix. The existing GitHub Actions APK workflow accepts a per-build Jam URL and also reads the optional repository variable.
+
+The Cloudflare Worker is named `musii`. Its production builds use the `services/jam` directory of this repository. Cloudflare reported a successful production build from `39d947d`, and the maintainer confirmed testing Jam before requesting the merge. Device roles, timing, and APK signer verification were not specified. [Cloudflare build](https://dash.cloudflare.com/4e1b26ad4f18add60336ffa641f35c1f/workers/services/view/musii/production/builds/4ce133cf-3012-4853-b9d4-56dea72d4361)

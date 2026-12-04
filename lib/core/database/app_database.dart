@@ -49,13 +49,14 @@ extension TrackAudioVersion on TrackRow {
     LastFmAccounts,
     PendingScrobbles,
     ScrobbleHistory,
+    PendingListenBrainzListens,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 14;
+  int get schemaVersion => 15;
 
   @override
   MigrationStrategy get migration {
@@ -266,6 +267,9 @@ class AppDatabase extends _$AppDatabase {
         }
         if (from < 14) {
           await _createTableSafely(m, albumFavorites);
+        }
+        if (from < 15) {
+          await _createTableSafely(m, pendingListenBrainzListens);
         }
       },
       beforeOpen: (details) async {

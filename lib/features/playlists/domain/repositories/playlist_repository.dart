@@ -4,7 +4,10 @@ import '../../../library/domain/entities/music_entities.dart';
 import '../entities/playlist.dart';
 
 abstract class PlaylistRepository {
-  Stream<List<Playlist>> watchPlaylists({bool driveOnly = false});
+  Stream<List<Playlist>> watchPlaylists({
+    bool driveOnly = false,
+    String? artistId,
+  });
   Stream<List<Track>> watchPlaylistTracks(String playlistId);
   Stream<List<PlaylistEntry>> watchPlaylistEntries(String playlistId);
   Future<Result<void, AppFailure>> removePlaylistEntry(

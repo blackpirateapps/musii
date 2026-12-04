@@ -14851,6 +14851,339 @@ class ScrobbleHistoryCompanion extends UpdateCompanion<ScrobbleHistoryRow> {
   }
 }
 
+class $PendingListenBrainzListensTable extends PendingListenBrainzListens
+    with
+        TableInfo<
+          $PendingListenBrainzListensTable,
+          PendingListenBrainzListenRow
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PendingListenBrainzListensTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _usernameMeta = const VerificationMeta(
+    'username',
+  );
+  @override
+  late final GeneratedColumn<String> username = GeneratedColumn<String>(
+    'username',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _trackIdMeta = const VerificationMeta(
+    'trackId',
+  );
+  @override
+  late final GeneratedColumn<String> trackId = GeneratedColumn<String>(
+    'track_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _listenedAtMeta = const VerificationMeta(
+    'listenedAt',
+  );
+  @override
+  late final GeneratedColumn<int> listenedAt = GeneratedColumn<int>(
+    'listened_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    username,
+    trackId,
+    listenedAt,
+    payload,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pending_listen_brainz_listens';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PendingListenBrainzListenRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('username')) {
+      context.handle(
+        _usernameMeta,
+        username.isAcceptableOrUnknown(data['username']!, _usernameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_usernameMeta);
+    }
+    if (data.containsKey('track_id')) {
+      context.handle(
+        _trackIdMeta,
+        trackId.isAcceptableOrUnknown(data['track_id']!, _trackIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_trackIdMeta);
+    }
+    if (data.containsKey('listened_at')) {
+      context.handle(
+        _listenedAtMeta,
+        listenedAt.isAcceptableOrUnknown(data['listened_at']!, _listenedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_listenedAtMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {username, listenedAt, trackId};
+  @override
+  PendingListenBrainzListenRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PendingListenBrainzListenRow(
+      username: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}username'],
+      )!,
+      trackId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}track_id'],
+      )!,
+      listenedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}listened_at'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+    );
+  }
+
+  @override
+  $PendingListenBrainzListensTable createAlias(String alias) {
+    return $PendingListenBrainzListensTable(attachedDatabase, alias);
+  }
+}
+
+class PendingListenBrainzListenRow extends DataClass
+    implements Insertable<PendingListenBrainzListenRow> {
+  final String username;
+  final String trackId;
+  final int listenedAt;
+  final String payload;
+  const PendingListenBrainzListenRow({
+    required this.username,
+    required this.trackId,
+    required this.listenedAt,
+    required this.payload,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['username'] = Variable<String>(username);
+    map['track_id'] = Variable<String>(trackId);
+    map['listened_at'] = Variable<int>(listenedAt);
+    map['payload'] = Variable<String>(payload);
+    return map;
+  }
+
+  PendingListenBrainzListensCompanion toCompanion(bool nullToAbsent) {
+    return PendingListenBrainzListensCompanion(
+      username: Value(username),
+      trackId: Value(trackId),
+      listenedAt: Value(listenedAt),
+      payload: Value(payload),
+    );
+  }
+
+  factory PendingListenBrainzListenRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PendingListenBrainzListenRow(
+      username: serializer.fromJson<String>(json['username']),
+      trackId: serializer.fromJson<String>(json['trackId']),
+      listenedAt: serializer.fromJson<int>(json['listenedAt']),
+      payload: serializer.fromJson<String>(json['payload']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'username': serializer.toJson<String>(username),
+      'trackId': serializer.toJson<String>(trackId),
+      'listenedAt': serializer.toJson<int>(listenedAt),
+      'payload': serializer.toJson<String>(payload),
+    };
+  }
+
+  PendingListenBrainzListenRow copyWith({
+    String? username,
+    String? trackId,
+    int? listenedAt,
+    String? payload,
+  }) => PendingListenBrainzListenRow(
+    username: username ?? this.username,
+    trackId: trackId ?? this.trackId,
+    listenedAt: listenedAt ?? this.listenedAt,
+    payload: payload ?? this.payload,
+  );
+  PendingListenBrainzListenRow copyWithCompanion(
+    PendingListenBrainzListensCompanion data,
+  ) {
+    return PendingListenBrainzListenRow(
+      username: data.username.present ? data.username.value : this.username,
+      trackId: data.trackId.present ? data.trackId.value : this.trackId,
+      listenedAt: data.listenedAt.present
+          ? data.listenedAt.value
+          : this.listenedAt,
+      payload: data.payload.present ? data.payload.value : this.payload,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingListenBrainzListenRow(')
+          ..write('username: $username, ')
+          ..write('trackId: $trackId, ')
+          ..write('listenedAt: $listenedAt, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(username, trackId, listenedAt, payload);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PendingListenBrainzListenRow &&
+          other.username == this.username &&
+          other.trackId == this.trackId &&
+          other.listenedAt == this.listenedAt &&
+          other.payload == this.payload);
+}
+
+class PendingListenBrainzListensCompanion
+    extends UpdateCompanion<PendingListenBrainzListenRow> {
+  final Value<String> username;
+  final Value<String> trackId;
+  final Value<int> listenedAt;
+  final Value<String> payload;
+  final Value<int> rowid;
+  const PendingListenBrainzListensCompanion({
+    this.username = const Value.absent(),
+    this.trackId = const Value.absent(),
+    this.listenedAt = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PendingListenBrainzListensCompanion.insert({
+    required String username,
+    required String trackId,
+    required int listenedAt,
+    required String payload,
+    this.rowid = const Value.absent(),
+  }) : username = Value(username),
+       trackId = Value(trackId),
+       listenedAt = Value(listenedAt),
+       payload = Value(payload);
+  static Insertable<PendingListenBrainzListenRow> custom({
+    Expression<String>? username,
+    Expression<String>? trackId,
+    Expression<int>? listenedAt,
+    Expression<String>? payload,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (username != null) 'username': username,
+      if (trackId != null) 'track_id': trackId,
+      if (listenedAt != null) 'listened_at': listenedAt,
+      if (payload != null) 'payload': payload,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PendingListenBrainzListensCompanion copyWith({
+    Value<String>? username,
+    Value<String>? trackId,
+    Value<int>? listenedAt,
+    Value<String>? payload,
+    Value<int>? rowid,
+  }) {
+    return PendingListenBrainzListensCompanion(
+      username: username ?? this.username,
+      trackId: trackId ?? this.trackId,
+      listenedAt: listenedAt ?? this.listenedAt,
+      payload: payload ?? this.payload,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (username.present) {
+      map['username'] = Variable<String>(username.value);
+    }
+    if (trackId.present) {
+      map['track_id'] = Variable<String>(trackId.value);
+    }
+    if (listenedAt.present) {
+      map['listened_at'] = Variable<int>(listenedAt.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingListenBrainzListensCompanion(')
+          ..write('username: $username, ')
+          ..write('trackId: $trackId, ')
+          ..write('listenedAt: $listenedAt, ')
+          ..write('payload: $payload, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -14887,6 +15220,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ScrobbleHistoryTable scrobbleHistory = $ScrobbleHistoryTable(
     this,
   );
+  late final $PendingListenBrainzListensTable pendingListenBrainzListens =
+      $PendingListenBrainzListensTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -14919,6 +15254,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     lastFmAccounts,
     pendingScrobbles,
     scrobbleHistory,
+    pendingListenBrainzListens,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -22737,6 +23073,220 @@ typedef $$ScrobbleHistoryTableProcessedTableManager =
       ScrobbleHistoryRow,
       PrefetchHooks Function()
     >;
+typedef $$PendingListenBrainzListensTableCreateCompanionBuilder =
+    PendingListenBrainzListensCompanion Function({
+      required String username,
+      required String trackId,
+      required int listenedAt,
+      required String payload,
+      Value<int> rowid,
+    });
+typedef $$PendingListenBrainzListensTableUpdateCompanionBuilder =
+    PendingListenBrainzListensCompanion Function({
+      Value<String> username,
+      Value<String> trackId,
+      Value<int> listenedAt,
+      Value<String> payload,
+      Value<int> rowid,
+    });
+
+class $$PendingListenBrainzListensTableFilterComposer
+    extends Composer<_$AppDatabase, $PendingListenBrainzListensTable> {
+  $$PendingListenBrainzListensTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get trackId => $composableBuilder(
+    column: $table.trackId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get listenedAt => $composableBuilder(
+    column: $table.listenedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PendingListenBrainzListensTableOrderingComposer
+    extends Composer<_$AppDatabase, $PendingListenBrainzListensTable> {
+  $$PendingListenBrainzListensTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get trackId => $composableBuilder(
+    column: $table.trackId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get listenedAt => $composableBuilder(
+    column: $table.listenedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PendingListenBrainzListensTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PendingListenBrainzListensTable> {
+  $$PendingListenBrainzListensTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => column);
+
+  GeneratedColumn<String> get trackId =>
+      $composableBuilder(column: $table.trackId, builder: (column) => column);
+
+  GeneratedColumn<int> get listenedAt => $composableBuilder(
+    column: $table.listenedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+}
+
+class $$PendingListenBrainzListensTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PendingListenBrainzListensTable,
+          PendingListenBrainzListenRow,
+          $$PendingListenBrainzListensTableFilterComposer,
+          $$PendingListenBrainzListensTableOrderingComposer,
+          $$PendingListenBrainzListensTableAnnotationComposer,
+          $$PendingListenBrainzListensTableCreateCompanionBuilder,
+          $$PendingListenBrainzListensTableUpdateCompanionBuilder,
+          (
+            PendingListenBrainzListenRow,
+            BaseReferences<
+              _$AppDatabase,
+              $PendingListenBrainzListensTable,
+              PendingListenBrainzListenRow
+            >,
+          ),
+          PendingListenBrainzListenRow,
+          PrefetchHooks Function()
+        > {
+  $$PendingListenBrainzListensTableTableManager(
+    _$AppDatabase db,
+    $PendingListenBrainzListensTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PendingListenBrainzListensTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$PendingListenBrainzListensTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$PendingListenBrainzListensTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> username = const Value.absent(),
+                Value<String> trackId = const Value.absent(),
+                Value<int> listenedAt = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PendingListenBrainzListensCompanion(
+                username: username,
+                trackId: trackId,
+                listenedAt: listenedAt,
+                payload: payload,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String username,
+                required String trackId,
+                required int listenedAt,
+                required String payload,
+                Value<int> rowid = const Value.absent(),
+              }) => PendingListenBrainzListensCompanion.insert(
+                username: username,
+                trackId: trackId,
+                listenedAt: listenedAt,
+                payload: payload,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $PendingListenBrainzListensTable,
+                    PendingListenBrainzListenRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $PendingListenBrainzListensTable,
+                    PendingListenBrainzListenRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PendingListenBrainzListensTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PendingListenBrainzListensTable,
+      PendingListenBrainzListenRow,
+      $$PendingListenBrainzListensTableFilterComposer,
+      $$PendingListenBrainzListensTableOrderingComposer,
+      $$PendingListenBrainzListensTableAnnotationComposer,
+      $$PendingListenBrainzListensTableCreateCompanionBuilder,
+      $$PendingListenBrainzListensTableUpdateCompanionBuilder,
+      (
+        PendingListenBrainzListenRow,
+        BaseReferences<
+          _$AppDatabase,
+          $PendingListenBrainzListensTable,
+          PendingListenBrainzListenRow
+        >,
+      ),
+      PendingListenBrainzListenRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -22795,4 +23345,10 @@ class $AppDatabaseManager {
       $$PendingScrobblesTableTableManager(_db, _db.pendingScrobbles);
   $$ScrobbleHistoryTableTableManager get scrobbleHistory =>
       $$ScrobbleHistoryTableTableManager(_db, _db.scrobbleHistory);
+  $$PendingListenBrainzListensTableTableManager
+  get pendingListenBrainzListens =>
+      $$PendingListenBrainzListensTableTableManager(
+        _db,
+        _db.pendingListenBrainzListens,
+      );
 }
