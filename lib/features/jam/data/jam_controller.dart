@@ -1,0 +1,765 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../../../core/storage/secure_credential_store.dart';
+import '../../library/domain/entities/music_entities.dart';
+import '../../playback/data/repositories/playback_repository_impl.dart';
+import '../../youtube_music/data/youtube_music_client.dart';
+import '../../youtube_music/data/youtube_music_repository.dart';
+import '../domain/jam_protocol.dart';
+import 'jam_transport.dart';
+
+class JamController extends ChangeNotifier implements JamPlaybackDelegate {
+  JamController({
+    required this.transport,
+    required SecureCredentialStore storage,
+    required MusiiAudioHandler audio,
+    required YouTubeMusicRepository catalog,
+  }) : _storage = storage,
+       _audio = audio,
+       _catalog = catalog;
+
+  static const _credentialKey = 'musii.jam.membership.v1';
+  static const _nameKey = 'musii.jam.displayName';
+  final JamTransport transport;
+  final SecureCredentialStore _storage;
+  final MusiiAudioHandler _audio;
+  final YouTubeMusicRepository _catalog;
+  final _elapsed = Stopwatch()..start();
+  final _clock = JamClock();
+  final _commands = <String, ({JamJson payload, int time, int lastAttempt})>{};
+  JamMembership? _membership;
+  JamSnapshot? _snapshot;
+  WebSocket? _socket;
+  StreamSubscription<dynamic>? _messages;
+  Timer? _reconnect;
+  Timer? _transition;
+  Timer? _maintenance;
+  int _session = 0;
+  int _attempt = 0;
+  int _reconnectMs = 500;
+  int _probeRound = 0;
+  int _lastProbe = 0;
+  int _lastPong = 0;
+  int _lastCorrection = -5000;
+  int _moderateDrift = 0;
+  int? _bufferStarted;
+  bool _connecting = false;
+  bool _busy = false;
+  bool _leaving = false;
+  bool _finishing = false;
+  bool _disposed = false;
+  String? _followingEntry;
+  int _followOperation = 0;
+  bool _resync = false;
+  bool _localStop = false;
+  bool _ready = false;
+  String? _entry;
+  String? _applied;
+  String? _failedEntry;
+  String? _inviteUrl;
+  int _inviteExpires = 0;
+  String? _message;
+  String? _playerMessage;
+  String? _guestDiagnostic;
+  String? _reportedDurationEntry;
+  ({String entryId, Future<YouTubeAudioStream?> result})? _prefetch;
+  JamConnection _connection = JamConnection.offline;
+
+  bool get joined => _membership != null;
+  bool get busy => _busy || _leaving;
+  bool get host =>
+      _snapshot?.members.any((m) => m.id == _membership?.memberId && m.host) ??
+      false;
+  bool get seatFree => _snapshot?.members.length == 1;
+  @override
+  bool get locallySuspended => _localStop;
+  @override
+  bool get controlsPlayback =>
+      host && _connection == JamConnection.connected && !_localStop;
+  JamSnapshot? get snapshot => _snapshot;
+  JamConnection get connection => _connection;
+  String? get message => _message;
+  String? get playerMessage => _playerMessage;
+  String? get guestDiagnostic => _guestDiagnostic;
+  String? get roomId => _membership?.roomId;
+  int get _now => _elapsed.elapsedMilliseconds;
+  int? get _serverNow => _clock.serverNow(_now);
+  int get positionMs {
+    final now = _serverNow;
+    return now == null ? 0 : _snapshot?.anchorAt(now)?.project(now) ?? 0;
+  }
+
+  Future<String> previousName() async {
+    try {
+      return await _storage.read(_nameKey) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _report(String? message) {
+    _message = message;
+    _changed();
+  }
+
+  Future<void> restore() async {
+    if (busy || joined) return;
+    _busy = true;
+    try {
+      final stored = await _storage.read(_credentialKey);
+      if (stored == null || _disposed) return;
+      final membership = JamMembership.fromJson(jsonDecode(stored) as JamJson);
+      await _enter(membership, null);
+    } on FormatException {
+      await _storage.delete(_credentialKey);
+    } catch (_) {
+      _report('Could not restore your Jam session.');
+    } finally {
+      _busy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> create(String name) => _requestMembership(name);
+  Future<bool> join(String name, JamInvite invite) =>
+      _requestMembership(name, invite: invite);
+
+  Future<bool> _requestMembership(String name, {JamInvite? invite}) async {
+    if (busy) return false;
+    if (joined) {
+      _report('Leave the current Jam before joining another room.');
+      return false;
+    }
+    final normalized = normalizeJamName(name);
+    if (normalized == null) {
+      _report(jamStatusMessage('INVALID_NAME'));
+      return false;
+    }
+
+    final current = _audio.currentSnapshot.currentTrack;
+    final position = current == null
+        ? null
+        : _audio.verifiedJamPosition(current);
+    final initial = JamEntry.trackPayload(
+      current,
+      durationMs: current?.durationMs == 0 && position != null
+          ? _audio.jamDuration?.inMilliseconds
+          : null,
+    );
+    _busy = true;
+    _report(null);
+    try {
+      await _storage.write(_nameKey, normalized);
+    } catch (_) {
+      // A local preference failure does not prevent room creation.
+    }
+    try {
+      final reply = await transport.post(
+        invite == null ? '' : '/${invite.roomId}/join',
+        data: {
+          'displayName': normalized,
+          if (invite != null) 'invite': invite.secret,
+          if (invite == null && initial != null) ...{
+            'initialTrack': initial,
+            'positionMs': position?.inMilliseconds ?? 0,
+          },
+        },
+      );
+      if (_disposed) return false;
+      final member = JamMembership.fromJson(reply);
+      final room = JamSnapshot.fromJson(reply['snapshot'] as JamJson);
+      try {
+        await _storage.write(_credentialKey, jsonEncode(member.toJson()));
+      } catch (_) {
+        _report('Room access is saved for this app session only.');
+      }
+      _inviteUrl = reply['inviteUrl'] as String?;
+      _inviteExpires = _now + 29 * 60_000;
+      await _enter(member, room);
+      return true;
+    } catch (error) {
+      if (error is JamApiError && error.code != 'INTERNAL_ERROR') {
+        _report(jamStatusMessage(error.code));
+      } else if (!joined) {
+        _report(
+          invite == null
+              ? 'Creation could not be confirmed. An unconnected room expires after 60 seconds.'
+              : 'Joining could not be confirmed. The guest seat may be held for 60 seconds.',
+        );
+      }
+      return false;
+    } finally {
+      _busy = false;
+      _changed();
+    }
+  }
+
+  Future<void> _enter(JamMembership membership, JamSnapshot? room) async {
+    _session++;
+    _membership = membership;
+    _snapshot = room;
+    _clock.reset(room?.clockEpoch);
+    _connection = JamConnection.connecting;
+    try {
+      await _audio.beginJam(this);
+    } catch (_) {
+      _playerMessage = 'The local audio player could not start.';
+    }
+    if (_disposed) return;
+    _maintenance = Timer.periodic(const Duration(seconds: 2), (_) => _tick());
+    unawaited(_connect());
+  }
+
+  Future<void> _connect() async {
+    final member = _membership;
+    if (member == null || _connecting || _leaving || _disposed) return;
+    _reconnect?.cancel();
+    _connecting = true;
+    final attempt = ++_attempt;
+    _changed();
+    try {
+      final socket = await transport.connect(member);
+      if (_attempt != attempt || !joined || _leaving || _disposed) {
+        unawaited(socket.close());
+        return;
+      }
+      _socket = socket;
+      _reconnectMs = 500;
+      _lastPong = _now;
+      _clock.reset(_snapshot?.clockEpoch);
+      _messages = socket.listen(
+        (data) {
+          if (_attempt == attempt) _receive(data);
+        },
+        onError: (Object _) => _disconnected(attempt),
+        onDone: () => _disconnected(attempt),
+      );
+      _probe();
+    } on JamApiError catch (error) {
+      if (_attempt != attempt || _leaving) return;
+      if (error.code == 'ROOM_ENDED' || error.code == 'INVALID_CREDENTIAL') {
+        await _finish(jamStatusMessage(error.code));
+      } else {
+        _disconnected(attempt);
+      }
+    } catch (_) {
+      if (_attempt == attempt) _disconnected(attempt);
+    } finally {
+      if (_attempt == attempt) _connecting = false;
+    }
+  }
+
+  void _disconnected(int attempt) {
+    if (_attempt != attempt || !joined || _leaving || _disposed) return;
+    _connecting = false;
+    _attempt++;
+    final socket = _socket;
+    _socket = null;
+    if (socket != null) unawaited(socket.close());
+    unawaited(_messages?.cancel());
+    _messages = null;
+    _connection = JamConnection.reconnecting;
+    _audio.updateJamControls();
+    _changed();
+    _reconnect?.cancel();
+    _reconnect = Timer(
+      Duration(milliseconds: _reconnectMs),
+      () => unawaited(_connect()),
+    );
+    _reconnectMs = min(_reconnectMs * 2, 8000);
+  }
+
+  void onNetworkOrVisibilityChange() {
+    if (!joined || _leaving) return;
+    if (_socket != null) {
+      _resync = true;
+      _probe();
+    } else {
+      unawaited(_connect());
+    }
+  }
+
+  void _probe() {
+    final socket = _socket;
+    if (socket == null) return;
+    final round = ++_probeRound;
+    _lastProbe = _now;
+    _clock.begin();
+    for (var i = 0; i < 5; i++) {
+      Timer(Duration(milliseconds: i * 65), () {
+        if (socket != _socket || round != _probeRound) return;
+        final id = jamId();
+        _clock.probe(id, _now);
+        _send({'type': 'clock_ping', 'probeId': id});
+      });
+    }
+  }
+
+  void _send(JamJson message) {
+    final socket = _socket;
+    if (socket?.readyState != WebSocket.open) return;
+    try {
+      socket!.add(jsonEncode(message));
+    } catch (_) {
+      _disconnected(_attempt);
+    }
+  }
+
+  void _receive(dynamic data) {
+    if (data is! String ||
+        data.length > jamMessageBytes ||
+        utf8.encode(data).length > jamMessageBytes) {
+      return;
+    }
+    try {
+      final json = jsonDecode(data) as JamJson;
+      switch (json['type']) {
+        case 'room_snapshot':
+          final room = JamSnapshot.fromJson(json);
+          if (_snapshot?.clockEpoch == room.clockEpoch &&
+              room.revision < (_snapshot?.revision ?? 0)) {
+            return;
+          }
+          if (_clock.epoch != room.clockEpoch) {
+            _clock.reset(room.clockEpoch);
+            _resync = true;
+            _probe();
+          }
+          final reconnected = _connection != JamConnection.connected;
+          _connection = JamConnection.connected;
+          if (room.active?.entryId != _snapshot?.active?.entryId) {
+            _guestDiagnostic = null;
+          }
+          _snapshot = room;
+          if (!seatFree) _inviteUrl = null;
+          if (reconnected) {
+            _resync = true;
+            _audio.updateJamControls();
+            _retryCommands();
+          }
+          _applyTimeline();
+          _changed();
+        case 'clock_pong':
+          final oldOffset = _clock.offset;
+          _clock.accept(json, _now);
+          _lastPong = _now;
+          if (_clock.offset != oldOffset && oldOffset == null) _resync = true;
+          _applyTimeline();
+        case 'command_ack':
+          _commands.remove(json['commandId']);
+          if (json['accepted'] != true) {
+            _report(jamStatusMessage(json['code'] as String?));
+          }
+        case 'playback_diagnostic':
+          final duration = json['deltaMs'] as int;
+          _guestDiagnostic =
+              'Guest player duration differs by ${duration.abs() ~/ 1000}s.';
+          _changed();
+        case 'room_ended':
+          if (!_leaving) {
+            unawaited(_finish(jamStatusMessage(json['reason'] as String?)));
+          }
+      }
+    } catch (_) {
+      _report('The Jam service sent an invalid message.');
+    }
+  }
+
+  @override
+  void intent(JamAction action, {Duration? position, Track? track}) {
+    if (action == JamAction.play && _localStop) {
+      resumeLocally();
+      return;
+    }
+    final room = _snapshot;
+    if (room == null || _connection != JamConnection.connected || _leaving) {
+      _report('Reconnecting to the Jam.');
+      return;
+    }
+    if (action != JamAction.enqueue && !controlsPlayback) return;
+    final payload = JamEntry.trackPayload(track);
+    if (action == JamAction.enqueue && payload == null) {
+      _report('Choose a YouTube Music track with a known duration.');
+      return;
+    }
+    if (_commands.length >= 32) {
+      _report('Waiting for the room to confirm earlier commands.');
+      return;
+    }
+    final id = jamId();
+    final command = <String, dynamic>{
+      'type': 'command',
+      'commandId': id,
+      'action': action.name,
+      if (action != JamAction.enqueue)
+        'expectedPlaybackRevision': room.playbackRevision,
+      if (action == JamAction.enqueue) 'data': payload,
+      if (action == JamAction.seek)
+        'data': {'positionMs': position?.inMilliseconds ?? 0},
+    };
+    _commands[id] = (payload: command, time: _now, lastAttempt: _now);
+    _send(command);
+    _report(null);
+  }
+
+  void _retryCommands() {
+    final now = _now;
+    _commands.removeWhere((_, value) => now - value.time >= 60_000);
+    if (_connection != JamConnection.connected) return;
+    for (final MapEntry(:key, :value) in _commands.entries.toList()) {
+      if (now - value.lastAttempt < 4000) continue;
+      _commands[key] = (
+        payload: value.payload,
+        time: value.time,
+        lastAttempt: now,
+      );
+      _send(value.payload);
+    }
+  }
+
+  Future<String?> shareLink({bool rotate = false}) async {
+    final membership = _membership;
+    if (membership == null || !host || !seatFree || _leaving) return null;
+    if (!rotate && _inviteUrl != null && _now < _inviteExpires) {
+      return _inviteUrl;
+    }
+    try {
+      final result = await transport.post(
+        '/${membership.roomId}/invite',
+        credential: membership,
+      );
+      if (_membership != membership || !seatFree) return null;
+      _inviteExpires = _now + 29 * 60_000;
+      return _inviteUrl = result['inviteUrl'] as String;
+    } catch (error) {
+      _report(
+        error is JamApiError
+            ? jamStatusMessage(error.code)
+            : 'Could not get an invite link.',
+      );
+      return null;
+    }
+  }
+
+  Future<bool> leave() async {
+    final member = _membership;
+    if (member == null) return true;
+    if (_leaving) return false;
+    _leaving = true;
+    _changed();
+    try {
+      await transport.post('/${member.roomId}/leave', credential: member);
+      await _finish('You left the Jam.');
+      return true;
+    } catch (error) {
+      if (error is JamApiError &&
+          (error.code == 'ROOM_ENDED' || error.code == 'INVALID_CREDENTIAL')) {
+        await _finish(jamStatusMessage(error.code));
+        return true;
+      }
+      _report('The Jam service could not confirm departure.');
+      return false;
+    } finally {
+      _leaving = false;
+      _changed();
+      if (joined && _socket?.readyState != WebSocket.open) {
+        _disconnected(_attempt);
+      }
+    }
+  }
+
+  Future<void> leaveOffline() => _finish(
+    'Left on this device. Membership expires if you do not reconnect.',
+  );
+
+  Future<void> _finish(String message) async {
+    if (!joined || _finishing) return;
+    _finishing = true;
+    final wasLeaving = _leaving;
+    _leaving = true;
+    _cancelTimersAndSocket();
+    _snapshot = null;
+    _commands.clear();
+    _inviteUrl = null;
+    _prefetch = null;
+    _localStop = false;
+    _entry = _applied = _failedEntry = null;
+    _ready = _resync = false;
+    _followingEntry = null;
+    _connecting = false;
+    _connection = JamConnection.offline;
+    _playerMessage = _guestDiagnostic = _reportedDurationEntry = null;
+    try {
+      await _audio.endJam(this);
+    } catch (_) {
+      _playerMessage = 'Could not restore the local player.';
+    }
+    try {
+      await _storage.delete(_credentialKey);
+    } catch (_) {
+      message = 'The room closed. The saved credential could not be removed.';
+    } finally {
+      _membership = null;
+      _leaving = wasLeaving;
+      _finishing = false;
+      _report(message);
+    }
+  }
+
+  void _cancelTimersAndSocket() {
+    _session++;
+    _attempt++;
+    _reconnect?.cancel();
+    _transition?.cancel();
+    _maintenance?.cancel();
+    final socket = _socket;
+    unawaited(_messages?.cancel());
+    _messages = null;
+    _socket = null;
+    if (socket != null) unawaited(socket.close());
+  }
+
+  @override
+  void suspendLocally() {
+    if (!joined || _localStop) return;
+    _localStop = true;
+    unawaited(_audio.pauseJamLocally(this));
+    _changed();
+  }
+
+  void resumeLocally() {
+    if (!_localStop) return;
+    _localStop = false;
+    _resync = true;
+    _audio.updateJamControls();
+    _applyTimeline();
+    _changed();
+  }
+
+  @override
+  void playbackReady({bool reloaded = false}) {
+    if (reloaded && _followingEntry == null) _resync = true;
+    if (!_ready && _bufferStarted != null) {
+      final bufferMs = _now - _bufferStarted!;
+      _bufferStarted = null;
+      _resync = true;
+      _log('Recovered after ${bufferMs}ms buffering');
+    }
+    _ready = true;
+    if (_followingEntry == null) _applyTimeline();
+  }
+
+  @override
+  void playbackBuffering() {
+    _ready = false;
+    _bufferStarted ??= _now;
+    unawaited(_speed(1));
+  }
+
+  void _applyTimeline() {
+    _transition?.cancel();
+    final now = _serverNow;
+    final room = _snapshot;
+    if (now == null || room == null || _leaving) return;
+    final anchor = room.anchorAt(now);
+    final pending = room.pending;
+    if (pending != null && pending.effectiveAtMs > now) {
+      _transition = Timer(
+        Duration(milliseconds: pending.effectiveAtMs - now),
+        _applyTimeline,
+      );
+      if (pending.entryId != anchor?.entryId &&
+          pending.entryId != _prefetch?.entryId) {
+        _prefetch = (
+          entryId: pending.entryId,
+          result: _audio.prefetchJamTrack(pending.videoId),
+        );
+      }
+    }
+    if (anchor == null || _followingEntry == anchor.entryId || _localStop) {
+      return;
+    }
+    if (_entry != anchor.entryId || _applied != anchor.id || _resync) {
+      unawaited(_follow(anchor));
+    }
+  }
+
+  Future<void> _follow(JamAnchor anchor) async {
+    final session = _session;
+    final operation = ++_followOperation;
+    JamAnchor? desired() {
+      final now = _serverNow;
+      return _session == session && _followOperation == operation && now != null
+          ? _snapshot?.anchorAt(now)
+          : null;
+    }
+
+    bool currentEntry() => desired()?.entryId == anchor.entryId;
+    _followingEntry = anchor.entryId;
+    _resync = false;
+    try {
+      if (_entry != anchor.entryId) {
+        final entry = _snapshot?.entry(anchor.entryId);
+        if (entry == null) return;
+        _entry = anchor.entryId;
+        _failedEntry = null;
+        _playerMessage = null;
+        _ready = false;
+        _bufferStarted = null;
+        final track = entry.toTrack();
+        try {
+          await _catalog.saveTracks([track], preserveExisting: true);
+        } catch (_) {
+          _log('Local track history could not be prepared');
+        }
+        if (!currentEntry()) return;
+        final cached = _prefetch?.entryId == entry.id
+            ? _prefetch?.result
+            : null;
+        await _audio.prepareJamTrack(
+          this,
+          entry.id,
+          track,
+          position: Duration(milliseconds: anchor.project(_serverNow!)),
+          stillCurrent: currentEntry,
+          prefetched: cached,
+        );
+      }
+      final current = desired();
+      if (current == null || current.entryId != anchor.entryId || _localStop) {
+        return;
+      }
+      final now = _serverNow!;
+      if (_audio.currentSnapshot.hasLoadError) {
+        _failedEntry = anchor.entryId;
+        _playerMessage = 'Local track unavailable. The host can skip it.';
+      } else if (_audio.jamLoaded) {
+        final measuredDuration = _audio.jamDuration?.inMilliseconds;
+        final mismatch =
+            ((measuredDuration ?? current.durationMs) - current.durationMs)
+                .abs();
+        if (!host &&
+            mismatch > 3000 &&
+            _reportedDurationEntry != current.entryId &&
+            _connection == JamConnection.connected) {
+          _reportedDurationEntry = current.entryId;
+          _send({
+            'type': 'playback_diagnostic',
+            'entryId': current.entryId,
+            'durationMs': measuredDuration,
+          });
+        }
+        _playerMessage = mismatch > 3000
+            ? 'Local track duration differs from the room by ${mismatch ~/ 1000}s.'
+            : null;
+        await _audio.followJam(
+          this,
+          current.entryId,
+          position: Duration(milliseconds: current.project(now)),
+          playing: current.playing && current.project(now) < current.durationMs,
+          stillCurrent: () => desired()?.id == current.id,
+        );
+      } else {
+        return;
+      }
+      if (desired()?.id != current.id) return;
+      _applied = current.id;
+      _moderateDrift = 0;
+      _changed();
+    } catch (_) {
+      if (currentEntry()) {
+        _failedEntry = anchor.entryId;
+        _applied = anchor.id;
+        _playerMessage = 'Local track unavailable. The host can skip it.';
+        _changed();
+      }
+    } finally {
+      if (_session == session && _followOperation == operation) {
+        _followingEntry = null;
+        final latest = desired();
+        if (latest != null && latest.id != anchor.id) _applyTimeline();
+      }
+    }
+  }
+
+  void _tick() {
+    if ((_socket?.readyState == WebSocket.open) && _now - _lastPong > 45_000) {
+      _disconnected(_attempt);
+    } else if (_now - _lastProbe >= 20_000) {
+      _probe();
+    }
+    _retryCommands();
+    _applyTimeline();
+    final now = _serverNow;
+    final anchor = now == null ? null : _snapshot?.anchorAt(now);
+    if (_followingEntry == null &&
+        _audio.currentSnapshot.hasLoadError &&
+        _entry != _failedEntry) {
+      _failedEntry = _entry;
+      _playerMessage = 'Local track unavailable. The host can skip it.';
+      _changed();
+    }
+    if (anchor == null ||
+        !anchor.playing ||
+        now == null ||
+        _localStop ||
+        _followingEntry != null) {
+      return;
+    }
+    if (!_audio.jamReady) {
+      if (_audio.currentSnapshot.isBuffering) playbackBuffering();
+      return;
+    }
+    if (_entry != anchor.entryId || _applied != anchor.id) return;
+    final projected = anchor.project(now);
+    final measured = _audio.jamPosition.inMilliseconds;
+    final drift = projected - measured;
+    _log(
+      'RTT ${_clock.rtt?.round()}ms, projected ${projected}ms, measured ${measured}ms',
+    );
+    final magnitude = drift.abs();
+    if (magnitude > 250 && _now - _lastCorrection >= 5000) {
+      _lastCorrection = _now;
+      _resync = true;
+      _log('Catch-up seek (${drift}ms)');
+      _applyTimeline();
+    } else if (magnitude >= 80 && magnitude <= 250) {
+      if (++_moderateDrift >= 2) {
+        _log('Drift speed correction (${drift}ms)');
+        unawaited(_speed(drift.isNegative ? 0.98 : 1.02));
+      }
+    } else {
+      _moderateDrift = 0;
+      if (magnitude <= 40 || magnitude > 250) unawaited(_speed(1));
+    }
+  }
+
+  Future<void> _speed(double value) async {
+    try {
+      await _audio.setJamSpeed(this, value);
+    } catch (_) {
+      /* player is switching sources */
+    }
+  }
+
+  void _log(String message) {
+    if (kDebugMode) debugPrint('Musii Jam: $message');
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _cancelTimersAndSocket();
+    transport.dispose();
+    super.dispose();
+  }
+}

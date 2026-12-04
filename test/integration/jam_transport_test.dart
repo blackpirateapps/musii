@@ -1,0 +1,183 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:musii/core/storage/secure_credential_store.dart';
+import 'package:musii/features/jam/data/jam_controller.dart';
+import 'package:musii/features/jam/data/jam_transport.dart';
+import 'package:musii/features/jam/domain/jam_protocol.dart';
+import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/playback/data/repositories/playback_repository_impl.dart';
+import 'package:musii/features/playback/domain/entities/playback_state.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
+
+class _Audio extends Mock implements MusiiAudioHandler {}
+
+class _Catalog extends Mock implements YouTubeMusicRepository {}
+
+void main() {
+  test(
+    'guest reconnects with a bearer ticket and cannot send transport commands',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final origin = Uri.parse('http://127.0.0.1:${server.port}');
+      final roomId = jamId();
+      final host = jamId();
+      final guest = jamId();
+      final credential = List.filled(43, 'A').join();
+      final invite = List.filled(43, 'B').join();
+      final token = List.filled(43, 'C').join();
+      final membership = <String, dynamic>{
+        'roomId': roomId,
+        'memberId': guest,
+        'credential': credential,
+      };
+      final snapshot = <String, dynamic>{
+        'type': 'room_snapshot',
+        'roomId': roomId,
+        'clockEpoch': 'clock',
+        'revision': 1,
+        'playbackRevision': 0,
+        'active': null,
+        'pending': null,
+        'currentTrack': null,
+        'queue': [],
+        'members': [
+          {
+            'memberId': host,
+            'displayName': 'Host',
+            'role': 'host',
+            'connected': true,
+          },
+          {
+            'memberId': guest,
+            'displayName': 'Guest',
+            'role': 'guest',
+            'connected': true,
+          },
+        ],
+      };
+      var ticketCount = 0;
+      WebSocket? socket;
+      final received = <JamJson>[];
+      final enqueue = Completer<void>();
+      server.listen((request) async {
+        final path = request.uri.path;
+        switch (path.split('/').last) {
+          case 'join':
+            final data =
+                jsonDecode(await utf8.decoder.bind(request).join()) as JamJson;
+            expect(data, {'displayName': 'Guest', 'invite': invite});
+            request.response.write(
+              jsonEncode({...membership, 'snapshot': snapshot}),
+            );
+          case 'socket-ticket':
+            expect(
+              request.headers.value(HttpHeaders.authorizationHeader),
+              'Bearer $credential',
+            );
+            ticketCount++;
+            request.response.write(jsonEncode({'ticket': token}));
+          case 'ws':
+            expect(
+              request.headers.value(HttpHeaders.authorizationHeader),
+              isNull,
+            );
+            final connection = await WebSocketTransformer.upgrade(
+              request,
+              protocolSelector: (protocols) {
+                expect(protocols, [jamProtocol, 'ticket.$token']);
+                return jamProtocol;
+              },
+            );
+            addTearDown(() => connection.close());
+            socket = connection;
+            connection.add(jsonEncode(snapshot));
+            connection.listen((message) {
+              final data = jsonDecode(message as String) as JamJson;
+              if (data['type'] == 'clock_ping') {
+                final now = DateTime.now().millisecondsSinceEpoch;
+                connection.add(
+                  jsonEncode({
+                    'type': 'clock_pong',
+                    'probeId': data['probeId'],
+                    'clockEpoch': 'clock',
+                    'serverReceivedAtMs': now,
+                    'serverSentAtMs': now,
+                  }),
+                );
+              } else {
+                received.add(data);
+                if (!enqueue.isCompleted) enqueue.complete();
+              }
+            });
+            return;
+          case 'leave':
+            expect(
+              request.headers.value(HttpHeaders.authorizationHeader),
+              'Bearer $credential',
+            );
+            request.response.write('{"left":true}');
+          default:
+            request.response.statusCode = 404;
+        }
+        await request.response.close();
+      });
+
+      final store = InMemoryCredentialStore();
+      final audio = _Audio();
+      when(() => audio.currentSnapshot).thenReturn(const PlayerStateSnapshot());
+      final jam = JamController(
+        transport: JamTransport(origin),
+        storage: store,
+        audio: audio,
+        catalog: _Catalog(),
+      );
+      addTearDown(jam.dispose);
+      when(() => audio.beginJam(jam)).thenAnswer((_) async {});
+      when(() => audio.endJam(jam)).thenAnswer((_) async {});
+      when(() => audio.updateJamControls()).thenReturn(null);
+
+      Future<void> connected() async {
+        for (var i = 0; i < 150; i++) {
+          if (jam.connection == JamConnection.connected) return;
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        fail('Timed out waiting for a Jam snapshot');
+      }
+
+      expect(await jam.join('Guest', JamInvite(roomId, invite)), isTrue);
+      await connected();
+      expect(jam.host, isFalse);
+      expect(jam.controlsPlayback, isFalse);
+      jam.intent(JamAction.seek, position: const Duration(seconds: 10));
+      jam.intent(JamAction.next);
+      jam.intent(
+        JamAction.enqueue,
+        track: const Track(
+          id: 'youtube_djV11Xbc914',
+          sourceId: 'source_youtube_music',
+          youtubeVideoId: 'djV11Xbc914',
+          durationMs: 228000,
+          title: 'Take On Me',
+          normalizedTitle: 'take on me',
+        ),
+      );
+      await enqueue.future.timeout(const Duration(seconds: 3));
+      expect(received.map((message) => message['action']), ['enqueue']);
+      expect(await store.read('musii.jam.membership.v1'), contains(credential));
+      unawaited(socket!.close());
+      for (var i = 0; i < 150 && ticketCount < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      await connected();
+      expect(ticketCount, 2);
+      expect(await jam.leave(), isTrue);
+      expect(await store.read('musii.jam.membership.v1'), isNull);
+      verify(() => audio.endJam(jam)).called(1);
+    },
+  );
+}

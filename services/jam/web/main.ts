@@ -1,0 +1,539 @@
+import {
+  type Action, type Anchor, type Command, type ServerMessage, type Session, type Snapshot,
+  opaque, project, protocol, roomPattern,
+} from '../src/protocol';
+import { RoomClock } from './clock';
+import { fixtures } from './fixtures';
+import { attachYouTube, IFramePlayer, type LocalPlayer, SimulatedPlayer } from './player';
+
+function element<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+const nameInput = element<HTMLInputElement>('name');
+const inviteInput = element<HTMLInputElement>('invite');
+const mode = element<HTMLSelectElement>('mode');
+const fixtureSelect = element<HTMLSelectElement>('fixture');
+const status = element('status');
+const simulated = new SimulatedPlayer();
+const youtube = new IFramePlayer();
+const clock = new RoomClock();
+const pendingCommands = new Map<string, { command: Command; sentAt: number }>();
+const storageKey = 'musii.jam.session';
+type Membership = Pick<Session, 'roomId' | 'memberId' | 'credential'>;
+type Invite = { roomId: string; invite: string };
+let inviteFromFragment: Invite | undefined;
+let membership: Membership | undefined;
+let inviteUrl: string | undefined;
+let inviteExpires = 0;
+let snapshot: Snapshot | undefined;
+let socket: WebSocket | undefined;
+let attempt = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let transitionTimer: ReturnType<typeof setTimeout> | undefined;
+let reconnectDelay = 400;
+let manuallyDropped = false;
+let opening = false;
+let leaving = false;
+let youtubeAttached = false;
+let needsCatchup = false;
+let appliedTransition: string | undefined;
+let correctionSamples = 0;
+let lastCorrection = 0;
+let correction = 'None';
+let connection = 'Offline';
+let pageMessage = '';
+let guestDiagnostic = '';
+let reportedEntry: string | undefined;
+
+const player = (): LocalPlayer => mode.value === 'youtube' ? youtube : simulated;
+const serverNow = () => clock.serverTime(performance.now());
+const ownMember = () => snapshot?.members.find((member) => member.memberId === membership?.memberId);
+const socketOpen = () => socket?.readyState === WebSocket.OPEN;
+const connected = () => socketOpen() && connection === 'Connected';
+
+function parseInvite(url: URL): Invite | undefined {
+  const hash = new URLSearchParams(url.hash.slice(1));
+  const roomId = hash.get('room') ?? '';
+  const invite = hash.get('invite') ?? '';
+  if (url.origin === location.origin && url.pathname === '/join' && roomPattern.test(roomId) && opaque.test(invite)) {
+    return { roomId, invite };
+  }
+}
+
+function readInviteFragment() {
+  if (location.pathname !== '/join' || !location.hash) return;
+  inviteFromFragment = parseInvite(new URL(location.href));
+  history.replaceState(null, '', location.pathname);
+  element('invite-loaded').hidden = !inviteFromFragment;
+  if (inviteFromFragment && membership && inviteFromFragment.roomId !== membership.roomId) {
+    report('Leave the current room before joining the new invite.');
+  } else {
+    report('');
+  }
+}
+
+readInviteFragment();
+window.addEventListener('hashchange', readInviteFragment);
+nameInput.value = localStorage.getItem('musii.jam.name') ?? '';
+for (const [index, fixture] of fixtures.entries()) {
+  fixtureSelect.add(new Option(fixture.title + ' · ' + fixture.artist, String(index)));
+}
+
+function report(message: string) {
+  pageMessage = message;
+  render();
+}
+
+const messages: Record<string, string> = {
+  INVITE_EXPIRED: 'This invite expired. Ask the host for a fresh link.',
+  ROOM_FULL: 'This room already has two participants.',
+  ROOM_ENDED: 'This room has ended.',
+  INVALID_CREDENTIAL: 'Your seat has expired.',
+  INVALID_NAME: 'Enter a display name with 1–24 characters and no control characters.',
+  QUEUE_EMPTY: 'Add a track to the queue first.',
+  QUEUE_FULL: 'The room queue is full.',
+  STALE_PLAYBACK: 'Playback changed before your request. Try again.',
+  RATE_LIMITED: 'Too many requests. Try again in a moment.',
+  HOST_LEFT: 'The host ended the room.',
+  HOST_DISCONNECTED: 'The host could not reconnect. The room ended.',
+  ROOM_EXPIRED: 'The room reached its six-hour limit.',
+  ROOM_IDLE: 'The room expired after inactivity.',
+};
+
+class ApiError extends Error {}
+
+async function post<T>(path: string, data?: unknown, session?: Membership): Promise<T> {
+  const response = await fetch('/api/v1/rooms' + path, {
+    method: 'POST',
+    headers: {
+      ...(data ? { 'Content-Type': 'application/json' } : {}),
+      ...(session ? { Authorization: 'Bearer ' + session.credential } : {}),
+    },
+    body: data ? JSON.stringify(data) : undefined,
+    signal: AbortSignal.timeout(10_000),
+  });
+  const answer = await response.json();
+  if (!response.ok) throw new ApiError(answer.code);
+  return answer as T;
+}
+
+function describe(error: unknown): string {
+  return error instanceof ApiError ? messages[error.message] ?? 'The room service could not complete the request.' : 'Could not reach the room service.';
+}
+
+function setMembership(session: Session) {
+  membership = { roomId: session.roomId, memberId: session.memberId, credential: session.credential };
+  sessionStorage.setItem(storageKey, JSON.stringify(membership));
+  inviteUrl = session.inviteUrl;
+  inviteExpires = performance.now() + 29 * 60_000;
+  snapshot = session.snapshot;
+  inviteFromFragment = undefined;
+  inviteInput.value = '';
+  element('invite-loaded').hidden = true;
+  clock.reset(snapshot.clockEpoch);
+  report('');
+  void connect();
+}
+
+async function enter(create: boolean) {
+  if (opening) return;
+  if (membership) return report('Leave the current room before joining a different one.');
+  const displayName = nameInput.value.trim().normalize('NFC');
+  if (!displayName || [...displayName].length > 24 || /[\p{Cc}\p{Cs}]/u.test(nameInput.value)) {
+    return report(messages.INVALID_NAME);
+  }
+  let invite = inviteFromFragment;
+  if (!create && inviteInput.value.trim()) {
+    try { invite = parseInvite(new URL(inviteInput.value.trim())); } catch { invite = undefined; }
+  }
+  if (!create && !invite) return report('Paste a Musii invite link to join.');
+  opening = true;
+  report(create ? 'Creating room…' : 'Joining room…');
+  localStorage.setItem('musii.jam.name', displayName);
+  try {
+    const session = create
+      ? await post<Session>('', { displayName })
+      : await post<Session>('/' + invite!.roomId + '/join', { displayName, invite: invite!.invite });
+    setMembership(session);
+  } catch (error) {
+    report(error instanceof ApiError && error.message !== 'INTERNAL_ERROR' ? describe(error) : create
+      ? 'Creation could not be confirmed. An unconnected room expires after 60 seconds.'
+      : 'Joining could not be confirmed. The seat may be held for 60 seconds, then the host can share a fresh invite.');
+  } finally {
+    opening = false;
+    render();
+  }
+}
+
+function clearRoom(message: string) {
+  attempt++;
+  socket?.close();
+  socket = undefined;
+  clearTimeout(reconnectTimer);
+  clearTimeout(transitionTimer);
+  membership = undefined;
+  sessionStorage.removeItem(storageKey);
+  snapshot = undefined;
+  inviteUrl = undefined;
+  showCopyFallback();
+  pendingCommands.clear();
+  guestDiagnostic = '';
+  reportedEntry = undefined;
+  appPlayerStop();
+  manuallyDropped = false;
+  reconnectDelay = 400;
+  connection = 'Offline';
+  report(message);
+}
+
+async function connect() {
+  if (!membership || manuallyDropped) return;
+  clearTimeout(reconnectTimer);
+  const currentAttempt = ++attempt;
+  socket?.close();
+  connection = snapshot ? 'Reconnecting' : 'Connecting';
+  render();
+  try {
+    const { ticket } = await post<{ ticket: string }>('/' + membership.roomId + '/socket-ticket', undefined, membership);
+    if (attempt !== currentAttempt || !membership) return;
+    const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
+    address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const current = new WebSocket(address, [protocol, 'ticket.' + ticket]);
+    socket = current;
+    const timeout = setTimeout(() => current.close(), 7000);
+    current.onopen = () => {
+      clearTimeout(timeout);
+      if (attempt !== currentAttempt) return;
+      reconnectDelay = 400;
+      clock.reset(snapshot?.clockEpoch);
+      needsCatchup = true;
+      probe();
+      render();
+    };
+    current.onmessage = (event: MessageEvent) => {
+      if (attempt === currentAttempt) receive(JSON.parse(event.data) as ServerMessage);
+    };
+    current.onclose = () => { clearTimeout(timeout); retryConnection(currentAttempt); };
+    current.onerror = () => current.close();
+  } catch (error) {
+    if (attempt !== currentAttempt) return;
+    if (error instanceof ApiError && ['ROOM_ENDED', 'INVALID_CREDENTIAL'].includes(error.message)) {
+      if (!leaving) clearRoom(describe(error));
+    } else {
+      retryConnection(currentAttempt);
+    }
+  }
+}
+
+function retryConnection(currentAttempt: number) {
+  if (attempt !== currentAttempt || !membership || manuallyDropped || leaving) return;
+  connection = 'Reconnecting';
+  render();
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => void connect(), reconnectDelay);
+  reconnectDelay = Math.min(reconnectDelay * 2, 8000);
+}
+
+function probe() {
+  if (!socketOpen()) return;
+  clock.begin();
+  const current = socket;
+  for (let i = 0; i < 5; i++) {
+    setTimeout(() => {
+      if (current !== socket || !socketOpen()) return;
+      const probeId = crypto.randomUUID();
+      clock.probe(probeId, performance.now());
+      socket!.send(JSON.stringify({ type: 'clock_ping', probeId }));
+    }, i * 60);
+  }
+}
+
+function retryCommands() {
+  for (const [id, { command, sentAt }] of pendingCommands) {
+    const age = performance.now() - sentAt;
+    if (age > 60_000) pendingCommands.delete(id);
+    else if (age > 2000 && connected()) socket!.send(JSON.stringify(command));
+  }
+}
+
+function receive(message: ServerMessage) {
+  switch (message.type) {
+    case 'room_snapshot':
+      if (snapshot?.clockEpoch !== message.clockEpoch) {
+        clock.reset(message.clockEpoch);
+        appliedTransition = undefined;
+        probe();
+      } else if (snapshot.revision > message.revision) {
+        return;
+      }
+      if (message.members.length === 2) {
+        inviteUrl = undefined;
+        showCopyFallback();
+      }
+      if (connection !== 'Connected') {
+        connection = 'Connected';
+        retryCommands();
+      }
+      if (message.active?.entryId !== snapshot?.active?.entryId) guestDiagnostic = '';
+      snapshot = message;
+      applyTimeline();
+      render();
+      break;
+    case 'clock_pong':
+      clock.accept(message, performance.now());
+      if (clock.offset !== undefined && needsCatchup) {
+        needsCatchup = false;
+        applyTimeline(true);
+      } else applyTimeline();
+      break;
+    case 'command_ack':
+      pendingCommands.delete(message.commandId);
+      if (!message.accepted) report(messages[message.code ?? ''] ?? 'The room rejected the command.');
+      break;
+    case 'playback_diagnostic':
+      guestDiagnostic = 'Guest player duration differs by ' + Math.round(Math.abs(message.deltaMs) / 1000) + 's.';
+      break;
+    case 'room_ended':
+      if (!leaving) clearRoom(messages[message.reason] ?? messages.ROOM_ENDED);
+  }
+}
+
+function currentAnchor(now: number): Anchor | null | undefined {
+  return snapshot?.pending && snapshot.pending.effectiveAtServerMs <= now ? snapshot.pending : snapshot?.active;
+}
+
+function applyTimeline(force = false) {
+  clearTimeout(transitionTimer);
+  const now = serverNow();
+  if (now === undefined || !snapshot) return;
+  const active = currentAnchor(now);
+  if (active && (force || appliedTransition !== active.transitionId)) {
+    appliedTransition = active.transitionId;
+    player().follow(active, () => serverNow() ?? now, force);
+    correctionSamples = 0;
+  }
+  const pending = snapshot.pending;
+  if (pending && pending.effectiveAtServerMs > now) {
+    transitionTimer = setTimeout(() => applyTimeline(), Math.ceil(pending.effectiveAtServerMs - now));
+  }
+}
+
+function appPlayerStop() {
+  simulated.stop();
+  youtube.stop();
+  appliedTransition = undefined;
+  correctionSamples = 0;
+  correction = 'None';
+}
+
+function sendCommand(action: Action, data?: Command['data']) {
+  if (!snapshot || !connected() || (action !== 'enqueue' && ownMember()?.role !== 'host')) return;
+  const command: Command = {
+    type: 'command', commandId: crypto.randomUUID(), action, data,
+    ...(action === 'enqueue' ? {} : { expectedPlaybackRevision: snapshot.playbackRevision }),
+  };
+  pendingCommands.set(command.commandId, { command, sentAt: performance.now() });
+  socket!.send(JSON.stringify(command));
+  report('');
+}
+
+function render() {
+  const active = !!membership;
+  const host = ownMember()?.role === 'host';
+  const seatFree = (snapshot?.members.length ?? 0) === 1;
+  const online = connected();
+  element('lobby').hidden = active;
+  element('room').hidden = !active;
+  element<HTMLButtonElement>('create').disabled = opening;
+  element<HTMLButtonElement>('join').disabled = opening;
+  status.textContent = pageMessage || (active
+    ? online && seatFree && host ? 'Connected · waiting for a guest' : connection
+    : 'Ready to create or join a room.');
+  const track = snapshot?.currentTrack;
+  element('track').textContent = track ? track.title + (track.artist ? ' · ' + track.artist : '') : 'No track cued';
+  element('pending').hidden = !snapshot?.pending;
+  const nextEntry = snapshot?.queue.find((entry) => entry.entryId === snapshot?.pending?.entryId);
+  element('pending').textContent = snapshot?.pending ? (nextEntry ? 'Up next: ' + nextEntry.title : 'Playback change scheduled') : '';
+  element('copy-invite').hidden = !host || !seatFree;
+  element('rotate-invite').hidden = !host || !seatFree;
+  element<HTMLButtonElement>('rotate-invite').disabled = !online;
+  element<HTMLButtonElement>('copy-invite').disabled = !inviteUrl && !online;
+  for (const id of ['play', 'pause', 'next', 'seek-button']) element<HTMLButtonElement>(id).disabled = !host || !online;
+  element<HTMLInputElement>('seek').disabled = !host || !online;
+  element<HTMLButtonElement>('enqueue').disabled = !online;
+  element<HTMLButtonElement>('leave').disabled = leaving;
+  const asList = (values: string[]) => values.map((value) => Object.assign(document.createElement('li'), { textContent: value }));
+  element('members').replaceChildren(...asList(snapshot?.members.map((m) =>
+    m.displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting')) ?? []));
+  element('queue').replaceChildren(...asList(snapshot?.queue.map((entry) =>
+    entry.title + (entry.artist ? ' · ' + entry.artist : '')) ?? []));
+}
+
+function updateDiagnostics() {
+  const now = serverNow();
+  const active = now === undefined ? snapshot?.active : currentAnchor(now);
+  const projected = active && now !== undefined ? project(active, now) : undefined;
+  const measured = player().position();
+  const duration = player().duration();
+  const drift = projected !== undefined && measured !== null ? projected - measured : undefined;
+  const mismatch = active && duration !== null && Math.abs(duration - active.durationMs) > 3000;
+  if (mode.value === 'youtube' && mismatch && active && active.entryId === snapshot?.active?.entryId &&
+      ownMember()?.role === 'guest' && connected() && reportedEntry !== active.entryId) {
+    reportedEntry = active.entryId;
+    socket!.send(JSON.stringify({ type: 'playback_diagnostic', entryId: active.entryId, durationMs: Math.round(duration) }));
+  }
+  element('player-status').textContent = [player().state,
+    mismatch ? 'Video duration differs from room metadata.' : '', guestDiagnostic].filter(Boolean).join(' · ');
+  element('enable').hidden = mode.value !== 'youtube' || !youtube.state.startsWith('Playback blocked');
+  element('diagnostics').textContent = JSON.stringify({
+    connection, mode: mode.value, playerState: player().state, videoId: active?.videoId,
+    entryId: active?.entryId, revision: snapshot?.revision, playbackRevision: snapshot?.playbackRevision,
+    active: snapshot?.active, pending: snapshot?.pending, rttMs: clock.rtt,
+    offsetMs: clock.offset, projectedMs: projected, measuredMs: measured, measuredDurationMs: duration,
+    driftMs: drift, lastCorrection: correction,
+  }, null, 2);
+  return { active, drift, duration, mismatch };
+}
+
+function showCopyFallback(url?: string) {
+  const input = element<HTMLInputElement>('copy-fallback');
+  input.hidden = !url;
+  input.value = url ?? '';
+  if (url) {
+    input.focus();
+    input.select();
+  }
+}
+
+async function share(rotate: boolean) {
+  if (!membership) return;
+  try {
+    if (!inviteUrl || rotate || performance.now() >= inviteExpires) {
+      const result = await post<{ inviteUrl: string }>('/' + membership.roomId + '/invite', undefined, membership);
+      inviteUrl = result.inviteUrl;
+      inviteExpires = performance.now() + 29 * 60_000;
+    }
+    await navigator.clipboard.writeText(inviteUrl);
+    showCopyFallback();
+    report('Invite copied.');
+  } catch (error) {
+    if (error instanceof ApiError) report(describe(error));
+    else if (inviteUrl) {
+      showCopyFallback(inviteUrl);
+      report('Select and copy the invite link.');
+    } else report('Could not get an invite link.');
+  }
+}
+
+async function leave() {
+  if (!membership || leaving) return;
+  if (ownMember()?.role === 'host' && !confirm('End the Jam for everyone?')) return;
+  leaving = true;
+  render();
+  try {
+    await post('/' + membership.roomId + '/leave', undefined, membership);
+    clearRoom('You left the room.');
+  } catch (error) {
+    if (error instanceof ApiError && ['ROOM_ENDED', 'INVALID_CREDENTIAL'].includes(error.message)) {
+      clearRoom(describe(error));
+    } else if (confirm('Departure could not be confirmed. Leave this device now? Your seat expires if you do not reconnect.')) {
+      clearRoom('Left on this device. The room service could not confirm departure.');
+    } else if (!connected()) {
+      void connect();
+    }
+  } finally {
+    leaving = false;
+    render();
+  }
+}
+
+element('room-form').onsubmit = (event) => { event.preventDefault(); void enter(false); };
+element('create').onclick = () => void enter(true);
+element('leave').onclick = () => void leave();
+element('copy-invite').onclick = () => void share(false);
+element('rotate-invite').onclick = () => void share(true);
+for (const action of ['play', 'pause', 'next'] as const) element(action).onclick = () => sendCommand(action);
+element('seek-form').onsubmit = (event) => {
+  event.preventDefault();
+  const position = element<HTMLInputElement>('seek').valueAsNumber;
+  if (Number.isFinite(position)) sendCommand('seek', { positionMs: Math.round(position * 1000) });
+};
+element('enqueue-form').onsubmit = (event) => {
+  event.preventDefault();
+  sendCommand('enqueue', fixtures[Number(fixtureSelect.value)]);
+};
+mode.onchange = () => {
+  appPlayerStop();
+  const real = mode.value === 'youtube';
+  element('embed').hidden = !real;
+  element('simulation').hidden = real;
+  if (real && !youtubeAttached) {
+    youtubeAttached = true;
+    attachYouTube(youtube);
+  }
+  applyTimeline(true);
+};
+element('enable').onclick = () => youtube.enable();
+element('resync').onclick = () => { applyTimeline(true); correction = 'Manual resync'; };
+element<HTMLInputElement>('load-delay').onchange = (event) => {
+  simulated.loadDelay = Math.max(0, Math.min(30_000, (event.target as HTMLInputElement).valueAsNumber || 0));
+};
+element('buffer').onclick = () => { simulated.buffer(3000); applyTimeline(true); };
+element('drop').onclick = () => {
+  manuallyDropped = true;
+  attempt++;
+  socket?.close();
+  connection = 'Reconnecting · simulation paused the connection';
+  render();
+};
+element('reconnect').onclick = () => { manuallyDropped = false; void connect(); };
+element('copy-diagnostics').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(element('diagnostics').textContent ?? '');
+    report('Diagnostics copied.');
+  } catch { report('Could not copy diagnostics.'); }
+};
+
+setInterval(() => {
+  if (!membership) return;
+  const { active, drift, duration, mismatch } = updateDiagnostics();
+  if (mode.value !== 'youtube' || !active?.playing || youtube.state !== 'Playing' ||
+      duration === null || mismatch || drift === undefined || Math.abs(drift) <= 750) {
+    correctionSamples = 0;
+    return;
+  }
+  if (++correctionSamples >= 2 && performance.now() - lastCorrection > 5000) {
+    applyTimeline(true);
+    lastCorrection = performance.now();
+    correction = 'Seek correction (' + Math.round(drift) + ' ms)';
+  }
+}, 2000);
+setInterval(probe, 20_000);
+setInterval(retryCommands, 4000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && membership) {
+    needsCatchup = true;
+    probe();
+    applyTimeline(true);
+  }
+});
+window.addEventListener('online', () => {
+  if (!socketOpen()) void connect();
+  else {
+    needsCatchup = true;
+    probe();
+  }
+});
+
+try {
+  const stored = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as Membership | null;
+  if (stored && roomPattern.test(stored.roomId) && opaque.test(stored.credential)) {
+    membership = stored;
+    if (inviteFromFragment && inviteFromFragment.roomId !== stored.roomId) {
+      pageMessage = 'Leave the current room before joining the new invite.';
+    }
+    void connect();
+  }
+} catch { sessionStorage.removeItem(storageKey); }
+render();

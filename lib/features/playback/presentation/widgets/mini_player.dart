@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../pages/now_playing_page.dart';
 
@@ -39,6 +40,10 @@ class MiniPlayer extends ConsumerWidget {
     final isBuffering = ref.watch(
       playerStateProvider.select((s) => s.value?.isBuffering ?? false),
     );
+
+    final jam = ref.watch(jamControlsProvider).value;
+    final controls = jam?.joined != true || jam!.transport;
+    final locallySuspended = jam?.suspended ?? false;
 
     if (track == null) {
       return const SizedBox.shrink();
@@ -136,13 +141,23 @@ class MiniPlayer extends ConsumerWidget {
                         CupertinoButton(
                           padding: EdgeInsets.zero,
                           minimumSize: const Size.square(44),
-                          onPressed: () {
-                            if (isPlaying) {
-                              ref.read(playbackRepositoryProvider).pause();
-                            } else {
-                              ref.read(playbackRepositoryProvider).resume();
-                            }
-                          },
+                          onPressed: !(controls || locallySuspended)
+                              ? null
+                              : () {
+                                  if (locallySuspended) {
+                                    ref
+                                        .read(jamControllerProvider)
+                                        ?.resumeLocally();
+                                  } else if (isPlaying) {
+                                    ref
+                                        .read(playbackRepositoryProvider)
+                                        .pause();
+                                  } else {
+                                    ref
+                                        .read(playbackRepositoryProvider)
+                                        .resume();
+                                  }
+                                },
                           child: Semantics(
                             label: isPlaying ? 'Pause' : 'Play',
                             excludeSemantics: true,
@@ -168,9 +183,13 @@ class MiniPlayer extends ConsumerWidget {
                         CupertinoButton(
                           padding: EdgeInsets.zero,
                           minimumSize: const Size.square(44),
-                          onPressed: () {
-                            ref.read(playbackRepositoryProvider).skipToNext();
-                          },
+                          onPressed: !controls
+                              ? null
+                              : () {
+                                  ref
+                                      .read(playbackRepositoryProvider)
+                                      .skipToNext();
+                                },
                           child: Semantics(
                             label: 'Next track',
                             excludeSemantics: true,

@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../library/presentation/widgets/artwork_backdrop.dart';
@@ -136,6 +137,8 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   }
 
   void _seekToLine(int index, LyricLine line) {
+    final jam = ref.read(jamControllerProvider);
+    if (jam?.joined == true && jam?.controlsPlayback != true) return;
     if (ref.read(playerStateProvider).value?.currentTrack?.id !=
         widget.track.id) {
       return;
@@ -145,6 +148,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
           .read(playbackRepositoryProvider)
           .seek(Duration(milliseconds: line.timestampMs)),
     );
+    if (jam?.joined == true) return;
     setState(() {
       _userScrolledManually = false;
       _activeIndex = index;
@@ -157,6 +161,8 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
     required bool isDark,
     required bool isCurrentTrack,
   }) {
+    final jam = ref.watch(jamControlsProvider).value;
+    final canSeek = isCurrentTrack && (jam?.joined != true || jam!.transport);
     final anchor = _anchorIndex.clamp(0, lines.length - 1);
     final centerKey = ValueKey(('lyrics-after', anchor));
     const horizontalPadding = EdgeInsets.symmetric(horizontal: AppSpacing.xl);
@@ -171,7 +177,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
         nextLineTimestampMs: index + 1 < lines.length
             ? lines[index + 1].timestampMs
             : null,
-        onTap: isCurrentTrack ? () => _seekToLine(index, line) : null,
+        onTap: canSeek ? () => _seekToLine(index, line) : null,
       );
     }
 

@@ -13,6 +13,7 @@ import '../../../../core/filesystem/app_file_system.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/services/connectivity_service.dart';
 import '../../../cache/domain/entities/cache_entry.dart';
+import '../../../jam/domain/jam_protocol.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../last_fm/data/services/last_fm_playback_coordinator.dart';
 import '../../../listenbrainz/data/listenbrainz_playback_coordinator.dart';
@@ -33,6 +34,16 @@ class MusiiAudioHandler extends BaseAudioHandler
   final ConnectivityService _connectivityService;
   final YouTubeMusicClient _youtubeMusic;
   LastFmPlaybackCoordinator? _lastFmCoordinator;
+  JamPlaybackDelegate? _jam;
+  String? _jamEntryId;
+  String? _jamStartedEntry;
+  String? _jamCompletedEntry;
+  ({
+    PlayerStateSnapshot snapshot,
+    List<QueueItem> originalOrder,
+    int nextCount,
+  })?
+  _solo;
   ListenBrainzPlaybackCoordinator? listenBrainzCoordinator;
 
   List<QueueItem> _currentQueue = [];
@@ -83,7 +94,17 @@ class MusiiAudioHandler extends BaseAudioHandler
       await session.configure(const AudioSessionConfiguration.music());
 
       session.becomingNoisyEventStream.listen((_) {
-        pause();
+        final jam = _jam;
+        if (jam == null) {
+          unawaited(pause());
+        } else {
+          jam.suspendLocally();
+        }
+      });
+      session.interruptionEventStream.listen((event) {
+        if (event.begin && event.type != AudioInterruptionType.duck) {
+          _jam?.suspendLocally();
+        }
       });
     } catch (e) {
       AppLogger.warning(
@@ -92,6 +113,176 @@ class MusiiAudioHandler extends BaseAudioHandler
         e,
       );
     }
+  }
+
+  bool get jamReady =>
+      _loadedTrackId != null &&
+      _player.processingState == ProcessingState.ready &&
+      !_snapshot.hasLoadError;
+
+  bool get jamLoaded =>
+      jamReady ||
+      (_loadedTrackId != null &&
+          _player.processingState == ProcessingState.completed);
+
+  Duration get jamPosition => _player.position;
+  Duration? get jamDuration => _player.duration;
+
+  Duration? verifiedJamPosition(Track track) =>
+      _loadedTrackId == track.id && _loadingTrackId == null
+      ? _player.position
+      : null;
+
+  Future<void> beginJam(JamPlaybackDelegate delegate) async {
+    if (_jam != null) return;
+    final soloState = _snapshot.copyWith(
+      position: _loadedTrackId != null ? _player.position : _snapshot.position,
+      isPlaying: false,
+      isBuffering: false,
+      isLoadingTrack: false,
+    );
+    _solo = (
+      snapshot: soloState,
+      originalOrder: List.of(_unshuffledQueue),
+      nextCount: _playNextCount,
+    );
+    final savedPosition = _persistState();
+    _updateListenBrainz(playing: false);
+    listenBrainzCoordinator?.endSession();
+    _jam = delegate;
+    _loadGeneration++;
+    _loadedTrackId = _loadingTrackId = null;
+    _cacheRepository.setCurrentlyPlayingTrackId(null);
+    await _player.pause();
+    if (_jam != delegate) return;
+    _currentQueue = [];
+    _unshuffledQueue = [];
+    _currentIndex = _playNextCount = 0;
+    _shuffleMode = false;
+    _repeatMode = AudioRepeatMode.off;
+    _syncMediaQueue();
+    mediaItem.add(null);
+    _emitSnapshot(const PlayerStateSnapshot());
+    _broadcastPlaybackState();
+    await savedPosition;
+  }
+
+  Future<void> endJam(JamPlaybackDelegate delegate) async {
+    final solo = _solo;
+    if (solo == null || _jam != delegate) return;
+    _updateListenBrainz(playing: false);
+    listenBrainzCoordinator?.endSession();
+    _loadGeneration++;
+    _loadedTrackId = _loadingTrackId = null;
+    _jamEntryId = _jamStartedEntry = _jamCompletedEntry = null;
+    try {
+      await _player.stop();
+      await _player.setSpeed(1);
+    } catch (_) {
+      // Restore the solo selection even if the local player was interrupted.
+    }
+    _jam = null;
+    _solo = null;
+    _currentQueue = List.of(solo.snapshot.queueItems);
+    _unshuffledQueue = solo.originalOrder;
+    _currentIndex = solo.snapshot.queueIndex;
+    _playNextCount = solo.nextCount;
+    _repeatMode = solo.snapshot.repeatMode;
+    _shuffleMode = solo.snapshot.shuffleMode;
+    _syncMediaQueue();
+    final track = solo.snapshot.currentTrack;
+    mediaItem.add(track == null ? null : _toMediaItem(track));
+    _emitSnapshot(solo.snapshot);
+    _broadcastPlaybackState(isRestore: track != null);
+    await _persistState();
+  }
+
+  void updateJamControls() {
+    if (_jam == null) return;
+    _emitSnapshot(_snapshot);
+    _broadcastPlaybackState();
+  }
+
+  Future<YouTubeAudioStream?> prefetchJamTrack(String videoId) async {
+    try {
+      return await _youtubeMusic.resolveAudio(videoId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> prepareJamTrack(
+    JamPlaybackDelegate delegate,
+    String entryId,
+    Track track, {
+    required Duration position,
+    required bool Function() stillCurrent,
+    Future<YouTubeAudioStream?>? prefetched,
+  }) async {
+    if (_jam != delegate || !stillCurrent()) return;
+    _jamEntryId = entryId;
+    _currentQueue = [QueueItem(id: entryId, track: track)];
+    _currentIndex = 0;
+    _syncMediaQueue();
+    await _loadCurrentTrack(
+      track,
+      position: position,
+      autoplay: false,
+      stillCurrent: stillCurrent,
+      prefetched: prefetched,
+    );
+  }
+
+  Future<void> followJam(
+    JamPlaybackDelegate delegate,
+    String entryId, {
+    required Duration position,
+    required bool playing,
+    required bool Function() stillCurrent,
+  }) async {
+    bool valid() =>
+        _jam == delegate && _jamEntryId == entryId && stillCurrent();
+    if (!valid() || _loadedTrackId == null) return;
+    final wasPlaying = _player.playing;
+    if (!playing || delegate.locallySuspended) await _player.pause();
+    if (!valid()) return;
+    if (wasPlaying &&
+        !playing &&
+        _jamStartedEntry == entryId &&
+        _jamCompletedEntry != entryId) {
+      unawaited(_recordJamPosition(completed: false));
+    }
+    await _player.setSpeed(1);
+    if (!valid()) return;
+    await _player.seek(position);
+    if (valid() && playing && !delegate.locallySuspended && !_player.playing) {
+      unawaited(_startPlayback());
+    }
+  }
+
+  Future<void> setJamSpeed(JamPlaybackDelegate delegate, double speed) async {
+    if (_jam != delegate || _player.speed == speed) return;
+    await _player.setSpeed(speed);
+  }
+
+  Future<void> pauseJamLocally(JamPlaybackDelegate delegate) async {
+    if (_jam != delegate) return;
+    await _player.pause();
+    await setJamSpeed(delegate, 1);
+    if (_jamStartedEntry == _jamEntryId && _jamEntryId != null) {
+      await _recordJamPosition(completed: false);
+    }
+    updateJamControls();
+  }
+
+  Future<void> _recordJamPosition({required bool completed}) async {
+    final current = _snapshot.currentTrack;
+    if (current == null) return;
+    await _recentlyPlayedRepository.recordPlayback(
+      current.id,
+      _player.position.inMilliseconds,
+      completed,
+    );
   }
 
   Track _resolveTrackArtwork(Track track) {
@@ -153,6 +344,23 @@ class MusiiAudioHandler extends BaseAudioHandler
   }) {
     if (_loadingTrackId != null) return;
     final isPlaying = !_snapshot.hasLoadError && (jumpStart || _player.playing);
+    final jam = _jam;
+    final controls = jam == null
+        ? [
+            MediaControl.skipToPrevious,
+            if (isPlaying) MediaControl.pause else MediaControl.play,
+            MediaControl.skipToNext,
+            MediaControl.stop,
+          ]
+        : [
+            if (jam.locallySuspended)
+              MediaControl.play
+            else if (jam.controlsPlayback) ...[
+              if (isPlaying) MediaControl.pause else MediaControl.play,
+              MediaControl.skipToNext,
+            ],
+            if (isPlaying) MediaControl.stop,
+          ];
     final processing = _player.processingState;
 
     final audioProcessing = switch (processing) {
@@ -166,21 +374,22 @@ class MusiiAudioHandler extends BaseAudioHandler
 
     playbackState.add(
       PlaybackState(
-        controls: [
-          MediaControl.skipToPrevious,
-          if (isPlaying) MediaControl.pause else MediaControl.play,
-          MediaControl.skipToNext,
-          MediaControl.stop,
+        controls: controls,
+        systemActions: jam == null
+            ? const {
+                MediaAction.seek,
+                MediaAction.seekForward,
+                MediaAction.seekBackward,
+                MediaAction.setShuffleMode,
+                MediaAction.setRepeatMode,
+                MediaAction.skipToQueueItem,
+              }
+            : jam.controlsPlayback
+            ? const {MediaAction.seek}
+            : const {},
+        androidCompactActionIndices: [
+          for (var i = 0; i < min(controls.length, 3); i++) i,
         ],
-        systemActions: const {
-          MediaAction.seek,
-          MediaAction.seekForward,
-          MediaAction.seekBackward,
-          MediaAction.setShuffleMode,
-          MediaAction.setRepeatMode,
-          MediaAction.skipToQueueItem,
-        },
-        androidCompactActionIndices: const [0, 1, 2],
         processingState: _snapshot.hasLoadError
             ? AudioProcessingState.error
             : audioProcessing,
@@ -229,8 +438,29 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (_loadingTrackId != null || _loadedTrackId != _currentTrack?.id) {
         return;
       }
-      if (state.playing && _currentTrack != null) {
-        _lastFmCoordinator?.onTrackStarted(_currentTrack!);
+      final jam = _jam;
+      final track = _currentTrack;
+      if (jam?.locallySuspended == true && state.playing) {
+        unawaited(_player.pause());
+        return;
+      }
+      if (state.playing && track != null) {
+        if (jam == null) {
+          _lastFmCoordinator?.onTrackStarted(track);
+        } else if (state.processingState == ProcessingState.ready &&
+            _jamEntryId != _jamStartedEntry) {
+          _jamStartedEntry = _jamEntryId;
+          if (_lastFmCoordinator?.currentTrack?.id == track.id) {
+            _lastFmCoordinator?.onTrackReplayed(track);
+          } else {
+            _lastFmCoordinator?.onTrackStarted(track);
+          }
+        }
+      }
+      if (state.processingState == ProcessingState.ready) {
+        jam?.playbackReady();
+      } else if (state.processingState == ProcessingState.buffering) {
+        jam?.playbackBuffering();
       }
       _updateListenBrainz(
         playing:
@@ -254,10 +484,19 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (_loadingTrackId != null || _loadedTrackId != _currentTrack?.id) {
         return;
       }
-      _lastFmCoordinator?.onPositionUpdated(pos, _player.duration);
+      if (_jam == null ||
+          (_player.playing && jamReady && _jamStartedEntry == _jamEntryId)) {
+        _lastFmCoordinator?.onPositionUpdated(
+          pos,
+          _player.duration,
+          detectReplay: _jam == null,
+        );
+      }
       _updateListenBrainz(
         playing:
-            _player.playing && _player.processingState == ProcessingState.ready,
+            _player.playing &&
+            _player.processingState == ProcessingState.ready &&
+            _jam?.locallySuspended != true,
       );
       _emitSnapshot(_snapshot.copyWith(position: pos));
     });
@@ -288,12 +527,22 @@ class MusiiAudioHandler extends BaseAudioHandler
       canSeek:
           _loadedTrackId != null &&
           _loadedTrackId == snapshot.currentTrack?.id &&
-          !snapshot.hasLoadError,
+          !snapshot.hasLoadError &&
+          (_jam?.controlsPlayback ?? true),
     );
     _stateController.add(_snapshot);
   }
 
   Future<void> _onTrackCompleted() async {
+    final inJam = _jam != null;
+    if (inJam) {
+      if (_jamEntryId == null ||
+          _jamEntryId != _jamStartedEntry ||
+          _jamEntryId == _jamCompletedEntry) {
+        return;
+      }
+      _jamCompletedEntry = _jamEntryId;
+    }
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
     if (current != null) {
@@ -309,7 +558,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         true,
       );
     }
-    if (generation != _loadGeneration) return;
+    if (inJam || generation != _loadGeneration) return;
 
     if (_repeatMode == AudioRepeatMode.one) {
       await seek(Duration.zero);
@@ -347,6 +596,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     bool? shuffle,
     Duration initialPosition = Duration.zero,
   }) async {
+    if (_jam case final jam?) {
+      jam.intent(JamAction.enqueue, track: track);
+      return;
+    }
     if (queueItems != null) {
       _currentQueue = queueItems
           .map((q) => QueueItem(id: q.id, track: _resolveTrackArtwork(q.track)))
@@ -403,6 +656,9 @@ class MusiiAudioHandler extends BaseAudioHandler
     Track targetTrack, {
     Duration position = Duration.zero,
     bool retryingStream = false,
+    bool autoplay = true,
+    bool Function()? stillCurrent,
+    Future<YouTubeAudioStream?>? prefetched,
   }) async {
     _updateListenBrainz(playing: false);
     if (!retryingStream) {
@@ -413,6 +669,8 @@ class MusiiAudioHandler extends BaseAudioHandler
       targetTrack.driveFileId == null ? null : targetTrack.id,
     );
     final currentGen = ++_loadGeneration;
+    bool obsolete() =>
+        currentGen != _loadGeneration || stillCurrent?.call() == false;
     _loadingTrackId = targetTrack.id;
     _loadedTrackId = null;
     _retryingStream = retryingStream;
@@ -438,43 +696,47 @@ class MusiiAudioHandler extends BaseAudioHandler
     mediaItem.add(_toMediaItem(targetTrack));
 
     // Immediately post loading playback state with active notification controls
-    playbackState.add(
-      PlaybackState(
-        controls: [
-          MediaControl.skipToPrevious,
-          MediaControl.pause,
-          MediaControl.skipToNext,
-          MediaControl.stop,
-        ],
-        systemActions: const {
-          MediaAction.seek,
-          MediaAction.seekForward,
-          MediaAction.seekBackward,
-          MediaAction.setShuffleMode,
-          MediaAction.setRepeatMode,
-          MediaAction.skipToQueueItem,
-        },
-        androidCompactActionIndices: const [0, 1, 2],
-        processingState: AudioProcessingState.loading,
-        playing: true,
-        updatePosition: position,
-        bufferedPosition: Duration.zero,
-        speed: 1.0,
-        queueIndex: _currentIndex,
-        shuffleMode: _mediaShuffleMode,
-        updateTime: DateTime.now(),
-      ),
-    );
+    if (_jam == null) {
+      playbackState.add(
+        PlaybackState(
+          controls: [
+            MediaControl.skipToPrevious,
+            MediaControl.pause,
+            MediaControl.skipToNext,
+            MediaControl.stop,
+          ],
+          systemActions: const {
+            MediaAction.seek,
+            MediaAction.seekForward,
+            MediaAction.seekBackward,
+            MediaAction.setShuffleMode,
+            MediaAction.setRepeatMode,
+            MediaAction.skipToQueueItem,
+          },
+          androidCompactActionIndices: const [0, 1, 2],
+          processingState: AudioProcessingState.loading,
+          playing: true,
+          updatePosition: position,
+          bufferedPosition: Duration.zero,
+          speed: 1.0,
+          queueIndex: _currentIndex,
+          shuffleMode: _mediaShuffleMode,
+          updateTime: DateTime.now(),
+        ),
+      );
+    }
 
     try {
       // Pause audio without dropping the Android foreground service.
       await _player.pause();
-      if (currentGen != _loadGeneration) return;
+      if (obsolete()) return;
 
       var loadedTrack = targetTrack;
       if (videoId != null) {
-        final stream = await _youtubeMusic.resolveAudio(videoId);
-        if (currentGen != _loadGeneration) return;
+        final prepared = prefetched == null ? null : await prefetched;
+        if (obsolete()) return;
+        final stream = prepared ?? await _youtubeMusic.resolveAudio(videoId);
+        if (obsolete()) return;
         await _player.setUrl(stream.uri.toString(), initialPosition: position);
         loadedTrack = targetTrack.copyWith(
           format: stream.format,
@@ -487,7 +749,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         final fileResult = await _cacheRepository.getOrDownloadTrack(
           targetTrack,
         );
-        if (currentGen != _loadGeneration) return;
+        if (obsolete()) return;
         if (fileResult.isFailure) {
           _publishLoadFailure();
           return;
@@ -498,7 +760,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         );
       }
 
-      if (currentGen != _loadGeneration) return;
+      if (obsolete()) return;
 
       _loadedTrackId = targetTrack.id;
       _loadingTrackId = null;
@@ -512,17 +774,25 @@ class MusiiAudioHandler extends BaseAudioHandler
       );
 
       // just_audio's play future stays pending while the track is playing.
-      unawaited(_startPlayback());
+      if (autoplay) unawaited(_startPlayback());
+      if (_jam case final jam?) {
+        _broadcastPlaybackState();
+        jam.playbackReady(reloaded: true);
+      }
       if (videoId != null && loadedTrack.albumName == null) {
         unawaited(_updateYouTubeAlbum(videoId, currentGen));
       }
       unawaited(_precacheUpcomingWifiTracks());
       await _persistState();
     } catch (e, st) {
-      if (currentGen != _loadGeneration) return;
+      if (obsolete()) return;
       if (videoId != null) {
         if (e is PlayerException) {
-          await _recoverStream(targetTrack, position);
+          await _recoverStream(
+            targetTrack,
+            position,
+            stillCurrent: stillCurrent,
+          );
         } else {
           _publishLoadFailure(
             e is AppFailure ? e.message : 'Could not load the YouTube track.',
@@ -588,11 +858,21 @@ class MusiiAudioHandler extends BaseAudioHandler
     }
   }
 
-  Future<void> _recoverStream(Track track, Duration position) async {
+  Future<void> _recoverStream(
+    Track track,
+    Duration position, {
+    bool Function()? stillCurrent,
+  }) async {
     if (_retryingStream) {
       _publishLoadFailure('YouTube audio stopped. Tap Play to retry.');
     } else {
-      await _loadCurrentTrack(track, position: position, retryingStream: true);
+      await _loadCurrentTrack(
+        track,
+        position: position,
+        retryingStream: true,
+        autoplay: _jam == null,
+        stillCurrent: stillCurrent,
+      );
     }
   }
 
@@ -645,6 +925,10 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> play() async {
+    if (_jam case final jam?) {
+      jam.intent(JamAction.play);
+      return;
+    }
     final target = _currentTrack ?? _snapshot.currentTrack;
     if (target == null) return;
 
@@ -668,6 +952,10 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> pause() async {
+    if (_jam case final jam?) {
+      jam.intent(JamAction.pause);
+      return;
+    }
     if (_loadingTrackId != null) {
       final cancelledGeneration = ++_loadGeneration;
       _loadingTrackId = null;
@@ -706,6 +994,10 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    if (_jam case final jam?) {
+      jam.suspendLocally();
+      return;
+    }
     _updateListenBrainz(playing: false);
     listenBrainzCoordinator?.endSession();
     final stoppedGeneration = ++_loadGeneration;
@@ -728,6 +1020,10 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> seek(Duration position) async {
+    if (_jam case final jam?) {
+      jam.intent(JamAction.seek, position: position);
+      return;
+    }
     final restartsTrack =
         _player.position > const Duration(seconds: 10) &&
         position < const Duration(seconds: 2);
@@ -746,6 +1042,10 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToNext() async {
+    if (_jam case final jam?) {
+      jam.intent(JamAction.next);
+      return;
+    }
     _playNextCount = 0;
     if (_currentQueue.isEmpty) return;
 
@@ -760,6 +1060,7 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToPrevious() async {
+    if (_jam != null) return;
     _playNextCount = 0;
     if (_snapshot.position.inSeconds > 3 && _loadedTrackId != null) {
       await seek(Duration.zero);
@@ -776,6 +1077,7 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToQueueItem(int index) async {
+    if (_jam != null) return;
     _playNextCount = 0;
     if (index >= 0 && index < _currentQueue.length) {
       _currentIndex = index;
@@ -784,6 +1086,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   Future<void> skipToQueueItemById(String queueItemId) async {
+    if (_jam != null) return;
     _playNextCount = 0;
     final index = _currentQueue.indexWhere((q) => q.id == queueItemId);
     if (index != -1) {
@@ -813,6 +1116,7 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    if (_jam != null) return;
     final enable =
         shuffleMode == AudioServiceShuffleMode.all ||
         shuffleMode == AudioServiceShuffleMode.group;
@@ -823,6 +1127,7 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    if (_jam != null) return;
     final target = switch (repeatMode) {
       AudioServiceRepeatMode.none => AudioRepeatMode.off,
       AudioServiceRepeatMode.all => AudioRepeatMode.all,
@@ -847,6 +1152,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void toggleShuffle() {
+    if (_jam != null) return;
     _shuffleMode = !_shuffleMode;
     if (_shuffleMode) {
       _shuffleQueue();
@@ -880,6 +1186,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void cycleRepeatMode() {
+    if (_jam != null) return;
     switch (_repeatMode) {
       case AudioRepeatMode.off:
         _repeatMode = AudioRepeatMode.all;
@@ -896,6 +1203,10 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void playNext(Track track) {
+    if (_jam case final jam?) {
+      jam.intent(JamAction.enqueue, track: track);
+      return;
+    }
     AppLogger.info(LogCategory.playback, 'Queue play next: ${track.title}');
     final resolvedTrack = _resolveTrackArtwork(track);
     if (_currentQueue.isEmpty) {
@@ -918,6 +1229,10 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void playLast(Track track) {
+    if (_jam case final jam?) {
+      jam.intent(JamAction.enqueue, track: track);
+      return;
+    }
     AppLogger.info(LogCategory.playback, 'Queue add to end: ${track.title}');
     final resolvedTrack = _resolveTrackArtwork(track);
     if (_currentQueue.isEmpty) {
@@ -935,6 +1250,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void reorderQueue(int oldIndex, int newIndex) {
+    if (_jam != null) return;
     if (oldIndex < 0 ||
         oldIndex >= _currentQueue.length ||
         newIndex < 0 ||
@@ -964,12 +1280,14 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void moveQueueItem(String queueItemId, int destinationIndex) {
+    if (_jam != null) return;
     final oldIndex = _currentQueue.indexWhere((q) => q.id == queueItemId);
     if (oldIndex == -1) return;
     reorderQueue(oldIndex, destinationIndex);
   }
 
   void removeFromQueue(int index) {
+    if (_jam != null) return;
     if (index < 0 || index >= _currentQueue.length) return;
     final isCurrent = index == _currentIndex;
     final removedItem = _currentQueue.removeAt(index);
@@ -1013,11 +1331,37 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   @override
+  Future<void> addQueueItem(MediaItem mediaItem) async {
+    if (_jam == null) await super.addQueueItem(mediaItem);
+  }
+
+  @override
+  Future<void> addQueueItems(List<MediaItem> mediaItems) async {
+    if (_jam == null) await super.addQueueItems(mediaItems);
+  }
+
+  @override
+  Future<void> insertQueueItem(int index, MediaItem mediaItem) async {
+    if (_jam == null) await super.insertQueueItem(index, mediaItem);
+  }
+
+  @override
+  Future<void> updateQueue(List<MediaItem> queue) async {
+    if (_jam == null) await super.updateQueue(queue);
+  }
+
+  @override
+  Future<void> updateMediaItem(MediaItem mediaItem) async {
+    if (_jam == null) await super.updateMediaItem(mediaItem);
+  }
+
+  @override
   Future<void> removeQueueItem(MediaItem mediaItem) async {
     removeQueueItemById(mediaItem.id);
   }
 
   void removeQueueItemById(String queueItemId) {
+    if (_jam != null) return;
     final index = _currentQueue.indexWhere((q) => q.id == queueItemId);
     if (index != -1) {
       removeFromQueue(index);
@@ -1025,6 +1369,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void clearUpNext() {
+    if (_jam != null) return;
     if (_currentQueue.isEmpty || _currentIndex >= _currentQueue.length - 1) {
       return;
     }
@@ -1047,6 +1392,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void clearQueue() {
+    if (_jam != null) return;
     stop();
     _currentQueue.clear();
     _unshuffledQueue.clear();
@@ -1058,6 +1404,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _persistState() async {
+    if (_jam != null) return;
     try {
       final loaded = _loadedTrackId != null;
       await _database
@@ -1090,6 +1437,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _persistQueue() async {
+    if (_jam != null) return;
     final items = List.of(_currentQueue);
     try {
       await _database.transaction(() async {

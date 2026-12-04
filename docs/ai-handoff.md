@@ -35,7 +35,7 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
    - `constants/app_constants.dart`: Design tokens (`AppRadii`, `AppSpacing`, `AppAudioConstants`, `AppGreeting`).
    - `filesystem/app_file_system.dart`: Centralized cache directory management, `.partial` file staging, and atomic commits.
    - `storage/secure_credential_store.dart`: Abstract `SecureCredentialStore` with hardware-backed Android Keystore (`FlutterSecureStorage`) and in-memory test store.
-   - `database/`: Drift SQLite setup with schema v14 and provider-scoped album favourites.
+   - `database/`: Drift SQLite setup with schema v15, provider-scoped album favourites, and ListenBrainz storage.
 2. **Domain (`lib/features/*/domain/`)**:
    - Pure Dart entities (`Track`, `Album`, `Artist`, `Genre`, `Playlist`, `CacheEntry`, `PlayerStateSnapshot`, `TrackLyrics`, `LyricLine`, `LyricWord`, `LyricSource`, `SyncProgress`, `SyncPhase`, `SyncCancellationToken`).
    - Repository interfaces declaring business contracts (`MusicLibraryRepository`, `GoogleDriveRepository`, `CacheRepository`, `PlaybackRepository`, `LyricsRepository`, `PlaylistRepository`, etc.).
@@ -364,8 +364,8 @@ The Flutter regressions exercise numeric version comparison, ABI selection, an e
    - `AudioService.init` interacts with Android native platform channels (`flutter.baseflow.com/permissions/methods`, `com.ryanheise.audioservice`). In unit and widget tests, avoid calling raw `AudioService.init` without mock platform channels; `MusiiAudioHandler` can be instantiated directly or overridden via `musiiAudioHandlerProvider.overrideWithValue(...)` or `playerStateProvider.overrideWith(...)`.
 8. **Stale Audio Prevention & Track Loading State in Playback Pipeline**:
    - `just_audio.AudioPlayer` can retain the previous source during a transition. `MusiiAudioHandler.play()` resumes only the matching loaded track, lets an active load finish, or calls `_loadCurrentTrack` with the saved position. The handler checks load generations across async operations and guards player events with the loaded and loading track IDs.
-9. **MaterialLocalizations in Cupertino Widget Tests with ReorderableListView / Dismissible**:
-   - Material widgets such as `ReorderableListView` and `Dismissible` check for `MaterialLocalizations`. When testing Cupertino pages containing these widgets in isolated test harnesses, provide `localizationsDelegates: const [DefaultMaterialLocalizations.delegate, DefaultCupertinoLocalizations.delegate, DefaultWidgetsLocalizations.delegate]` to the test `CupertinoApp`.
+9. **Material localization in Playing Next**
+   - `MusiiApp` registers `DefaultMaterialLocalizations.delegate` on `CupertinoApp.router` so the Playing Next popup inherits the localization required by `ReorderableListView`. Isolated queue tests supply the same delegate in their harness. The app smoke test opens Playing Next from Now Playing with a populated queue. [App root](../lib/app/app.dart) · [Regression test](../test/widget_test.dart)
 10. **Synchronous Favorite Status in Action Sheets**:
     - Avoid `await ref.read(isTrackFavoriteProvider(id).future)` inside modal action sheet openers, as awaiting stream completion introduces an asynchronous microtask delay that delays popup rendering. Instead, query synchronous state via `ref.read(isTrackFavoriteProvider(id)).value ?? false` or pass a `Consumer` inside the dialog.
 11. **Discovery State Persistence & Cancellation Locks**:
@@ -504,3 +504,13 @@ Manually dispatch **Build and Release Musii APKs** from **Actions** on the branc
 - **Trigger**: Manual `workflow_dispatch` or push affecting Android configs.
 - **Function**: Executes Gradle `signingReport` and `keytool` on the release keystore to output SHA-1, SHA-256, and MD5 fingerprints.
 - **Output**: Posts a Markdown summary directly to `$GITHUB_STEP_SUMMARY` and uploads `android-signing-report` artifact.
+
+## YouTube Music Jam
+
+Jam is enabled by the build-time `MUSII_JAM_BASE_URL`. The app-scoped controller in `lib/features/jam` owns membership, clock synchronization, and scheduled transitions. It shares the existing `MusiiAudioHandler` with app and Android media-session actions. The handler routes participant actions through the controller and applies scheduled player updates directly. Solo state is saved before entering and restored paused on exit. The room queue, anchors, and credentials stay outside the Drift playback tables. Jam uses the existing on-device YouTube catalog and stream refresh path. Playback history, Last.fm, and ListenBrainz follow local playback. Entering or leaving a room ends the local ListenBrainz listening session, and room seeks keep the current entry’s session.
+
+The TypeScript Worker in `services/jam` commits room state and its next alarm together in a SQLite-backed Durable Object. It hosts the Vite browser client with simulated and visible YouTube playback. HTTP uses `/api/v1` and both clients negotiate `musii-jam.v1` with a one-use ticket. Host and guest credentials remain in Android secure storage or the browser tab's session storage. The host's raw invite is held for the current session. Room termination replaces stored state with a 24-hour terminal marker.
+
+Use the [Jam deployment and test instructions](../services/jam/README.md) for Cloudflare setup, APK signing associations, and the manual Android/browser role matrix. The existing GitHub Actions APK workflow accepts a per-build Jam URL and also reads the optional repository variable.
+
+The Cloudflare Worker is named `musii`. Its production builds use the `services/jam` directory of this repository. Cloudflare reported a successful production build from `39d947d`, and the maintainer confirmed testing Jam before requesting the merge. Device roles, timing, and APK signer verification were not specified. [Cloudflare build](https://dash.cloudflare.com/4e1b26ad4f18add60336ffa641f35c1f/workers/services/view/musii/production/builds/4ce133cf-3012-4853-b9d4-56dea72d4361)

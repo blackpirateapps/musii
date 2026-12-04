@@ -82,7 +82,11 @@ class LastFmPlaybackCoordinator {
   }
 
   /// Invoked during playback position progress.
-  void onPositionUpdated(Duration position, Duration? duration) {
+  void onPositionUpdated(
+    Duration position,
+    Duration? duration, {
+    bool detectReplay = true,
+  }) {
     final track = _currentTrack;
     if (track == null) return;
 
@@ -90,7 +94,7 @@ class LastFmPlaybackCoordinator {
     final durMs = duration?.inMilliseconds ?? track.durationMs;
 
     // Detect user skipping back to beginning after significant play (replay)
-    if (_lastKnownPositionMs > 10000 && posMs < 2000) {
+    if (detectReplay && _lastKnownPositionMs > 10000 && posMs < 2000) {
       onTrackReplayed(track);
       return;
     }

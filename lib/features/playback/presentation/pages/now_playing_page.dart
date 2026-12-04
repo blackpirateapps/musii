@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../../library/presentation/widgets/artwork_backdrop.dart';
 import '../../../library/presentation/widgets/audio_info_sheet.dart';
@@ -98,6 +99,10 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
   Widget build(BuildContext context) {
     // Selective watches: only rebuild when these specific fields change
     final track = ref.watch(currentTrackDetailsProvider).track;
+    final jam = ref.watch(jamControlsProvider).value;
+    final inJam = jam?.joined == true;
+    final locallySuspended = jam?.suspended ?? false;
+    final sharedControls = !inJam || jam!.transport;
     final isPlaying = ref.watch(
       playerStateProvider.select((s) => s.value?.isPlaying ?? false),
     );
@@ -233,12 +238,14 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                     padding: EdgeInsets.zero,
                                     minSize: 44,
                                     onPressed: () => showQueueSheet(context),
-                                    child: const Icon(
-                                      CupertinoIcons.text_badge_plus,
-                                      semanticLabel: 'Show queue',
-                                      size: 22,
-                                      color: CupertinoColors.white,
-                                    ),
+                                    child: inJam
+                                        ? const Text('Jam')
+                                        : const Icon(
+                                            CupertinoIcons.text_badge_plus,
+                                            semanticLabel: 'Show queue',
+                                            size: 22,
+                                            color: CupertinoColors.white,
+                                          ),
                                   ),
                                 ],
                               ),
@@ -250,21 +257,28 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                 vertical: isCompactScreen ? 0 : AppSpacing.sm,
                               ),
                               child: GestureDetector(
-                                onHorizontalDragEnd: (details) {
-                                  if (details.primaryVelocity != null) {
-                                    if (details.primaryVelocity! < -200) {
-                                      // Swipe left -> Next track
-                                      ref
-                                          .read(playbackRepositoryProvider)
-                                          .skipToNext();
-                                    } else if (details.primaryVelocity! > 200) {
-                                      // Swipe right -> Previous track
-                                      ref
-                                          .read(playbackRepositoryProvider)
-                                          .skipToPrevious();
-                                    }
-                                  }
-                                },
+                                onHorizontalDragEnd: !sharedControls
+                                    ? null
+                                    : (details) {
+                                        if (details.primaryVelocity != null) {
+                                          if (details.primaryVelocity! < -200) {
+                                            // Swipe left -> Next track
+                                            ref
+                                                .read(
+                                                  playbackRepositoryProvider,
+                                                )
+                                                .skipToNext();
+                                          } else if (!inJam &&
+                                              details.primaryVelocity! > 200) {
+                                            // Swipe right -> Previous track
+                                            ref
+                                                .read(
+                                                  playbackRepositoryProvider,
+                                                )
+                                                .skipToPrevious();
+                                          }
+                                        }
+                                      },
                                 child: Hero(
                                   tag: 'current_artwork_${track?.id ?? 'none'}',
                                   child: Container(
@@ -500,8 +514,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       child: Text(
                                         isLoadingTrack
                                             ? 'Loading audio…'
-                                            : loadErrorMessage ??
-                                                  'Couldn’t start playback. Tap Play to retry.',
+                                            : loadErrorMessage ?? 'Couldn’t start playback. Tap Play to retry.',
                                         textAlign: TextAlign.center,
                                         style: const TextStyle(
                                           color: CupertinoColors.white,
@@ -525,9 +538,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Shuffle
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: () => ref
-                                            .read(playbackRepositoryProvider)
-                                            .toggleShuffle(),
+                                        onPressed: inJam
+                                            ? null
+                                            : () => ref
+                                                  .read(
+                                                    playbackRepositoryProvider,
+                                                  )
+                                                  .toggleShuffle(),
                                         child: Icon(
                                           CupertinoIcons.shuffle,
                                           semanticLabel: shuffleMode
@@ -544,9 +561,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Previous
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: () => ref
-                                            .read(playbackRepositoryProvider)
-                                            .skipToPrevious(),
+                                        onPressed: inJam
+                                            ? null
+                                            : () => ref
+                                                  .read(
+                                                    playbackRepositoryProvider,
+                                                  )
+                                                  .skipToPrevious(),
                                         child: const Icon(
                                           CupertinoIcons.backward_end_fill,
                                           semanticLabel: 'Previous track',
@@ -558,21 +579,32 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Play/Pause (Large Circular Translucent Button)
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: () {
-                                          if (isPlaying || isLoadingTrack) {
-                                            ref
-                                                .read(
-                                                  playbackRepositoryProvider,
-                                                )
-                                                .pause();
-                                          } else if (track != null) {
-                                            ref
-                                                .read(
-                                                  playbackRepositoryProvider,
-                                                )
-                                                .resume();
-                                          }
-                                        },
+                                        onPressed:
+                                            !(sharedControls ||
+                                                locallySuspended)
+                                            ? null
+                                            : () {
+                                                if (locallySuspended) {
+                                                  ref
+                                                      .read(
+                                                        jamControllerProvider,
+                                                      )
+                                                      ?.resumeLocally();
+                                                } else if (isPlaying ||
+                                                    isLoadingTrack) {
+                                                  ref
+                                                      .read(
+                                                        playbackRepositoryProvider,
+                                                      )
+                                                      .pause();
+                                                } else if (track != null) {
+                                                  ref
+                                                      .read(
+                                                        playbackRepositoryProvider,
+                                                      )
+                                                      .resume();
+                                                }
+                                              },
                                         child: Container(
                                           width: 74,
                                           height: 74,
@@ -618,9 +650,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Next
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: () => ref
-                                            .read(playbackRepositoryProvider)
-                                            .skipToNext(),
+                                        onPressed: !sharedControls
+                                            ? null
+                                            : () => ref
+                                                  .read(
+                                                    playbackRepositoryProvider,
+                                                  )
+                                                  .skipToNext(),
                                         child: const Icon(
                                           CupertinoIcons.forward_end_fill,
                                           semanticLabel: 'Next track',
@@ -632,9 +668,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Repeat
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: () => ref
-                                            .read(playbackRepositoryProvider)
-                                            .cycleRepeatMode(),
+                                        onPressed: inJam
+                                            ? null
+                                            : () => ref
+                                                  .read(
+                                                    playbackRepositoryProvider,
+                                                  )
+                                                  .cycleRepeatMode(),
                                         child: Icon(
                                           repeatMode == AudioRepeatMode.one
                                               ? CupertinoIcons.repeat_1

@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
+import '../../../jam/domain/jam_protocol.dart';
+import '../../../jam/presentation/jam_providers.dart';
+import '../../../jam/presentation/jam_sheet.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../playback/presentation/widgets/mini_player.dart';
 import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
@@ -90,6 +93,24 @@ class _HomePageState extends ConsumerState<HomePage> {
                   const SliverToBoxAdapter(child: HomeYouTubeAccount())
                 else
                   _ContinueListening(source: _source),
+                if (youtube && jamBaseUrl != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: CupertinoButton(
+                        alignment: Alignment.centerLeft,
+                        onPressed: () {
+                          final jam = ref.read(jamControllerProvider);
+                          if (jam != null) showJamSheet(context, jam);
+                        },
+                        child: Text(
+                          ref.watch(jamControlsProvider).value?.joined == true
+                              ? 'Jam'
+                              : 'Join a Jam',
+                        ),
+                      ),
+                    ),
+                  ),
                 if (youtube) const HomeYouTubeMixes(compact: false),
                 _RecentlyPlayed(key: ValueKey(_source), source: _source),
                 if (_source == HomeSource.all)

@@ -1,0 +1,377 @@
+import { DurableObject } from 'cloudflare:workers';
+import {
+  type Ack, type ServerMessage, RequestError, command, digest, displayName, encoder, graceMs, id, idleMs,
+  maxMessageBytes, object, opaque, protocol, roomPattern, sameHash, track, whole,
+} from './protocol';
+import {
+  type Member, type Room, type State, advance, anchor, commandOutcome, deadline, end,
+  isTerminal, member, snapshot, takeRateSlot,
+} from './reducer';
+
+interface Env {
+  ROOMS: DurableObjectNamespace<JamRoom>;
+  CREATE_LIMIT: RateLimit;
+  JOIN_LIMIT: RateLimit;
+  ASSETS: Fetcher;
+  ANDROID_PACKAGE?: string;
+  ANDROID_CERT_SHA256?: string;
+}
+
+type SocketAttachment = { memberId: string; socketId: string; reportedEntry?: string };
+
+function json(value: unknown, status = 200): Response {
+  return Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+function errorResponse(error: unknown): Response {
+  return error instanceof RequestError ? json({ code: error.code }, error.status) : json({ code: 'INTERNAL_ERROR' }, 500);
+}
+
+async function body(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new RequestError('INVALID_REQUEST');
+  const buffer = new Uint8Array(maxMessageBytes);
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > maxMessageBytes) {
+        await reader.cancel();
+        throw new RequestError('MESSAGE_TOO_LARGE', 413);
+      }
+      buffer.set(value, size);
+      size += value.length;
+    }
+    return object(JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(buffer.subarray(0, size))));
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw new RequestError('INVALID_REQUEST');
+  }
+}
+
+function send(socket: WebSocket, payload: ServerMessage) {
+  if (socket.readyState === WebSocket.OPEN) {
+    try { socket.send(JSON.stringify(payload)); } catch { /* close or liveness handles disconnect */ }
+  }
+}
+
+function close(socket: WebSocket, reason: string) {
+  try { socket.close(1000, reason); } catch { /* already closed */ }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === '/.well-known/assetlinks.json') {
+        const fingerprints = (env.ANDROID_CERT_SHA256 ?? '').split(',').map((value) => value.trim().toUpperCase())
+          .filter((value) => /^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/.test(value));
+        const packageName = env.ANDROID_PACKAGE ?? 'com.blackpirateapps.musii';
+        return json(fingerprints.length ? [{
+          relation: ['delegate_permission/common.handle_all_urls'],
+          target: { namespace: 'android_app', package_name: packageName, sha256_cert_fingerprints: fingerprints },
+        }] : []);
+      }
+      if (url.pathname === '/join') {
+        return env.ASSETS.fetch(new Request(new URL('/', url), request));
+      }
+      if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+
+      const create = request.method === 'POST' && url.pathname === '/api/v1/rooms';
+      const match = /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|leave|socket-ticket|ws)$/.exec(url.pathname);
+      if (!create && (!match || !roomPattern.test(match[1]))) throw new RequestError('NOT_FOUND', 404);
+      if (!create && request.method !== (match![2] === 'ws' ? 'GET' : 'POST')) {
+        throw new RequestError('METHOD_NOT_ALLOWED', 405);
+      }
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+      const limiter = create ? env.CREATE_LIMIT : match![2] === 'join' ? env.JOIN_LIMIT : undefined;
+      if (limiter && !(await limiter.limit({ key: ip })).success) throw new RequestError('RATE_LIMITED', 429);
+      const roomId = create ? id() : match![1];
+      if (create) url.pathname += '/' + roomId + '/create';
+      const room = env.ROOMS.getByName(roomId);
+      if (limiter) {
+        const parsed = await body(request);
+        return room.fetch(new Request(url, { method: 'POST', body: JSON.stringify(parsed) }));
+      }
+      return room.fetch(new Request(url, request));
+    } catch (error) {
+      return errorResponse(error);
+    }
+  },
+} satisfies ExportedHandler<Env>;
+
+export class JamRoom extends DurableObject<Env> {
+  private serial = Promise.resolve();
+
+  private ordered<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.serial.then(operation);
+    this.serial = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private async commit(state: State) {
+    // Store the next alarm and its source state in the same storage transaction.
+    const next = deadline(state);
+    await this.ctx.storage.transaction(async (tx) => {
+      await tx.put('room', state);
+      await tx.setAlarm(next);
+    });
+  }
+
+  private publish(state: State) {
+    for (const socket of this.ctx.getWebSockets()) {
+      const attachment = socket.deserializeAttachment() as SocketAttachment;
+      if (isTerminal(state)) {
+        send(socket, { type: 'room_ended', reason: state.reason });
+        close(socket, state.reason);
+      } else if (state.members.some((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId)) {
+        send(socket, snapshot(state));
+      } else {
+        close(socket, 'MEMBERSHIP_REPLACED');
+      }
+    }
+  }
+
+  private async reconcile(now: number, alarm = false): Promise<State | undefined> {
+    const stored = await this.ctx.storage.get<State>('room');
+    if (!stored) return;
+    if (deadline(stored) > now) {
+      if (alarm) await this.ctx.storage.setAlarm(deadline(stored));
+      return stored;
+    }
+    if (isTerminal(stored)) {
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const previousRevision = stored.revision;
+    const next = advance(stored, now);
+    await this.commit(next);
+    if (isTerminal(next) || next.revision !== previousRevision) this.publish(next);
+    return next;
+  }
+
+  alarm(): Promise<void> {
+    return this.ordered(async () => { await this.reconcile(Date.now(), true); });
+  }
+
+  private async create(request: Request, roomId: string, now: number) {
+    const data = await body(request);
+    const name = displayName(data.displayName);
+    const initial = data.initialTrack == null ? null : { ...track(data.initialTrack), entryId: id(9) };
+    const position = data.positionMs === undefined ? 0 : whole(data.positionMs);
+    const credential = id(32);
+    const secret = id(32);
+    const host = member('host', name, await digest(credential), now);
+    const room: Room = {
+      roomId, clockEpoch: id(), revision: 1, playbackRevision: initial ? 1 : 0,
+      createdAt: now, activityAt: now,
+      invite: { hash: await digest(secret), expires: now + idleMs },
+      members: [host], active: initial ? anchor(initial, position, now, false) : null,
+      currentTrack: initial, pending: null, natural: false, queue: [], outcomes: [],
+    };
+    await this.commit(room);
+    return json({
+      roomId, memberId: host.memberId, credential, snapshot: snapshot(room),
+      inviteUrl: this.inviteUrl(request, room, secret),
+    }, 201);
+  }
+
+  private inviteUrl(request: Request, room: Room, secret: string): string {
+    return new URL('/join#room=' + room.roomId + '&invite=' + secret, request.url).href;
+  }
+
+  private async join(request: Request, room: Room, now: number) {
+    if (room.members.length === 2) throw new RequestError('ROOM_FULL', 409);
+    const { displayName: rawName, invite } = await body(request);
+    const name = displayName(rawName);
+    if (typeof invite !== 'string' || !opaque.test(invite) || !room.invite ||
+        !sameHash(room.invite.hash, await digest(invite))) {
+      throw new RequestError('INVITE_EXPIRED', 410);
+    }
+    const credential = id(32);
+    const guest = member('guest', name, await digest(credential), now);
+    room.members.push(guest);
+    room.invite = null;
+    room.revision++;
+    room.activityAt = now;
+    await this.commit(room);
+    this.publish(room);
+    return json({ roomId: room.roomId, memberId: guest.memberId, credential, snapshot: snapshot(room) });
+  }
+
+  private async authenticate(request: Request, room: Room): Promise<Member> {
+    const credential = request.headers.get('Authorization')?.match(/^Bearer ([\w-]{43})$/)?.[1];
+    if (!credential) throw new RequestError('INVALID_CREDENTIAL', 401);
+    const hash = await digest(credential);
+    const found = room.members.find((item) => sameHash(item.hash, hash));
+    if (!found) throw new RequestError('INVALID_CREDENTIAL', 401);
+    return found;
+  }
+
+  private async acceptSocket(request: Request, room: Room, now: number) {
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') throw new RequestError('UPGRADE_REQUIRED', 426);
+    const origin = request.headers.get('Origin');
+    if (origin !== null && origin !== new URL(request.url).origin) throw new RequestError('INVALID_ORIGIN', 403);
+    const offered = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map((part) => part.trim()) ?? [];
+    const ticket = offered[1]?.match(/^ticket\.([\w-]{43})$/)?.[1];
+    if (offered.length !== 2 || offered[0] !== protocol || !ticket) throw new RequestError('INVALID_TICKET', 401);
+    const hashed = await digest(ticket);
+    const found = room.members.find((m) => m.tickets.some((t) => t.expires > now && sameHash(t.hash, hashed)));
+    if (!found) throw new RequestError('INVALID_TICKET', 401);
+
+    const { 0: client, 1: server } = new WebSocketPair();
+    const connected = found.socketId !== null;
+    found.tickets = found.tickets.filter((t) => !sameHash(t.hash, hashed) && t.expires > now);
+    found.socketId = id();
+    found.deadline = now + graceMs;
+    if (!connected) room.revision++;
+    await this.commit(room);
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ memberId: found.memberId, socketId: found.socketId } satisfies SocketAttachment);
+    this.publish(room);
+    return new Response(null, {
+      status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': protocol, 'Cache-Control': 'no-store' },
+    });
+  }
+
+  fetch(request: Request): Promise<Response> {
+    return this.ordered(async () => {
+      try {
+        const [, , , , roomId, operation] = new URL(request.url).pathname.split('/');
+        const now = Date.now();
+        const state = await this.reconcile(now);
+        if (operation === 'create' && !state) return await this.create(request, roomId, now);
+        if (!state) throw new RequestError('ROOM_ENDED', 410);
+        if (isTerminal(state)) return json({ code: 'ROOM_ENDED', reason: state.reason }, 410);
+        if (operation === 'join') return await this.join(request, state, now);
+        if (operation === 'ws') return await this.acceptSocket(request, state, now);
+        const sender = await this.authenticate(request, state);
+        if (operation === 'invite') {
+          if (sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
+          if (state.members.length > 1) throw new RequestError('ROOM_FULL', 409);
+          const secret = id(32);
+          state.invite = { hash: await digest(secret), expires: now + idleMs };
+          state.activityAt = now;
+          await this.commit(state);
+          return json({ inviteUrl: this.inviteUrl(request, state, secret) });
+        }
+        if (operation === 'socket-ticket') {
+          if (!takeRateSlot(sender.ticketUse, now, 10)) throw new RequestError('RATE_LIMITED', 429);
+          const ticket = id(32);
+          sender.tickets = sender.tickets.filter((item) => item.expires > now);
+          sender.tickets.push({ hash: await digest(ticket), expires: now + 30_000 });
+          await this.commit(state);
+          return json({ ticket });
+        }
+        if (operation === 'leave') {
+          if (sender.role === 'host') {
+            const terminal = end('HOST_LEFT', now);
+            await this.commit(terminal);
+            this.publish(terminal);
+          } else {
+            state.members = state.members.filter((m) => m !== sender);
+            state.outcomes = state.outcomes.filter((item) => item.memberId !== sender.memberId);
+            state.revision++;
+            state.activityAt = now;
+            await this.commit(state);
+            this.publish(state);
+          }
+          return json({ left: true });
+        }
+        throw new RequestError('NOT_FOUND', 404);
+      } catch (error) {
+        return errorResponse(error);
+      }
+    });
+  }
+
+  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+    const received = Date.now();
+    return this.ordered(async () => {
+      if (typeof message !== 'string' || encoder.encode(message).length > maxMessageBytes) {
+        socket.close(1009, 'MESSAGE_TOO_LARGE');
+        return;
+      }
+      const state = await this.reconcile(Date.now());
+      if (!state || isTerminal(state)) {
+        close(socket, 'ROOM_ENDED');
+        return;
+      }
+      const attachment = socket.deserializeAttachment() as SocketAttachment;
+      const { memberId, socketId } = attachment;
+      const sender = state.members.find((m) => m.memberId === memberId && m.socketId === socketId);
+      if (!sender) return;
+      let data: Record<string, unknown>;
+      try { data = object(JSON.parse(message)); } catch { return; }
+      const now = Date.now();
+      if (data.type === 'clock_ping' && typeof data.probeId === 'string' && /^[\w-]{1,64}$/.test(data.probeId)) {
+        if (sender.deadline <= now + graceMs - 20_000) {
+          sender.deadline = now + graceMs;
+          await this.commit(state);
+        }
+        send(socket, {
+          type: 'clock_pong', probeId: data.probeId, clockEpoch: state.clockEpoch,
+          serverReceivedAtMs: received, serverSentAtMs: Date.now(),
+        });
+        return;
+      }
+      if (data.type === 'playback_diagnostic') {
+        const active = state.active;
+        const measured = data.durationMs;
+        if (sender.role !== 'guest' || !active || data.entryId !== active.entryId ||
+            attachment.reportedEntry === active.entryId || typeof measured !== 'number' ||
+            !Number.isSafeInteger(measured) || measured <= 0 || measured > 7_200_000) return;
+        const deltaMs = measured - active.durationMs;
+        if (Math.abs(deltaMs) <= 3000) return;
+        socket.serializeAttachment({ ...attachment, reportedEntry: active.entryId });
+        const hostSocketId = state.members[0].socketId;
+        for (const peer of this.ctx.getWebSockets()) {
+          if ((peer.deserializeAttachment() as SocketAttachment).socketId === hostSocketId) {
+            send(peer, { type: 'playback_diagnostic', entryId: active.entryId, deltaMs });
+          }
+        }
+        return;
+      }
+      if (data.type !== 'command' || typeof data.commandId !== 'string' || !/^[\w-]{1,64}$/.test(data.commandId)) return;
+      const oldRevision = state.revision;
+      let ack: Ack;
+      const allowed = takeRateSlot(sender.commandUse, now, 60);
+      try {
+        if (!allowed) throw new RequestError('RATE_LIMITED', 429);
+        ack = commandOutcome(state, sender, command(data), now);
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        ack = {
+          type: 'command_ack', commandId: data.commandId, accepted: false, code: error.code,
+          revision: state.revision, playbackRevision: state.playbackRevision,
+        };
+      }
+      if (allowed) await this.commit(state);
+      if (oldRevision !== state.revision) this.publish(state);
+      send(socket, ack);
+      if (ack.code === 'STALE_PLAYBACK') send(socket, snapshot(state));
+    });
+  }
+
+  webSocketError(socket: WebSocket) { return this.disconnect(socket); }
+
+  webSocketClose(socket: WebSocket) { return this.disconnect(socket); }
+
+  private disconnect(socket: WebSocket) {
+    return this.ordered(async () => {
+      const now = Date.now();
+      const state = await this.reconcile(now);
+      if (!state || isTerminal(state)) return;
+      const { memberId, socketId } = socket.deserializeAttachment() as SocketAttachment;
+      const sender = state.members.find((m) => m.memberId === memberId && m.socketId === socketId);
+      if (!sender) return;
+      sender.socketId = null;
+      sender.deadline = now + graceMs;
+      state.revision++;
+      await this.commit(state);
+      this.publish(state);
+    });
+  }
+}

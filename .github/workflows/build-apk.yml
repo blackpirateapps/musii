@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      jam-base-url:
+        description: 'Optional HTTPS Jam Worker URL for this APK build'
+        type: string
+        required: false
   workflow_call:
     inputs:
       require-release-signing:
@@ -82,7 +87,14 @@ jobs:
             "keyAlias=$KEY_ALIAS" 'storeFile=upload-keystore.jks' > android/key.properties
 
       - name: Build APKs per architecture
-        run: flutter build apk --release --split-per-abi
+        env:
+          MUSII_JAM_BASE_URL: ${{ inputs.jam-base-url || vars.MUSII_JAM_BASE_URL }}
+        run: |
+          jam_args=()
+          if [[ -n "$MUSII_JAM_BASE_URL" ]]; then
+            jam_args+=("--dart-define=MUSII_JAM_BASE_URL=$MUSII_JAM_BASE_URL")
+          fi
+          flutter build apk --release --split-per-abi "${jam_args[@]}"
 
       - name: Verify architecture and media notification icons in each APK
         shell: bash

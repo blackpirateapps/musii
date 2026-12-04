@@ -7,12 +7,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../jam/presentation/jam_providers.dart';
+import '../../../jam/presentation/jam_sheet.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../../domain/entities/playback_state.dart';
 
 void showQueueSheet(BuildContext context) {
+  final jam = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(jamControllerProvider);
+  if (jam?.joined == true) {
+    showJamSheet(context, jam!);
+    return;
+  }
   showCupertinoModalPopup<void>(
     context: context,
     builder: (ctx) => const QueuePage(),
@@ -89,6 +99,22 @@ class QueuePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(jamControlsProvider).value?.joined == true) {
+      return Center(
+        child: CupertinoButton(
+          onPressed: () {
+            Navigator.of(context).pop();
+            final origin = ProviderScope.containerOf(
+              ref.context,
+              listen: false,
+            );
+            final jam = origin.read(jamControllerProvider);
+            if (jam != null && context.mounted) showJamSheet(context, jam);
+          },
+          child: const Text('Open Jam'),
+        ),
+      );
+    }
     final currentIndex = ref.watch(
       playerStateProvider.select((s) => s.value?.queueIndex ?? 0),
     );

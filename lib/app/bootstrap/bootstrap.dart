@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/filesystem/app_file_system.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/services/notification_permission_service.dart';
+import '../../features/jam/presentation/jam_providers.dart';
 import '../../features/last_fm/presentation/providers/last_fm_providers.dart';
 import '../../features/listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../features/playback/data/repositories/playback_repository_impl.dart';
@@ -139,6 +140,9 @@ Future<void> bootstrap() async {
   } catch (e, st) {
     AppLogger.error(LogCategory.ui, 'Error during bootstrap sequence', e, st);
   }
+
+  final jam = rootContainer.read(jamControllerProvider);
+  if (jam != null) unawaited(jam.restore());
 
   // 12. Render application
   runApp(
