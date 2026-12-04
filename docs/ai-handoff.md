@@ -484,3 +484,11 @@ Manually dispatch **Build and Release Musii APKs** from **Actions** on the branc
 - **Trigger**: Manual `workflow_dispatch` or push affecting Android configs.
 - **Function**: Executes Gradle `signingReport` and `keytool` on the release keystore to output SHA-1, SHA-256, and MD5 fingerprints.
 - **Output**: Posts a Markdown summary directly to `$GITHUB_STEP_SUMMARY` and uploads `android-signing-report` artifact.
+
+## YouTube Music Jam
+
+Jam is enabled by the build-time `MUSII_JAM_BASE_URL`. The app-scoped controller in `lib/features/jam` owns membership, clock synchronization, and scheduled transitions. It shares the existing `MusiiAudioHandler` with app and Android media-session actions. The handler routes participant actions through the controller and applies scheduled player updates directly. Solo state is saved before entering and restored paused on exit. The room queue, anchors, and credentials stay outside Drift playback tables. Drift remains at schema v14. The selected YouTube track still uses the existing on-device catalog, local history, and stream refresh path.
+
+The TypeScript Worker in `services/jam` commits room state and its next alarm together in a SQLite-backed Durable Object. It hosts the Vite browser client with simulated and visible YouTube playback. HTTP uses `/api/v1` and both clients negotiate `musii-jam.v1` with a one-use ticket. Host and guest credentials remain in Android secure storage or the browser tab's session storage. The host's raw invite is held for the current session. Room termination replaces stored state with a 24-hour terminal marker.
+
+Use the [Jam deployment and test instructions](../services/jam/README.md) for Cloudflare setup, APK signing associations, and the manual Android/browser role matrix. The existing GitHub Actions APK workflow accepts a per-build Jam URL and also reads the optional repository variable.

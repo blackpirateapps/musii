@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Musii Jam</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header><h1>Musii Jam</h1><p id="status" role="status" aria-live="polite">Ready to create or join a room.</p></header>
+  <section id="lobby" aria-label="Create or join a room">
+    <form id="room-form">
+      <label>Display name <input id="name" required autocomplete="nickname"></label>
+      <label>Invite link <input id="invite" type="url" placeholder="Paste an invite link" spellcheck="false" autocomplete="off"></label>
+      <p id="invite-loaded" hidden>Invite ready. Enter your name to join.</p>
+      <div class="row">
+        <button id="create" type="button" class="primary">Create room</button>
+        <button id="join" type="submit">Join room</button>
+      </div>
+    </form>
+  </section>
+  <section id="room" hidden aria-label="Listening room">
+    <div class="room-heading">
+      <div><h2 id="track">Queue is empty</h2><p id="pending" hidden></p></div>
+      <div class="row"><button id="copy-invite">Copy invite</button><button id="rotate-invite">New invite</button><button id="leave">Leave</button></div>
+    </div>
+    <input id="copy-fallback" type="text" aria-label="Invite link to copy" readonly hidden>
+    <div class="columns">
+      <div>
+        <h3>Playback</h3>
+        <div class="row" id="transport">
+          <button id="play" class="primary">Play</button><button id="pause">Pause</button><button id="next">Next</button>
+        </div>
+        <form id="seek-form" class="row">
+          <label>Position (seconds) <input id="seek" type="number" min="0" step="0.1" value="0"></label>
+          <button id="seek-button">Seek</button>
+        </form>
+        <label>Local player
+          <select id="mode"><option value="simulated">Simulated player</option><option value="youtube">YouTube player</option></select>
+        </label>
+        <div id="embed" hidden><div id="youtube-player"></div></div>
+        <div class="row">
+          <button id="enable" hidden>Enable playback</button><button id="resync">Resync</button>
+        </div>
+        <div id="simulation">
+          <label>Simulated load delay (ms) <input id="load-delay" type="number" min="0" max="30000" step="100" value="0"></label>
+          <div class="row">
+            <button id="buffer">Add simulated buffer delay</button><button id="drop">Drop connection</button><button id="reconnect">Reconnect</button>
+          </div>
+        </div>
+        <p id="player-status"></p>
+      </div>
+      <div>
+        <h3>Participants</h3><ul id="members"></ul>
+        <h3>Queue</h3><ol id="queue"></ol>
+        <form id="enqueue-form">
+          <label>Add a test track <select id="fixture"></select></label>
+          <button id="enqueue">Add to queue</button>
+        </form>
+      </div>
+    </div>
+    <details><summary>Diagnostics</summary><pre id="diagnostics"></pre><button id="copy-diagnostics">Copy diagnostics</button></details>
+  </section>
+</main>
+<script type="module" src="/main.ts"></script>
+</body>
+</html>

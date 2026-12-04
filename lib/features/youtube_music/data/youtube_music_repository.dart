@@ -145,7 +145,10 @@ class YouTubeMusicRepository {
     }
   }
 
-  Future<void> saveTracks(List<Track> tracks) async {
+  Future<void> saveTracks(
+    List<Track> tracks, {
+    bool preserveExisting = false,
+  }) async {
     final now = DateTime.now();
     try {
       await _database.batch((batch) {
@@ -177,17 +180,22 @@ class YouTubeMusicRepository {
               createdAt: now,
               updatedAt: now,
             ),
-            onConflict: DoUpdate(
-              (_) => TracksCompanion(
-                title: Value(track.title),
-                normalizedTitle: Value(track.normalizedTitle),
-                artistName: artist,
-                albumName: album,
-                durationMs: duration,
-                artworkUrl: artwork,
-                updatedAt: Value(now),
-              ),
-            ),
+            mode: preserveExisting
+                ? InsertMode.insertOrIgnore
+                : InsertMode.insert,
+            onConflict: preserveExisting
+                ? null
+                : DoUpdate(
+                    (_) => TracksCompanion(
+                      title: Value(track.title),
+                      normalizedTitle: Value(track.normalizedTitle),
+                      artistName: artist,
+                      albumName: album,
+                      durationMs: duration,
+                      artworkUrl: artwork,
+                      updatedAt: Value(now),
+                    ),
+                  ),
           );
         }
       });

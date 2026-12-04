@@ -1,0 +1,52 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/bootstrap/providers.dart';
+import '../../last_fm/presentation/providers/last_fm_providers.dart';
+import '../data/jam_controller.dart';
+import '../data/jam_transport.dart';
+import '../domain/jam_protocol.dart';
+
+final jamControllerProvider = Provider<JamController?>((ref) {
+  final url = jamBaseUrl;
+  if (url == null) return null;
+  final controller = JamController(
+    transport: JamTransport(url),
+    storage: ref.watch(secureCredentialStoreProvider),
+    audio: ref.watch(musiiAudioHandlerProvider),
+    catalog: ref.watch(youtubeMusicRepositoryProvider),
+  );
+  final connectivity = ref
+      .read(connectivityServiceProvider)
+      .onConnectivityChanged
+      .listen(
+        (_) => controller.onNetworkOrVisibilityChange(),
+        onError: (Object _) {},
+      );
+  ref.onDispose(() {
+    unawaited(connectivity.cancel());
+    controller.dispose();
+  });
+  return controller;
+});
+
+final jamControlsProvider =
+    StreamProvider<({bool joined, bool transport, bool suspended})>((ref) {
+      final controller = ref.watch(jamControllerProvider);
+      if (controller == null) return const Stream.empty();
+      final updates =
+          StreamController<({bool joined, bool transport, bool suspended})>();
+      void refresh() => updates.add((
+        joined: controller.joined,
+        transport: controller.controlsPlayback,
+        suspended: controller.locallySuspended,
+      ));
+      controller.addListener(refresh);
+      refresh();
+      ref.onDispose(() {
+        controller.removeListener(refresh);
+        unawaited(updates.close());
+      });
+      return updates.stream.distinct();
+    });

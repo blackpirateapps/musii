@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import { type Ack, type ServerMessage, type Snapshot, type Session, protocol } from '../src/protocol';
+import { fixtures } from '../web/fixtures';
+
+const [{ text: bundle }] = (await build({
+  entryPoints: ['src/worker.ts'], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'],
+})).outputFiles;
+const testOrigin = 'http://musii.test';
+
+function worker(persist?: string) {
+  return new Miniflare(convertV4MiniflareOptions({
+    name: 'musii-test', compatibilityDate: '2026-06-30',
+    modules: [{ type: 'ESModule', path: 'worker.mjs', contents: bundle }],
+    durableObjects: { ROOMS: { className: 'JamRoom', useSQLite: true } },
+    resourcePersistencePath: persist,
+    ratelimits: {
+      CREATE_LIMIT: { namespace_id: '1', simple: { limit: 5, period: 60 } },
+      JOIN_LIMIT: { namespace_id: '2', simple: { limit: 15, period: 60 } },
+    },
+    serviceBindings: { ASSETS: () => new Response('Browser harness') },
+  }));
+}
+
+function post(mf: Miniflare, path: string, body?: unknown, session?: Session) {
+  return mf.dispatchFetch(testOrigin + '/api/v1/rooms' + path, {
+    method: 'POST',
+    headers: session ? { Authorization: 'Bearer ' + session.credential } : { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+async function ticket(mf: Miniflare, session: Session): Promise<string> {
+  const response = await post(mf, '/' + session.roomId + '/socket-ticket', undefined, session);
+  assert.equal(response.status, 200);
+  return (await response.json() as { ticket: string }).ticket;
+}
+
+function upgrade(mf: Miniflare, session: Session, ticket: string, origin?: string) {
+  return mf.dispatchFetch(testOrigin + '/api/v1/rooms/' + session.roomId + '/ws', {
+    headers: {
+      Upgrade: 'websocket', 'Sec-WebSocket-Protocol': protocol + ', ticket.' + ticket,
+      ...(origin ? { Origin: origin } : {}),
+    },
+  });
+}
+
+async function attach(mf: Miniflare, session: Session, selectedTicket?: string) {
+  const response = await upgrade(mf, session, selectedTicket ?? await ticket(mf, session), testOrigin);
+  assert.equal(response.status, 101);
+  assert.equal(response.headers.get('Sec-WebSocket-Protocol'), protocol);
+  const socket = response.webSocket;
+  assert.ok(socket);
+  const messages: ServerMessage[] = [];
+  socket.addEventListener('message', (event) => messages.push(JSON.parse(String(event.data)) as ServerMessage));
+  socket.accept();
+  return {
+    socket, messages,
+    send: (message: unknown) => socket.send(JSON.stringify(message)),
+    async until<T extends ServerMessage>(match: (message: ServerMessage) => message is T): Promise<T> {
+      for (let i = 0; i < 150; i++) {
+        const item = messages.find(match);
+        if (item) return item;
+        await sleep(20);
+      }
+      throw new Error('Timed out waiting for room event');
+    },
+  };
+}
+
+const snapshot = (msg: ServerMessage): msg is Snapshot => msg.type === 'room_snapshot';
+
+test('invite preview, atomic redemption, ticket replay, socket replacement, guest controls and leave', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const created = await post(mf, '', { displayName: 'Alex' });
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get('Cache-Control'), 'no-store');
+  const host = await created.json() as Session;
+  const firstTicket = await ticket(mf, host);
+  assert.equal((await upgrade(mf, host, firstTicket, 'https://different.test')).status, 403);
+  const old = await attach(mf, host, firstTicket);
+  await old.until(snapshot);
+  assert.equal((await upgrade(mf, host, firstTicket)).status, 401);
+  const hostSocket = await attach(mf, host);
+  await hostSocket.until(snapshot);
+  old.socket.close();
+  const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
+  assert.equal((await mf.dispatchFetch(testOrigin + '/join')).status, 200);
+  const submissions = await Promise.all([1, 2].map(() => post(mf, '/' + host.roomId + '/join', { displayName: 'Alex', invite })));
+  assert.deepEqual(submissions.map((reply) => reply.status).sort(), [200, 409]);
+  const guest = await submissions.find((reply) => reply.status === 200)!.json() as Session;
+  assert.equal(guest.snapshot.members[0].connected, true);
+  const guestSocket = await attach(mf, guest);
+  await guestSocket.until(snapshot);
+  assert.equal((await post(mf, '/' + host.roomId + '/invite', undefined, host)).status, 409);
+  guestSocket.send({ type: 'command', commandId: 'guest-next', action: 'next', expectedPlaybackRevision: 0 });
+  const denied = await guestSocket.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'guest-next');
+  assert.equal(denied.code, 'HOST_ONLY');
+  const payload = { type: 'command', commandId: 'enqueue', action: 'enqueue', data: fixtures[0] };
+  guestSocket.send(payload);
+  guestSocket.send(payload);
+  await hostSocket.until((msg): msg is Snapshot => snapshot(msg) && msg.queue.length === 1);
+  await guestSocket.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'enqueue');
+  assert.equal((await post(mf, '/' + host.roomId + '/leave', undefined, guest)).status, 200);
+  assert.equal((await post(mf, '/' + host.roomId + '/socket-ticket', undefined, guest)).status, 401);
+  assert.equal((await post(mf, '/' + host.roomId + '/join', { displayName: 'Alex', invite })).status, 410);
+  assert.equal((await post(mf, '/' + host.roomId + '/invite', undefined, host)).status, 200);
+  const next = { type: 'command', commandId: 'next', action: 'next', expectedPlaybackRevision: 0 };
+  hostSocket.send(next);
+  await hostSocket.until((msg): msg is Snapshot => snapshot(msg) && msg.pending?.videoId === fixtures[0].videoId);
+  hostSocket.send({ ...next, commandId: 'stale', action: 'seek', data: { positionMs: 20 } });
+  const stale = await hostSocket.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'stale');
+  assert.equal(stale.code, 'STALE_PLAYBACK');
+  assert.equal((await post(mf, '/' + host.roomId + '/leave', undefined, host)).status, 200);
+  await hostSocket.until((msg) => msg.type === 'room_ended');
+  assert.equal((await post(mf, '/' + host.roomId + '/socket-ticket', undefined, host)).status, 410);
+});
+
+test('a committed transition and alarm survive a runtime restart', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'musii-jam-'));
+  let mf = worker(directory);
+  t.after(async () => { await mf.dispose(); await rm(directory, { recursive: true, force: true }); });
+  const created = await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] });
+  assert.equal(created.status, 201);
+  const host = await created.json() as Session;
+  const connection = await attach(mf, host);
+  await connection.until(snapshot);
+  connection.send({ type: 'command', commandId: 'play', action: 'play', expectedPlaybackRevision: 1 });
+  const before = await connection.until((msg): msg is Snapshot => snapshot(msg) && msg.pending !== null);
+  const transition = before.pending!.transitionId;
+  await mf.dispose();
+  mf = worker(directory);
+  const restored = await attach(mf, host);
+  const after = await restored.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.transitionId === transition);
+  assert.equal(after.active?.playing, true);
+  assert.equal(after.clockEpoch, host.snapshot.clockEpoch);
+  assert.equal(after.pending, null);
+});
+
+test('oversized bodies, invalid names and public request rate are bounded', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  assert.equal((await post(mf, '', { displayName: 'Hi', padding: 'a'.repeat(8192) })).status, 413);
+  assert.equal((await post(mf, '', { displayName: 'Invalid\n' })).status, 400);
+  const remaining = await Promise.all([1, 2, 3, 4, 5].map(() => post(mf, '', { displayName: 'Host' })));
+  assert.ok(remaining.some((response) => response.status === 429));
+});

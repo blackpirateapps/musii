@@ -10,6 +10,9 @@ import 'package:intl/intl.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/services/url_launcher_service.dart';
+import '../../../jam/domain/jam_protocol.dart';
+import '../../../jam/presentation/jam_providers.dart';
+import '../../../jam/presentation/jam_sheet.dart';
 import '../../../last_fm/presentation/pages/last_fm_settings_page.dart';
 import '../../../last_fm/presentation/providers/last_fm_providers.dart';
 import '../../../lyrics/presentation/pages/lyrics_sheet.dart';
@@ -281,6 +284,7 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
 
   Widget _menu() {
     final youtube = _track.youtubeVideoId != null;
+    final inJam = ref.watch(jamControlsProvider).value?.joined == true;
     final inAlbum = widget.trackContext == TrackActionContext.album;
     final inArtist = widget.trackContext == TrackActionContext.artist;
     final downloaded = _track.isPinnedOffline && _track.isCached;
@@ -293,42 +297,55 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: _ActionTile(
-                icon: const CustomPaint(
-                  size: Size(26, 19),
-                  painter: _PlayNextIcon(),
+            if (!inJam)
+              Expanded(
+                child: _ActionTile(
+                  icon: const CustomPaint(
+                    size: Size(26, 19),
+                    painter: _PlayNextIcon(),
+                  ),
+                  label: 'Play Next',
+                  onPressed: () {
+                    final playback = ref.read(playbackRepositoryProvider);
+                    _run(() => playback.playNext(_track));
+                  },
                 ),
-                label: 'Play Next',
-                onPressed: () {
-                  final playback = ref.read(playbackRepositoryProvider);
-                  _run(() => playback.playNext(_track));
-                },
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _ActionTile(
-                icon: const Icon(Icons.playlist_add, size: 28),
-                label: 'Add to Queue',
-                onPressed: () {
-                  final playback = ref.read(playbackRepositoryProvider);
-                  _run(() => playback.playLast(_track));
-                },
+            if (!inJam) const SizedBox(width: 8),
+            if (!inJam || youtube)
+              Expanded(
+                child: _ActionTile(
+                  icon: const Icon(Icons.playlist_add, size: 28),
+                  label: inJam ? 'Add to Jam' : 'Add to Queue',
+                  onPressed: () {
+                    final playback = ref.read(playbackRepositoryProvider);
+                    _run(() => playback.playLast(_track));
+                  },
+                ),
               ),
-            ),
             const SizedBox(width: 8),
             Expanded(child: _favoriteAction()),
           ],
         ),
         const SizedBox(height: 15),
-        if (!_nowPlaying)
+        if (_nowPlaying && youtube && jamBaseUrl != null)
+          _SheetRow(
+            title: inJam ? 'Jam' : 'Start a Jam',
+            leading: const Icon(CupertinoIcons.person_2, size: 22),
+            onPressed: () {
+              final jam = ref.read(jamControllerProvider);
+              if (jam != null) {
+                _run(() => showJamSheet(widget.origin, jam, create: !inJam));
+              }
+            },
+          ),
+        if (!_nowPlaying && !inJam)
           _SheetRow(
             title: _inQueue ? 'Play Now' : 'Play',
             leading: const Icon(CupertinoIcons.play, size: 22),
             onPressed: _play,
           ),
-        if (_inQueue)
+        if (_inQueue && !inJam)
           _SheetRow(
             title: 'Remove from Queue',
             leading: const Icon(CupertinoIcons.text_badge_minus, size: 23),

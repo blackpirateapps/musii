@@ -1,0 +1,127 @@
+export const protocol = 'musii-jam.v1';
+export const maxMessageBytes = 8192;
+export const graceMs = 60_000;
+export const idleMs = 30 * 60_000;
+export const maxRoomMs = 6 * 60 * 60_000;
+export const terminalMs = 24 * 60 * 60_000;
+export const allowedVideo = /^[\w-]{11}$/;
+export const opaque = /^[\w-]{43}$/;
+export const roomPattern = /^[\w-]{22}$/;
+export const encoder = new TextEncoder();
+
+export type Role = 'host' | 'guest';
+export type Track = { videoId: string; title: string; artist?: string; durationMs: number };
+export type Entry = Track & { entryId: string };
+export type Anchor = {
+  transitionId: string;
+  entryId: string;
+  videoId: string;
+  positionMs: number;
+  effectiveAtServerMs: number;
+  playing: boolean;
+  durationMs: number;
+};
+export type MemberView = { memberId: string; displayName: string; role: Role; connected: boolean };
+export type Snapshot = {
+  type: 'room_snapshot';
+  roomId: string;
+  clockEpoch: string;
+  revision: number;
+  playbackRevision: number;
+  active: Anchor | null;
+  pending: Anchor | null;
+  currentTrack: Entry | null;
+  queue: Entry[];
+  members: MemberView[];
+};
+export type Session = { roomId: string; memberId: string; credential: string; inviteUrl?: string; snapshot: Snapshot };
+export type Action = 'enqueue' | 'play' | 'pause' | 'seek' | 'next';
+export type Command = {
+  type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
+  data?: Track | { positionMs: number };
+};
+export type Ack = {
+  type: 'command_ack'; commandId: string; accepted: boolean; code?: string;
+  revision: number; playbackRevision: number;
+};
+export type Pong = {
+  type: 'clock_pong'; probeId: string; clockEpoch: string; serverReceivedAtMs: number; serverSentAtMs: number;
+};
+export type ServerMessage = Snapshot | Ack | Pong
+  | { type: 'room_ended'; reason: string }
+  | { type: 'playback_diagnostic'; entryId: string; deltaMs: number };
+
+export class RequestError extends Error {
+  constructor(readonly code: string, readonly status = 400) { super(code); }
+}
+
+export function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RequestError('INVALID_REQUEST');
+  return value as Record<string, unknown>;
+}
+
+export function whole(value: unknown, code = 'INVALID_REQUEST'): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new RequestError(code);
+  return value;
+}
+
+function cleanText(value: unknown, points: number, bytes: number, code: string): string {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cs}]/u.test(value)) throw new RequestError(code);
+  const text = value.normalize('NFC').trim();
+  if (!text || [...text].length > points || encoder.encode(text).length > bytes) throw new RequestError(code);
+  return text;
+}
+
+export function displayName(value: unknown): string {
+  return cleanText(value, 24, 96, 'INVALID_NAME');
+}
+
+export function track(value: unknown): Track {
+  const data = object(value);
+  const { videoId } = data;
+  const durationMs = whole(data.durationMs, 'INVALID_TRACK');
+  if (typeof videoId !== 'string' || !allowedVideo.test(videoId) || durationMs < 1 || durationMs > 7_200_000) {
+    throw new RequestError('INVALID_TRACK');
+  }
+  return {
+    videoId, durationMs,
+    title: cleanText(data.title, 100, 200, 'INVALID_TRACK'),
+    ...(data.artist == null ? {} : { artist: cleanText(data.artist, 70, 120, 'INVALID_TRACK') }),
+  };
+}
+
+export function command(value: Record<string, unknown>): Command {
+  const { commandId, action, expectedPlaybackRevision } = value;
+  if (typeof commandId !== 'string' || !/^[\w-]{1,64}$/.test(commandId)) throw new RequestError('INVALID_COMMAND');
+  if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
+  if (action !== 'play' && action !== 'pause' && action !== 'seek' && action !== 'next') {
+    throw new RequestError('INVALID_COMMAND');
+  }
+  return {
+    type: 'command', commandId, action,
+    expectedPlaybackRevision: whole(expectedPlaybackRevision, 'INVALID_COMMAND'),
+    ...(action === 'seek' ? { data: { positionMs: whole(object(value.data).positionMs, 'INVALID_COMMAND') } } : {}),
+  };
+}
+
+export function project(anchor: Anchor, now: number): number {
+  const elapsed = anchor.playing ? Math.max(0, now - anchor.effectiveAtServerMs) : 0;
+  return Math.max(0, Math.min(anchor.durationMs, anchor.positionMs + elapsed));
+}
+
+export function id(bytes = 16): string {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))))
+    .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+export async function digest(secret: string): Promise<string> {
+  const data = await crypto.subtle.digest('SHA-256', encoder.encode(secret));
+  return btoa(String.fromCharCode(...new Uint8Array(data)));
+}
+
+export function sameHash(a: string, b: string): boolean {
+  let mismatch = a.length ^ b.length;
+  // Every input is a base64 SHA-256 digest.
+  for (let i = 0; i < 44; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}

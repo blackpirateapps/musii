@@ -1,5 +1,7 @@
 import java.util.Properties
 import java.io.FileInputStream
+import java.net.URI
+import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -14,6 +16,18 @@ if (hasKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val jamAppLinkHost = (project.findProperty("dart-defines") as? String)
+    ?.split(",")
+    ?.mapNotNull { encoded ->
+        runCatching { String(Base64.getDecoder().decode(encoded), Charsets.UTF_8) }.getOrNull()
+    }
+    ?.firstOrNull { it.startsWith("MUSII_JAM_BASE_URL=") }
+    ?.substringAfter("=")
+    ?.let { raw -> runCatching { URI(raw) }.getOrNull() }
+    ?.takeIf { it.scheme == "https" && it.userInfo == null && it.query == null && it.fragment == null &&
+        (it.path.isNullOrEmpty() || it.path == "/") }
+    ?.host ?: "musii-jam.invalid"
+
 android {
     namespace = "com.blackpirateapps.musii"
     compileSdk = flutter.compileSdkVersion
@@ -27,6 +41,7 @@ android {
 
     defaultConfig {
         applicationId = "com.blackpirateapps.musii"
+        manifestPlaceholders["jamAppLinkHost"] = jamAppLinkHost
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
