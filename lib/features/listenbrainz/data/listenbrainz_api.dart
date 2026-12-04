@@ -13,7 +13,8 @@ enum ListenBrainzItemType {
     'release-groups',
     'release_group_mbids',
     'releasegroup',
-  );
+  ),
+  artist('artist', 'artist', 'artists', 'artist_mbids', 'artist');
 
   const ListenBrainzItemType(
     this.webPath,
@@ -40,6 +41,13 @@ typedef ListenBrainzQuery = ({
 });
 
 typedef ListenBrainzStats = ({String mbid, int? listens, int? listeners});
+
+ListenBrainzQuery listenBrainzArtistQuery(String name) => (
+  type: ListenBrainzItemType.artist,
+  title: name,
+  artist: null,
+  release: null,
+);
 
 Uri listenBrainzSearchUrl(ListenBrainzQuery query) =>
     Uri.https('listenbrainz.org', '/search/', {
@@ -146,13 +154,17 @@ class ListenBrainzApi {
 
   Future<ListenBrainzStats?> getStats(ListenBrainzQuery query) async {
     final title = query.title.trim();
-    final artist = query.artist?.trim();
-    if (title.isEmpty || artist == null || artist.isEmpty) return null;
+    final artist = query.artist?.trim() ?? '';
     final type = query.type;
+    final isArtist = type == ListenBrainzItemType.artist;
+    if (title.isEmpty || (!isArtist && artist.isEmpty)) return null;
+    final searchTerms = [
+      '${type.titleField}:${_quoted(title)}',
+      if (!isArtist) 'artist:${_quoted(artist)}',
+    ].join(' AND ');
     final search = await _request(
       Uri.https('musicbrainz.org', '/ws/2/${type.entity}', {
-        'query':
-            '${type.titleField}:${_quoted(title)} AND artist:${_quoted(artist)}',
+        'query': searchTerms,
         'fmt': 'json',
         'limit': '10',
       }),
@@ -163,7 +175,10 @@ class ListenBrainzApi {
         final id = entry['id'];
         return id is String &&
             _mbidPattern.hasMatch(id) &&
-            _matches(entry, title, artist);
+            (isArtist
+                ? entry['name'] is String &&
+                      _normalize(entry['name'] as String) == _normalize(title)
+                : _matches(entry, title, artist));
       },
     ).toList();
     final release = _normalize(query.release ?? '');
@@ -172,7 +187,7 @@ class ListenBrainzApi {
         : matches.where((entry) => _hasRelease(entry, release)).toList();
     final candidates = onRelease.isEmpty ? matches : onRelease;
     final ids = candidates.map((entry) => entry['id'] as String).toSet();
-    if (ids.isEmpty) return null;
+    if (ids.isEmpty || (isArtist && ids.length > 1)) return null;
 
     final popularity = await _request(
       Uri.https(_host, '/1/popularity/${type.entity}'),

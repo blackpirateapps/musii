@@ -13,6 +13,7 @@ import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
+import 'package:musii/features/library/presentation/widgets/artist_detail_view.dart';
 import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
@@ -22,6 +23,7 @@ import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_account.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
+import 'package:musii/features/youtube_music/presentation/youtube_music_catalog_widgets.dart';
 
 class _Catalog extends Mock implements YouTubeMusicRepository {}
 
@@ -501,6 +503,116 @@ void main() {
       () =>
           playback.playTrack(_second, queue: [_first, _second], queueIndex: 1),
     ).called(1);
+  });
+
+  testWidgets('artist redesign keeps catalog shelves and paginated results', (
+    tester,
+  ) async {
+    const artist = (
+      browseId: 'UC_artist',
+      category: YouTubeMusicCategory.artists,
+      title: 'Catalog Artist',
+      subtitle: null,
+      artworkUrl: null,
+    );
+    final songs = [
+      _first,
+      for (var index = 2; index <= 4; index++)
+        _second.copyWith(
+          id: 'artist_catalog_$index',
+          title: 'Catalog song $index',
+        ),
+    ];
+    when(() => catalog.browseCollection(artist.browseId)).thenAnswer(
+      (_) async => (
+        sections: [
+          (
+            title: 'Songs',
+            tracks: songs,
+            collections: <YouTubeMusicCollection>[],
+          ),
+          (title: 'Playlists', tracks: <Track>[], collections: [_playlist]),
+        ],
+        nextPage: 'artist-continuation',
+      ),
+    );
+    when(
+      () => catalog.browseCollection(
+        artist.browseId,
+        nextPage: 'artist-continuation',
+      ),
+    ).thenAnswer(
+      (_) async => (
+        sections: [
+          (
+            title: 'Singles',
+            tracks: [_second],
+            collections: <YouTubeMusicCollection>[],
+          ),
+        ],
+        nextPage: null,
+      ),
+    );
+    when(() => playback.playCollection(songs, startIndex: 0, shuffle: true))
+        .thenAnswer((_) async {});
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          listenBrainzStatsProvider.overrideWith((_, _) async => null),
+          youtubeMusicRepositoryProvider.overrideWithValue(catalog),
+          playbackRepositoryProvider.overrideWithValue(playback),
+          playerStateProvider.overrideWith(
+            (_) => Stream.value(const PlayerStateSnapshot()),
+          ),
+        ],
+        child: CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: Builder(
+              builder: (context) => Center(
+                child: CupertinoButton(
+                  onPressed: () => openYouTubeMusicCollection(context, artist),
+                  child: const Text('Open Artist'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Artist'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtistDetailView), findsOneWidget);
+    expect(find.text('Top Songs'), findsOneWidget);
+    expect(find.text('Catalog song 4'), findsNothing);
+    await tester.tap(find.text('Shuffle'));
+    await tester.pumpAndSettle();
+    verify(() => catalog.saveTracks(songs)).called(1);
+    verify(() => playback.playCollection(songs, startIndex: 0, shuffle: true))
+        .called(1);
+    await tester.tap(_seeAll('Top Songs'));
+    await tester.pumpAndSettle();
+    expect(find.text('Catalog song 4'), findsOneWidget);
+    final scrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text(_playlist.title),
+      160,
+      scrollable: scrollable,
+    );
+    expect(find.text('Playlists'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Load More'),
+      160,
+      scrollable: scrollable,
+    );
+    await tester.tap(find.text('Load More'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Singles'),
+      120,
+      scrollable: scrollable,
+    );
+    expect(find.text('Second song'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

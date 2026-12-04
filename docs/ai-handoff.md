@@ -68,6 +68,12 @@ The music library regressions cover Unicode identity repair on incremental sync,
 - An account instance scopes the mixes request. Authentication rejection replaces private content with reconnect controls. A network error keeps that account and any cached mixes and offers a retry. Drive OAuth and YouTube Music sign-in remain independent.
 - Home uses the existing greeting, account controls, artwork fallbacks, navigation shell, and MiniPlayer. The dark backdrop uses warm and cool gradients. Light mode uses the app's Cupertino palette. Live position ticks update the scrubber and mini-player progress independently of the Home feed.
 
+#### Artist detail
+
+- The [shared artist layout](../lib/features/library/presentation/widgets/artist_detail_view.dart) serves both the local artist route and YouTube Music. Play and Shuffle use the available queue. Track menus, source navigation, the mini-player, and the tab dock continue to use their existing app integrations.
+- The [local page](../lib/features/library/presentation/pages/artist_detail_page.dart) previews three songs ordered by Musii playback history, with title order breaking ties. See All opens the complete queue. Artist albums, guest releases, and playlists containing tracks by that artist update from the library.
+- [YouTube Music artist pages](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart) keep the provider’s sections and continuation controls. The header shows global ListenBrainz listens when the artist has an unambiguous MusicBrainz match and ListenBrainz returns a count.
+
 ### 2. Now Playing Experience (Visual Authority)
 
 Located in `lib/features/playback/presentation/pages/now_playing_page.dart`:

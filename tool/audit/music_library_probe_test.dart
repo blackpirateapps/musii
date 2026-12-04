@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -358,6 +359,68 @@ void main() {
       2,
     );
   });
+
+  test(
+    'artist details rank songs and separate albums with guest tracks',
+    () async {
+      listing = [audio('a'), audio('b'), audio('c')];
+      extractor.customMetadata.addAll({
+        'a.mp3': const ParsedAudioMetadata(
+          title: 'Alpha',
+          artist: 'Solo Artist',
+          album: 'Solo Release',
+          durationMs: 180000,
+          format: 'MP3',
+          fileSize: 3,
+        ),
+        'b.mp3': const ParsedAudioMetadata(
+          title: 'Guest Track',
+          artist: 'Solo Artist',
+          albumArtist: 'Other Artist',
+          album: 'Other Release',
+          durationMs: 180000,
+          format: 'MP3',
+          fileSize: 3,
+        ),
+        'c.mp3': const ParsedAudioMetadata(
+          title: 'Other Track',
+          artist: 'Other Artist',
+          album: 'Other Release',
+          durationMs: 180000,
+          format: 'MP3',
+          fileSize: 3,
+        ),
+      });
+      await sync();
+      final artist = (await library.watchAllArtists().first).singleWhere(
+        (artist) => artist.name == 'Solo Artist',
+      );
+      final states = StreamIterator(library.watchArtist(artist.id));
+      addTearDown(states.cancel);
+      expect(await states.moveNext(), isTrue);
+      expect(states.current!.albums.single.title, 'Solo Release');
+      expect(states.current!.appearances.single.title, 'Other Release');
+      expect(states.current!.artist.albumCount, 1);
+      expect(states.current!.topTracks.map((track) => track.title), [
+        'Alpha',
+        'Guest Track',
+      ]);
+      await db
+          .into(db.recentlyPlayed)
+          .insert(
+            RecentlyPlayedCompanion.insert(
+              id: 'played_guest',
+              trackId: 'track_b',
+              playedAt: DateTime.utc(2026),
+            ),
+          );
+      expect(await states.moveNext(), isTrue);
+      expect(states.current!.topTracks.map((track) => track.title), [
+        'Guest Track',
+        'Alpha',
+      ]);
+    },
+  );
 
   test('a track-only change updates an open album and artist', () async {
     listing = [audio('a')];

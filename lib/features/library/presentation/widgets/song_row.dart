@@ -15,6 +15,8 @@ class SongRow extends StatelessWidget {
   final int? trackNumber;
   final bool compact;
   final String? subtitle;
+  final double artworkSize;
+  final EdgeInsetsGeometry? padding;
 
   const SongRow({
     super.key,
@@ -26,6 +28,8 @@ class SongRow extends StatelessWidget {
     this.trackNumber,
     this.compact = false,
     this.subtitle,
+    this.artworkSize = 52,
+    this.padding,
   });
 
   String _formatDuration(int ms) {
@@ -42,7 +46,10 @@ class SongRow extends StatelessWidget {
     final artist = track.artistName ?? 'Unknown Artist';
     final album = track.displayAlbumName;
     final showAlbumOnOwnLine =
-        !compact && track.youtubeVideoId != null && album != null;
+        !compact &&
+        subtitle == null &&
+        track.youtubeVideoId != null &&
+        album != null;
     final detail =
         subtitle ??
         (compact
@@ -71,10 +78,12 @@ class SongRow extends StatelessWidget {
         }
       },
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? AppSpacing.lg : AppSpacing.md,
-          vertical: compact ? AppSpacing.xxs : AppSpacing.sm,
-        ),
+        padding:
+            padding ??
+            EdgeInsets.symmetric(
+              horizontal: compact ? AppSpacing.lg : AppSpacing.md,
+              vertical: compact ? AppSpacing.xxs : AppSpacing.sm,
+            ),
         child: Row(
           children: [
             if (trackNumber != null)
@@ -101,7 +110,7 @@ class SongRow extends StatelessWidget {
                     artworkUrl: track.artworkUrl,
                     title: track.title,
                     artist: track.artistName,
-                    size: 52,
+                    size: artworkSize,
                     borderRadius: 10.0,
                   ),
                 ),

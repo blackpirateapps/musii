@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/features/listenbrainz/data/listenbrainz_api.dart';
 import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.dart';
 import 'package:musii/app/router/app_router.dart';
 import 'package:musii/app/theme/app_theme.dart';
@@ -14,11 +15,14 @@ import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/domain/entities/sync_progress.dart';
 import 'package:musii/features/library/presentation/pages/album_detail_page.dart';
+import 'package:musii/features/library/presentation/pages/artist_detail_page.dart';
+import 'package:musii/features/library/presentation/widgets/artist_detail_view.dart';
 import 'package:musii/features/library/presentation/widgets/library_surfaces.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/widgets/mini_player.dart';
 import 'package:musii/features/playlists/domain/entities/playlist.dart';
+import 'package:musii/features/playlists/presentation/pages/playlist_detail_page.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_account.dart';
@@ -113,6 +117,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_owner);
+    registerFallbackValue(_driveSong);
     registerFallbackValue(YouTubeMusicCategory.songs);
   });
 
@@ -133,6 +138,13 @@ void main() {
         shuffle: any(named: 'shuffle'),
       ),
     ).thenAnswer((_) async {});
+    when(
+      () => playback.playTrack(
+        any(),
+        queue: any(named: 'queue'),
+        queueIndex: any(named: 'queueIndex'),
+      ),
+    ).thenAnswer((_) async {});
   });
 
   Future<void> mount(
@@ -145,6 +157,7 @@ void main() {
     Size size = const Size(400, 865),
     double textScale = 1,
     bool light = false,
+    ArtistWithAlbums? artistDetail,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -154,13 +167,31 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     session = _Account(account);
+    final playlists = [
+      Playlist(
+        id: 'local_list',
+        name: 'Local Playlist',
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      ),
+    ];
     appRouter.go(location);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           listenBrainzAccountProvider.overrideWith((ref) => Stream.value(null)),
           isAlbumFavoriteProvider.overrideWith((_, _) => Stream.value(false)),
-          listenBrainzStatsProvider.overrideWith((_, _) async => null),
+          listenBrainzStatsProvider.overrideWith(
+            (_, query) async =>
+                query ==
+                    listenBrainzArtistQuery(artistDetail?.artist.name ?? '')
+                ? (
+                    mbid: 'b1392450-e666-3926-a536-22c65f834433',
+                    listens: 86,
+                    listeners: 24,
+                  )
+                : null,
+          ),
           youtubeMusicAccountProvider.overrideWith(() => session),
           youtubeMusicRepositoryProvider.overrideWithValue(catalog),
           playbackRepositoryProvider.overrideWithValue(playback),
@@ -187,18 +218,17 @@ void main() {
               ),
             ]),
           ),
-          playlistsProvider.overrideWith(
-            (_) => Stream.value([
-              Playlist(
-                id: 'local_list',
-                name: 'Local Playlist',
-                createdAt: DateTime(2026),
-                updatedAt: DateTime(2026),
-              ),
-            ]),
-          ),
+          playlistsProvider.overrideWith((_) => Stream.value(playlists)),
           playlistTracksProvider('local_list')
               .overrideWith((_) => Stream.value([])),
+          if (artistDetail != null) ...[
+            artistDetailProvider(artistDetail.artist.id)
+                .overrideWith((_) => Stream.value(artistDetail)),
+            artistPlaylistsProvider(artistDetail.artist.id)
+                .overrideWith((_) => Stream.value(playlists)),
+            playlistEntriesProvider('local_list')
+                .overrideWith((_) => Stream.value([])),
+          ],
           drivePlaylistsProvider.overrideWith((_) => Stream.value([])),
           syncProgressProvider.overrideWith(
             (_) => Stream.value(const SyncProgress()),
@@ -219,6 +249,114 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'artist page keeps the full queue, related releases and play routes',
+    (tester) async {
+      final tracks = [
+        for (var index = 1; index <= 4; index++)
+          _driveSong.copyWith(
+            id: 'artist_song_$index',
+            title: 'Harbor Song $index',
+            albumName: 'Shared Album',
+            durationMs: 222000,
+          ),
+      ];
+      await mount(
+        tester,
+        location: '/library/artist/drive_artist',
+        player: PlayerStateSnapshot(currentTrack: tracks[1]),
+        artistDetail: ArtistWithAlbums(
+          artist: const Artist(
+            id: 'drive_artist',
+            name: 'Blue Harbor',
+            normalizedName: 'blue harbor',
+            artworkPath: '/tmp/artist_fixture.png',
+          ),
+          albums: const [_driveAlbum],
+          appearances: const [
+            Album(
+              id: 'guest',
+              title: 'Guest Release',
+              normalizedTitle: 'guest release',
+            ),
+          ],
+          topTracks: tracks,
+        ),
+      );
+      expect(find.text('Blue Harbor'), findsOneWidget);
+      expect(find.text('4 songs · 1 album'), findsOneWidget);
+      expect(find.text('ListenBrainz · 86 global listens'), findsOneWidget);
+      expect(find.text('3:42'), findsNWidgets(3));
+      expect(find.text('Harbor Song 4'), findsNothing);
+      expect(
+        find.bySemanticsLabel('More options for Harbor Song 1'),
+        findsOneWidget,
+      );
+      expect(find.byType(MiniPlayer), findsOneWidget);
+      expect(find.byType(CupertinoTabBar), findsOneWidget);
+      await _tap(
+        tester,
+        find.bySemanticsLabel('More options for Harbor Song 1'),
+      );
+      expect(find.text('Play Next'), findsOneWidget);
+      expect(find.text('Add to Playlist'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('Close'));
+      await _tap(tester, find.widgetWithText(CupertinoButton, 'Shuffle'));
+      verify(
+        () => playback.playCollection(tracks, startIndex: 0, shuffle: true),
+      ).called(1);
+      await _tap(tester, find.byKey(const ValueKey('artist_song_2')));
+      verify(() => playback.playTrack(tracks[1], queue: tracks, queueIndex: 1))
+          .called(1);
+      await _tap(tester, find.text('See All'));
+      expect(find.byType(ArtistSongsPage), findsOneWidget);
+      await _tap(tester, find.text('Harbor Song 4'));
+      verify(() => playback.playTrack(tracks[3], queue: tracks, queueIndex: 3))
+          .called(1);
+      appRouter.pop();
+      await tester.pumpAndSettle();
+
+      final scrollable = find
+          .descendant(
+            of: find.byType(ArtistDetailView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Guest Release'),
+        160,
+        scrollable: scrollable,
+      );
+      expect(find.text('Appears On'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Local Playlist'),
+        160,
+        scrollable: scrollable,
+      );
+      await _tap(tester, find.text('Local Playlist'));
+      expect(
+        tester
+            .widget<PlaylistDetailPage>(find.byType(PlaylistDetailPage))
+            .playlistId,
+        'local_list',
+      );
+      appRouter.pop();
+      tester.view.physicalSize = const Size(320, 620);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.7;
+      await tester.pumpAndSettle();
+      tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      final shuffle = find.widgetWithText(CupertinoButton, 'Shuffle');
+      await tester.ensureVisible(shuffle);
+      await tester.pumpAndSettle();
+      await _tap(tester, shuffle);
+      verify(
+        () => playback.playCollection(tracks, startIndex: 0, shuffle: true),
+      ).called(1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'category inherits selection and keeps local filters on branch changes',

@@ -62,6 +62,9 @@ void main() {
                 title: 'Same recording',
                 normalizedTitle: 'same recording',
                 artistName: const Value('Same artist'),
+                artistId: Value(
+                  id == youtubeId ? 'other_artist' : 'drive_artist',
+                ),
                 durationMs: const Value(180000),
                 createdAt: timestamp,
                 updatedAt: timestamp,
@@ -124,12 +127,23 @@ void main() {
       final drivePlaylists = StreamIterator(
         playlistRepo.watchPlaylists(driveOnly: true),
       );
+      final artistPlaylists = StreamIterator(
+        playlistRepo.watchPlaylists(artistId: 'drive_artist'),
+      );
       addTearDown(drivePlaylists.cancel);
+      addTearDown(artistPlaylists.cancel);
       expect(await drivePlaylists.moveNext(), isTrue);
       expect(drivePlaylists.current, isEmpty);
+      expect(await artistPlaylists.moveNext(), isTrue);
+      expect(artistPlaylists.current, isEmpty);
       await playlistRepo.addTrackToPlaylist(playlistId, driveId);
       expect(await drivePlaylists.moveNext(), isTrue);
       expect(drivePlaylists.current.single.id, playlistId);
+      expect(await artistPlaylists.moveNext(), isTrue);
+      expect(artistPlaylists.current.single.id, playlistId);
+      await playlistRepo.removeTrackFromPlaylist(playlistId, driveId);
+      expect(await artistPlaylists.moveNext(), isTrue);
+      expect(artistPlaylists.current, isEmpty);
     },
   );
 

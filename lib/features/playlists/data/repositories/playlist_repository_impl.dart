@@ -64,23 +64,24 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
   }
 
   @override
-  Stream<List<Playlist>> watchPlaylists({bool driveOnly = false}) {
+  Stream<List<Playlist>> watchPlaylists({
+    bool driveOnly = false,
+    String? artistId,
+  }) {
     final playlists = _database.playlists;
     final query = _database.select(playlists)
       ..orderBy([(tbl) => OrderingTerm.desc(tbl.updatedAt)]);
-    if (driveOnly) {
+    if (driveOnly || artistId != null) {
       final entries = _database.playlistTracks;
       final tracks = _database.tracks;
-      final driveEntries =
-          _database.selectOnly(entries).join([
-              innerJoin(tracks, tracks.id.equalsExp(entries.trackId)),
-            ])
-            ..addColumns([entries.id])
-            ..where(
-              entries.playlistId.equalsExp(playlists.id) &
-                  tracks.driveFileId.isNotNull(),
-            );
-      query.where((_) => existsQuery(driveEntries));
+      final matchingEntries = _database.selectOnly(entries).join([
+        innerJoin(tracks, tracks.id.equalsExp(entries.trackId)),
+      ])..addColumns([entries.id]);
+      var matches = entries.playlistId.equalsExp(playlists.id);
+      if (driveOnly) matches &= tracks.driveFileId.isNotNull();
+      if (artistId != null) matches &= tracks.artistId.equals(artistId);
+      matchingEntries.where(matches);
+      query.where((_) => existsQuery(matchingEntries));
     }
     return query.watch().map((rows) {
       return rows

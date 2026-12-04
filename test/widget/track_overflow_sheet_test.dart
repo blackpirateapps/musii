@@ -256,6 +256,8 @@ void main() {
           (_) async => (tracks: <Track>[], nextPage: null, header: null),
         );
       } else {
+        when(() => listenBrainz.getStats(listenBrainzArtistQuery(title)))
+            .thenAnswer((_) async => null);
         when(() => catalog.browseCollection(id)).thenAnswer(
           (_) async => (sections: <YouTubeMusicSection>[], nextPage: null),
         );

@@ -262,6 +262,61 @@ void main() {
     );
   });
 
+  for (final ambiguous in [false, true]) {
+    test(
+      'artist stats ${ambiguous ? 'skip ambiguous artists' : 'use ListenBrainz popularity'}',
+      () async {
+        const artistId = 'e30fdc9e-9918-46e5-95da-1f421cd16a12';
+        const otherId = 'd00a2c9f-3d26-41b0-8a2a-d48f29736d2b';
+        var popularityCalls = 0;
+        final client = MockClient((request) async {
+          if (request.url.host == 'musicbrainz.org') {
+            expect(request.url.path, '/ws/2/artist');
+            expect(
+              request.url.queryParameters['query'],
+              'artist:"Blue Harbor"',
+            );
+            return http.Response(
+              jsonEncode({
+                'artists': [
+                  {'id': artistId, 'name': 'Blue Harbor'},
+                  {
+                    'id': otherId,
+                    'name': ambiguous ? 'Blue Harbor' : 'New Harbor',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          popularityCalls++;
+          expect(request.url.path, '/1/popularity/artist');
+          expect(jsonDecode(request.body), {
+            'artist_mbids': [artistId],
+          });
+          return http.Response(
+            jsonEncode([
+              {
+                'artist_mbid': artistId,
+                'total_listen_count': 86,
+                'total_user_count': 24,
+              },
+            ]),
+            200,
+          );
+        });
+        addTearDown(client.close);
+        final result = await ListenBrainzApi(client)
+            .getStats(listenBrainzArtistQuery('Blue Harbor'));
+        expect(
+          result,
+          ambiguous ? null : (mbid: artistId, listens: 86, listeners: 24),
+        );
+        expect(popularityCalls, ambiguous ? 0 : 1);
+      },
+    );
+  }
+
   test(
     'track stats prefer a matching release and use its ListenBrainz counts',
     () async {
