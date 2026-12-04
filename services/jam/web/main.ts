@@ -1,6 +1,6 @@
 import {
   type Action, type Anchor, type Command, type ServerMessage, type Session, type Snapshot,
-  opaque, project, protocol, roomPattern,
+  maxMembers, opaque, playbackDriftMs, project, protocol, roomPattern,
 } from '../src/protocol';
 import { RoomClock } from './clock';
 import { fixtures } from './fixtures';
@@ -35,8 +35,8 @@ let reconnectDelay = 400;
 let manuallyDropped = false;
 let opening = false;
 let leaving = false;
+let updatingRoom = false;
 let youtubeAttached = false;
-let needsCatchup = false;
 let appliedTransition: string | undefined;
 let correctionSamples = 0;
 let lastCorrection = 0;
@@ -51,6 +51,8 @@ const serverNow = () => clock.serverTime(performance.now());
 const ownMember = () => snapshot?.members.find((member) => member.memberId === membership?.memberId);
 const socketOpen = () => socket?.readyState === WebSocket.OPEN;
 const connected = () => socketOpen() && connection === 'Connected';
+const seatFree = () => !!snapshot && snapshot.members.length < maxMembers;
+const canControl = () => ownMember()?.role === 'host' || snapshot?.guestControls === true;
 
 function parseInvite(url: URL): Invite | undefined {
   const hash = new URLSearchParams(url.hash.slice(1));
@@ -86,15 +88,18 @@ function report(message: string) {
 }
 
 const messages: Record<string, string> = {
-  INVITE_EXPIRED: 'This invite expired. Ask the host for a fresh link.',
-  ROOM_FULL: 'This room already has two participants.',
+  INVITE_EXPIRED: 'This invite expired. Ask a participant for a fresh link.',
+  ROOM_FULL: 'This room already has ' + maxMembers + ' participants.',
   ROOM_ENDED: 'This room has ended.',
   INVALID_CREDENTIAL: 'Your seat has expired.',
+  REMOVED: 'The host removed you from the Jam.',
+  GUEST_NOT_FOUND: 'That guest has already left the Jam.',
   INVALID_NAME: 'Enter a display name with 1–24 characters and no control characters.',
   QUEUE_EMPTY: 'Add a track to the queue first.',
   QUEUE_FULL: 'The room queue is full.',
   STALE_PLAYBACK: 'Playback changed before your request. Try again.',
   RATE_LIMITED: 'Too many requests. Try again in a moment.',
+  HOST_ONLY: 'Only the host can do that in this Jam.',
   HOST_LEFT: 'The host ended the room.',
   HOST_DISCONNECTED: 'The host could not reconnect. The room ended.',
   ROOM_EXPIRED: 'The room reached its six-hour limit.',
@@ -207,7 +212,6 @@ async function connect() {
       if (attempt !== currentAttempt) return;
       reconnectDelay = 400;
       clock.reset(snapshot?.clockEpoch);
-      needsCatchup = true;
       probe();
       render();
     };
@@ -244,7 +248,16 @@ function probe() {
       if (current !== socket || !socketOpen()) return;
       const probeId = crypto.randomUUID();
       clock.probe(probeId, performance.now());
-      socket!.send(JSON.stringify({ type: 'clock_ping', probeId }));
+      const now = serverNow();
+      const active = now === undefined ? undefined : currentAnchor(now);
+      const local = player();
+      const position = local.position();
+      socket!.send(JSON.stringify({
+        type: 'clock_ping', probeId,
+        ...(i === 0 && active && active.transitionId === appliedTransition &&
+          (local.state === 'Playing' || local.state === 'Paused') && position !== null
+          ? { entryId: active.entryId, transitionId: active.transitionId, positionMs: Math.round(position) } : {}),
+      }));
     }, i * 60);
   }
 }
@@ -267,7 +280,8 @@ function receive(message: ServerMessage) {
       } else if (snapshot.revision > message.revision) {
         return;
       }
-      if (message.members.length === 2) {
+      if (message.members.length >= maxMembers ||
+          message.inviteVersion !== snapshot?.inviteVersion) {
         inviteUrl = undefined;
         showCopyFallback();
       }
@@ -282,10 +296,7 @@ function receive(message: ServerMessage) {
       break;
     case 'clock_pong':
       clock.accept(message, performance.now());
-      if (clock.offset !== undefined && needsCatchup) {
-        needsCatchup = false;
-        applyTimeline(true);
-      } else applyTimeline();
+      applyTimeline();
       break;
     case 'command_ack':
       pendingCommands.delete(message.commandId);
@@ -328,7 +339,7 @@ function appPlayerStop() {
 }
 
 function sendCommand(action: Action, data?: Command['data']) {
-  if (!snapshot || !connected() || (action !== 'enqueue' && ownMember()?.role !== 'host')) return;
+  if (!snapshot || !connected() || (action !== 'enqueue' && !canControl())) return;
   const command: Command = {
     type: 'command', commandId: crypto.randomUUID(), action, data,
     ...(action === 'enqueue' ? {} : { expectedPlaybackRevision: snapshot.playbackRevision }),
@@ -341,31 +352,50 @@ function sendCommand(action: Action, data?: Command['data']) {
 function render() {
   const active = !!membership;
   const host = ownMember()?.role === 'host';
-  const seatFree = (snapshot?.members.length ?? 0) === 1;
   const online = connected();
   element('lobby').hidden = active;
   element('room').hidden = !active;
   element<HTMLButtonElement>('create').disabled = opening;
   element<HTMLButtonElement>('join').disabled = opening;
   status.textContent = pageMessage || (active
-    ? online && seatFree && host ? 'Connected · waiting for a guest' : connection
+    ? online && snapshot?.members.length === 1 && host ? 'Connected · waiting for a guest' : connection
     : 'Ready to create or join a room.');
   const track = snapshot?.currentTrack;
   element('track').textContent = track ? track.title + (track.artist ? ' · ' + track.artist : '') : 'No track cued';
   element('pending').hidden = !snapshot?.pending;
   const nextEntry = snapshot?.queue.find((entry) => entry.entryId === snapshot?.pending?.entryId);
   element('pending').textContent = snapshot?.pending ? (nextEntry ? 'Up next: ' + nextEntry.title : 'Playback change scheduled') : '';
-  element('copy-invite').hidden = !host || !seatFree;
-  element('rotate-invite').hidden = !host || !seatFree;
+  element('copy-invite').hidden = !seatFree();
+  element('rotate-invite').hidden = !seatFree();
   element<HTMLButtonElement>('rotate-invite').disabled = !online;
   element<HTMLButtonElement>('copy-invite').disabled = !inviteUrl && !online;
-  for (const id of ['play', 'pause', 'next', 'seek-button']) element<HTMLButtonElement>(id).disabled = !host || !online;
-  element<HTMLInputElement>('seek').disabled = !host || !online;
+  for (const id of ['play', 'pause', 'next', 'seek-button']) element<HTMLButtonElement>(id).disabled = !canControl() || !online;
+  element<HTMLInputElement>('seek').disabled = !canControl() || !online;
   element<HTMLButtonElement>('enqueue').disabled = !online;
   element<HTMLButtonElement>('leave').disabled = leaving;
   const asList = (values: string[]) => values.map((value) => Object.assign(document.createElement('li'), { textContent: value }));
-  element('members').replaceChildren(...asList(snapshot?.members.map((m) =>
-    m.displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting')) ?? []));
+  element('participants').textContent = 'Participants (' + (snapshot?.members.length ?? 0) + '/' + maxMembers + ')';
+  element('guest-controls-setting').hidden = !host;
+  const guestControls = element<HTMLInputElement>('guest-controls');
+  if (!updatingRoom) guestControls.checked = snapshot?.guestControls === true;
+  guestControls.disabled = !online || updatingRoom;
+  element('members').replaceChildren(...(snapshot?.members.map((m) => {
+    const item = document.createElement('li');
+    item.textContent = m.displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting');
+    if (host && m.role === 'guest') {
+      const remove = document.createElement('button');
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove ' + m.displayName);
+      remove.disabled = !online || updatingRoom;
+      remove.onclick = () => {
+        if (confirm('Remove ' + m.displayName + '? Existing invite links will expire.')) {
+          void updateRoom('remove', { memberId: m.memberId });
+        }
+      };
+      item.append(' ', remove);
+    }
+    return item;
+  }) ?? []));
   element('queue').replaceChildren(...asList(snapshot?.queue.map((entry) =>
     entry.title + (entry.artist ? ' · ' + entry.artist : '')) ?? []));
 }
@@ -407,10 +437,12 @@ function showCopyFallback(url?: string) {
 }
 
 async function share(rotate: boolean) {
-  if (!membership) return;
+  const session = membership;
+  if (!session || !seatFree()) return;
   try {
     if (!inviteUrl || rotate || performance.now() >= inviteExpires) {
-      const result = await post<{ inviteUrl: string }>('/' + membership.roomId + '/invite', undefined, membership);
+      const result = await post<{ inviteUrl: string; inviteVersion: number }>('/' + session.roomId + '/invite', undefined, session);
+      if (membership !== session || !seatFree() || result.inviteVersion !== snapshot?.inviteVersion) return;
       inviteUrl = result.inviteUrl;
       inviteExpires = performance.now() + 29 * 60_000;
     }
@@ -423,6 +455,20 @@ async function share(rotate: boolean) {
       showCopyFallback(inviteUrl);
       report('Select and copy the invite link.');
     } else report('Could not get an invite link.');
+  }
+}
+
+async function updateRoom(operation: 'settings' | 'remove', data: unknown) {
+  if (!membership || !connected() || updatingRoom || ownMember()?.role !== 'host') return;
+  updatingRoom = true;
+  render();
+  try {
+    await post('/' + membership.roomId + '/' + operation, data, membership);
+  } catch (error) {
+    report(describe(error));
+  } finally {
+    updatingRoom = false;
+    render();
   }
 }
 
@@ -453,6 +499,9 @@ element('create').onclick = () => void enter(true);
 element('leave').onclick = () => void leave();
 element('copy-invite').onclick = () => void share(false);
 element('rotate-invite').onclick = () => void share(true);
+element<HTMLInputElement>('guest-controls').onchange = (event) => {
+  void updateRoom('settings', { guestControls: (event.target as HTMLInputElement).checked });
+};
 for (const action of ['play', 'pause', 'next'] as const) element(action).onclick = () => sendCommand(action);
 element('seek-form').onsubmit = (event) => {
   event.preventDefault();
@@ -479,7 +528,12 @@ element('resync').onclick = () => { applyTimeline(true); correction = 'Manual re
 element<HTMLInputElement>('load-delay').onchange = (event) => {
   simulated.loadDelay = Math.max(0, Math.min(30_000, (event.target as HTMLInputElement).valueAsNumber || 0));
 };
-element('buffer').onclick = () => { simulated.buffer(3000); applyTimeline(true); };
+element('buffer').onclick = () => {
+  simulated.buffer(3000);
+  const now = serverNow();
+  const active = now === undefined ? undefined : currentAnchor(now);
+  if (active && now !== undefined) simulated.follow(active, () => serverNow() ?? now);
+};
 element('drop').onclick = () => {
   manuallyDropped = true;
   attempt++;
@@ -498,8 +552,8 @@ element('copy-diagnostics').onclick = async () => {
 setInterval(() => {
   if (!membership) return;
   const { active, drift, duration, mismatch } = updateDiagnostics();
-  if (mode.value !== 'youtube' || !active?.playing || youtube.state !== 'Playing' ||
-      duration === null || mismatch || drift === undefined || Math.abs(drift) <= 750) {
+  if (!active?.playing || player().state !== 'Playing' ||
+      duration === null || mismatch || drift === undefined || Math.abs(drift) < playbackDriftMs) {
     correctionSamples = 0;
     return;
   }
@@ -513,17 +567,13 @@ setInterval(probe, 20_000);
 setInterval(retryCommands, 4000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && membership) {
-    needsCatchup = true;
     probe();
-    applyTimeline(true);
+    applyTimeline();
   }
 });
 window.addEventListener('online', () => {
   if (!socketOpen()) void connect();
-  else {
-    needsCatchup = true;
-    probe();
-  }
+  else probe();
 });
 
 try {

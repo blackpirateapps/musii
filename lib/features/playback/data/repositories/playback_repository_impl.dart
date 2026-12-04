@@ -237,6 +237,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     JamPlaybackDelegate delegate,
     String entryId, {
     required Duration position,
+    bool seek = true,
     required bool playing,
     required bool Function() stillCurrent,
   }) async {
@@ -244,7 +245,9 @@ class MusiiAudioHandler extends BaseAudioHandler
         _jam == delegate && _jamEntryId == entryId && stillCurrent();
     if (!valid() || _loadedTrackId == null) return;
     final wasPlaying = _player.playing;
-    if (!playing || delegate.locallySuspended) await _player.pause();
+    if (wasPlaying && (!playing || delegate.locallySuspended)) {
+      await _player.pause();
+    }
     if (!valid()) return;
     if (wasPlaying &&
         !playing &&
@@ -252,9 +255,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         _jamCompletedEntry != entryId) {
       unawaited(_recordJamPosition(completed: false));
     }
-    await _player.setSpeed(1);
-    if (!valid()) return;
-    await _player.seek(position);
+    if (seek) await _player.seek(position);
     if (valid() && playing && !delegate.locallySuspended && !_player.playing) {
       unawaited(_startPlayback());
     }

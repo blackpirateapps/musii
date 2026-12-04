@@ -1,4 +1,8 @@
-import { type Anchor, project } from '../src/protocol';
+import { type Anchor, playbackDriftMs, project } from '../src/protocol';
+
+function positionSync(anchor: Anchor | undefined) {
+  return anchor?.positionSyncId ?? anchor?.transitionId;
+}
 
 export interface LocalPlayer {
   state: string;
@@ -14,7 +18,7 @@ export class SimulatedPlayer implements LocalPlayer {
   private started = 0;
   private length = 0;
   private blockedUntil = 0;
-  private transition?: string;
+  private applied?: Anchor;
   private target?: Anchor;
   private timer?: ReturnType<typeof setTimeout>;
 
@@ -39,21 +43,24 @@ export class SimulatedPlayer implements LocalPlayer {
     clearTimeout(this.timer);
     const remaining = this.blockedUntil - this.now();
     if (remaining > 0) {
-      this.timer = setTimeout(() => this.follow(anchor, serverNow, true), remaining);
+      this.timer = setTimeout(() => this.follow(anchor, serverNow, force), remaining);
       return;
     }
-    if (anchor.transitionId === this.transition && !force && this.state !== 'Buffering') return;
-    this.transition = anchor.transitionId;
+    if (anchor.transitionId === this.applied?.transitionId && !force && this.state !== 'Buffering') return;
+    const projected = project(anchor, serverNow());
+    const measured = this.position();
+    this.measured = force || positionSync(anchor) !== positionSync(this.applied) ||
+      Math.abs(projected - measured) >= playbackDriftMs ? projected : measured;
+    this.applied = anchor;
     this.length = anchor.durationMs;
-    this.measured = project(anchor, serverNow());
     this.started = this.now();
-    this.state = anchor.playing ? 'Playing' : 'Paused';
+    this.state = anchor.playing && projected < anchor.durationMs ? 'Playing' : 'Paused';
   }
 
   stop() {
     clearTimeout(this.timer);
     this.target = undefined;
-    this.transition = undefined;
+    this.applied = undefined;
     this.state = 'Idle';
     this.measured = this.length = this.blockedUntil = 0;
   }
@@ -76,7 +83,7 @@ export class IFramePlayer implements LocalPlayer {
   private anchor?: Anchor;
   private readTime?: () => number;
   private entry?: string;
-  private transition?: string;
+  private applied?: Anchor;
   private stopped = false;
   private blocked = false;
   private failed = false;
@@ -122,16 +129,21 @@ export class IFramePlayer implements LocalPlayer {
     const seconds = project(anchor, serverNow()) / 1000;
     if (changed) {
       this.entry = anchor.entryId;
-      this.transition = anchor.transitionId;
+      this.applied = anchor;
       const selection = { videoId: anchor.videoId, startSeconds: seconds };
       if (anchor.playing && !this.blocked) player.loadVideoById(selection);
       else player.cueVideoById(selection);
-    } else if (this.transition !== anchor.transitionId || force) {
-      this.transition = anchor.transitionId;
+    } else if (this.applied?.transitionId !== anchor.transitionId || force) {
+      const previous = this.applied;
+      this.applied = anchor;
       if (!this.failed && !this.blocked) {
-        player.seekTo(seconds, true);
-        if (anchor.playing && seconds * 1000 < anchor.durationMs) player.playVideo();
-        else player.pauseVideo();
+        if (force || positionSync(anchor) !== positionSync(previous) ||
+            Math.abs(seconds * 1000 - player.getCurrentTime() * 1000) >= playbackDriftMs) {
+          player.seekTo(seconds, true);
+        }
+        if (anchor.playing && seconds * 1000 < anchor.durationMs) {
+          if (force || !previous?.playing || this.state === 'Ended') player.playVideo();
+        } else if (force || previous?.playing) player.pauseVideo();
       }
     }
   }
@@ -139,7 +151,7 @@ export class IFramePlayer implements LocalPlayer {
   stop() {
     this.stopped = true;
     this.player?.pauseVideo();
-    this.entry = this.transition = undefined;
+    this.entry = this.applied = undefined;
     this.anchor = undefined;
     this.blocked = this.failed = false;
     this.state = this.player ? 'Idle' : 'Loading YouTube player';

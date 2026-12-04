@@ -19,7 +19,7 @@ class _Catalog extends Mock implements YouTubeMusicRepository {}
 
 void main() {
   test(
-    'guest reconnects with a bearer ticket and cannot send transport commands',
+    'guest reconnects with a bearer ticket and follows the playback setting',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
@@ -64,6 +64,7 @@ void main() {
       WebSocket? socket;
       final received = <JamJson>[];
       final enqueue = Completer<void>();
+      final sharedTransport = Completer<void>();
       server.listen((request) async {
         final path = request.uri.path;
         switch (path.split('/').last) {
@@ -112,6 +113,9 @@ void main() {
               } else {
                 received.add(data);
                 if (!enqueue.isCompleted) enqueue.complete();
+                if (data['action'] == 'next' && !sharedTransport.isCompleted) {
+                  sharedTransport.complete();
+                }
               }
             });
             return;
@@ -168,6 +172,22 @@ void main() {
       );
       await enqueue.future.timeout(const Duration(seconds: 3));
       expect(received.map((message) => message['action']), ['enqueue']);
+      snapshot['guestControls'] = true;
+      snapshot['revision'] = 2;
+      socket!.add(jsonEncode(snapshot));
+      for (var i = 0; i < 150 && !jam.controlsPlayback; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.controlsPlayback, isTrue);
+      jam.intent(JamAction.play);
+      jam.intent(JamAction.pause);
+      jam.intent(JamAction.seek, position: const Duration(seconds: 10));
+      jam.intent(JamAction.next);
+      await sharedTransport.future.timeout(const Duration(seconds: 3));
+      expect(
+        received.map((message) => message['action']),
+        ['enqueue', 'play', 'pause', 'seek', 'next'],
+      );
       expect(await store.read('musii.jam.membership.v1'), contains(credential));
       unawaited(socket!.close());
       for (var i = 0; i < 150 && ticketCount < 2; i++) {

@@ -46,10 +46,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   int _lastProbe = 0;
   int _lastPong = 0;
   int _lastCorrection = -5000;
-  int _moderateDrift = 0;
   int? _bufferStarted;
   bool _connecting = false;
   bool _busy = false;
+  bool _updatingRoom = false;
   bool _leaving = false;
   bool _finishing = false;
   bool _disposed = false;
@@ -60,6 +60,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   bool _ready = false;
   String? _entry;
   String? _applied;
+  String? _appliedPositionSync;
   String? _failedEntry;
   String? _inviteUrl;
   int _inviteExpires = 0;
@@ -71,16 +72,21 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   JamConnection _connection = JamConnection.offline;
 
   bool get joined => _membership != null;
-  bool get busy => _busy || _leaving;
+  bool get busy => _busy || _leaving || _updatingRoom;
   bool get host =>
       _snapshot?.members.any((m) => m.id == _membership?.memberId && m.host) ??
       false;
-  bool get seatFree => _snapshot?.members.length == 1;
+  bool get seatFree =>
+      _snapshot != null && _snapshot!.members.length < jamMaxMembers;
+  bool get guestControls => _snapshot?.guestControls ?? false;
   @override
   bool get locallySuspended => _localStop;
   @override
   bool get controlsPlayback =>
-      host && _connection == JamConnection.connected && !_localStop;
+      (host || guestControls) &&
+      _connection == JamConnection.connected &&
+      !_localStop &&
+      !_leaving;
   JamSnapshot? get snapshot => _snapshot;
   JamConnection get connection => _connection;
   String? get message => _message;
@@ -299,7 +305,21 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         if (socket != _socket || round != _probeRound) return;
         final id = jamId();
         _clock.probe(id, _now);
-        _send({'type': 'clock_ping', 'probeId': id});
+        final now = _serverNow;
+        final active = now == null ? null : _snapshot?.anchorAt(now);
+        _send({
+          'type': 'clock_ping',
+          'probeId': id,
+          if (i == 0 &&
+              active != null &&
+              _applied == active.id &&
+              !_localStop &&
+              _audio.jamReady) ...{
+            'entryId': active.entryId,
+            'transitionId': active.id,
+            'positionMs': _audio.jamPosition.inMilliseconds,
+          },
+        });
       });
     }
   }
@@ -335,15 +355,17 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             _probe();
           }
           final reconnected = _connection != JamConnection.connected;
+          final hadControls = controlsPlayback;
           _connection = JamConnection.connected;
           if (room.active?.entryId != _snapshot?.active?.entryId) {
             _guestDiagnostic = null;
           }
+          if (room.inviteVersion != _snapshot?.inviteVersion) _inviteUrl = null;
           _snapshot = room;
           if (!seatFree) _inviteUrl = null;
+          if (hadControls != controlsPlayback) _audio.updateJamControls();
           if (reconnected) {
             _resync = true;
-            _audio.updateJamControls();
             _retryCommands();
           }
           _applyTimeline();
@@ -428,7 +450,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
 
   Future<String?> shareLink({bool rotate = false}) async {
     final membership = _membership;
-    if (membership == null || !host || !seatFree || _leaving) return null;
+    if (membership == null || !seatFree || _leaving) return null;
     if (!rotate && _inviteUrl != null && _now < _inviteExpires) {
       return _inviteUrl;
     }
@@ -438,6 +460,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         credential: membership,
       );
       if (_membership != membership || !seatFree) return null;
+      final version = (result['inviteVersion'] as int?) ?? 0;
+      if (version != _snapshot?.inviteVersion) return null;
       _inviteExpires = _now + 29 * 60_000;
       return _inviteUrl = result['inviteUrl'] as String;
     } catch (error) {
@@ -447,6 +471,38 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             : 'Could not get an invite link.',
       );
       return null;
+    }
+  }
+
+  Future<void> setGuestControls(bool enabled) =>
+      _updateRoom('settings', {'guestControls': enabled});
+
+  Future<void> removeGuest(String memberId) =>
+      _updateRoom('remove', {'memberId': memberId});
+
+  Future<void> _updateRoom(String operation, JamJson data) async {
+    final membership = _membership;
+    if (membership == null ||
+        !host ||
+        busy ||
+        _connection != JamConnection.connected) {
+      return;
+    }
+    _updatingRoom = true;
+    _report(null);
+    try {
+      await transport.post(
+        '/${membership.roomId}/$operation',
+        data: data,
+        credential: membership,
+      );
+    } catch (error) {
+      if (_membership == membership) {
+        _report(jamStatusMessage(error is JamApiError ? error.code : null));
+      }
+    } finally {
+      _updatingRoom = false;
+      _changed();
     }
   }
 
@@ -492,7 +548,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _inviteUrl = null;
     _prefetch = null;
     _localStop = false;
-    _entry = _applied = _failedEntry = null;
+    _entry = _applied = _appliedPositionSync = _failedEntry = null;
     _ready = _resync = false;
     _followingEntry = null;
     _connecting = false;
@@ -562,7 +618,6 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   void playbackBuffering() {
     _ready = false;
     _bufferStarted ??= _now;
-    unawaited(_speed(1));
   }
 
   void _applyTimeline() {
@@ -607,7 +662,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _followingEntry = anchor.entryId;
     _resync = false;
     try {
-      if (_entry != anchor.entryId) {
+      final changingEntry = _entry != anchor.entryId;
+      if (changingEntry) {
         final entry = _snapshot?.entry(anchor.entryId);
         if (entry == null) return;
         _entry = anchor.entryId;
@@ -641,7 +697,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       final now = _serverNow!;
       if (_audio.currentSnapshot.hasLoadError) {
         _failedEntry = anchor.entryId;
-        _playerMessage = 'Local track unavailable. The host can skip it.';
+        _playerMessage = 'Local track unavailable. Use Next to skip it.';
       } else if (_audio.jamLoaded) {
         final measuredDuration = _audio.jamDuration?.inMilliseconds;
         final mismatch =
@@ -661,11 +717,17 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         _playerMessage = mismatch > 3000
             ? 'Local track duration differs from the room by ${mismatch ~/ 1000}s.'
             : null;
+        final projected = current.project(now);
+        final drift = (projected - _audio.jamPosition.inMilliseconds).abs();
         await _audio.followJam(
           this,
           current.entryId,
-          position: Duration(milliseconds: current.project(now)),
-          playing: current.playing && current.project(now) < current.durationMs,
+          position: Duration(milliseconds: projected),
+          seek: changingEntry
+              ? drift > 250 || current.positionSyncId != anchor.positionSyncId
+              : current.positionSyncId != _appliedPositionSync ||
+                    drift >= jamDriftToleranceMs,
+          playing: current.playing && projected < current.durationMs,
           stillCurrent: () => desired()?.id == current.id,
         );
       } else {
@@ -673,13 +735,13 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       }
       if (desired()?.id != current.id) return;
       _applied = current.id;
-      _moderateDrift = 0;
+      _appliedPositionSync = current.positionSyncId;
       _changed();
     } catch (_) {
       if (currentEntry()) {
         _failedEntry = anchor.entryId;
         _applied = anchor.id;
-        _playerMessage = 'Local track unavailable. The host can skip it.';
+        _playerMessage = 'Local track unavailable. Use Next to skip it.';
         _changed();
       }
     } finally {
@@ -705,7 +767,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         _audio.currentSnapshot.hasLoadError &&
         _entry != _failedEntry) {
       _failedEntry = _entry;
-      _playerMessage = 'Local track unavailable. The host can skip it.';
+      _playerMessage = 'Local track unavailable. Use Next to skip it.';
       _changed();
     }
     if (anchor == null ||
@@ -726,28 +788,11 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _log(
       'RTT ${_clock.rtt?.round()}ms, projected ${projected}ms, measured ${measured}ms',
     );
-    final magnitude = drift.abs();
-    if (magnitude > 250 && _now - _lastCorrection >= 5000) {
+    if (drift.abs() >= jamDriftToleranceMs && _now - _lastCorrection >= 5000) {
       _lastCorrection = _now;
       _resync = true;
       _log('Catch-up seek (${drift}ms)');
       _applyTimeline();
-    } else if (magnitude >= 80 && magnitude <= 250) {
-      if (++_moderateDrift >= 2) {
-        _log('Drift speed correction (${drift}ms)');
-        unawaited(_speed(drift.isNegative ? 0.98 : 1.02));
-      }
-    } else {
-      _moderateDrift = 0;
-      if (magnitude <= 40 || magnitude > 250) unawaited(_speed(1));
-    }
-  }
-
-  Future<void> _speed(double value) async {
-    try {
-      await _audio.setJamSpeed(this, value);
-    } catch (_) {
-      /* player is switching sources */
     }
   }
 

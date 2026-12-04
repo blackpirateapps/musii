@@ -573,6 +573,14 @@ void main() {
     expect(handler.currentSnapshot.canSeek, isFalse);
     await handler.seek(roomPosition);
     expect(delegate.actions, [JamAction.seek]);
+    await handler.followJam(
+      delegate,
+      'new',
+      position: roomPosition,
+      seek: false,
+      playing: false,
+      stillCurrent: () => true,
+    );
     verifyNever(() => player.seek(roomPosition));
     await handler.followJam(
       delegate,

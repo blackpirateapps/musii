@@ -1,11 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   type Ack, type ServerMessage, RequestError, command, digest, displayName, encoder, graceMs, id, idleMs,
-  maxMessageBytes, object, opaque, protocol, roomPattern, sameHash, track, whole,
+  maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, advance, anchor, commandOutcome, deadline, end,
-  isTerminal, member, snapshot, takeRateSlot,
+  isTerminal, member, removeMembers, snapshot, takeRateSlot,
 } from './reducer';
 
 interface Env {
@@ -17,7 +17,10 @@ interface Env {
   ANDROID_CERT_SHA256?: string;
 }
 
-type SocketAttachment = { memberId: string; socketId: string; reportedEntry?: string };
+type SocketAttachment = {
+  memberId: string; socketId: string; reportedEntry?: string;
+  drift?: { entryId: string; deltaMs: number; sampledAt: number };
+};
 
 function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -79,7 +82,7 @@ export default {
       if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 
       const create = request.method === 'POST' && url.pathname === '/api/v1/rooms';
-      const match = /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|leave|socket-ticket|ws)$/.exec(url.pathname);
+      const match = /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
       if (!create && (!match || !roomPattern.test(match[1]))) throw new RequestError('NOT_FOUND', 404);
       if (!create && request.method !== (match![2] === 'ws' ? 'GET' : 'POST')) {
         throw new RequestError('METHOD_NOT_ALLOWED', 405);
@@ -119,15 +122,16 @@ export class JamRoom extends DurableObject<Env> {
     });
   }
 
-  private publish(state: State) {
+  private publish(state: State, removedId?: string) {
     for (const socket of this.ctx.getWebSockets()) {
       const attachment = socket.deserializeAttachment() as SocketAttachment;
       if (isTerminal(state)) {
         send(socket, { type: 'room_ended', reason: state.reason });
         close(socket, state.reason);
       } else if (state.members.some((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId)) {
-        send(socket, snapshot(state));
+        send(socket, snapshot(state, attachment.memberId));
       } else {
+        if (attachment.memberId === removedId) send(socket, { type: 'room_ended', reason: 'REMOVED' });
         close(socket, 'MEMBERSHIP_REPLACED');
       }
     }
@@ -167,10 +171,11 @@ export class JamRoom extends DurableObject<Env> {
     const room: Room = {
       roomId, clockEpoch: id(), revision: 1, playbackRevision: initial ? 1 : 0,
       createdAt: now, activityAt: now,
-      invite: { hash: await digest(secret), expires: now + idleMs },
+      invite: null,
       members: [host], active: initial ? anchor(initial, position, now, false) : null,
       currentTrack: initial, pending: null, natural: false, queue: [], outcomes: [],
     };
+    host.invite = { hash: await digest(secret), expires: now + idleMs };
     await this.commit(room);
     return json({
       roomId, memberId: host.memberId, credential, snapshot: snapshot(room),
@@ -183,22 +188,28 @@ export class JamRoom extends DurableObject<Env> {
   }
 
   private async join(request: Request, room: Room, now: number) {
-    if (room.members.length === 2) throw new RequestError('ROOM_FULL', 409);
+    if (room.members.length >= maxMembers) throw new RequestError('ROOM_FULL', 409);
     const { displayName: rawName, invite } = await body(request);
     const name = displayName(rawName);
-    if (typeof invite !== 'string' || !opaque.test(invite) || !room.invite ||
-        !sameHash(room.invite.hash, await digest(invite))) {
-      throw new RequestError('INVITE_EXPIRED', 410);
-    }
+    if (typeof invite !== 'string' || !opaque.test(invite)) throw new RequestError('INVITE_EXPIRED', 410);
+    const hashed = await digest(invite);
+    const inviter = room.members.find((item) => item.invite && sameHash(item.invite.hash, hashed));
+    if (inviter) delete inviter.invite;
+    else if (room.invite && sameHash(room.invite.hash, hashed)) room.invite = null;
+    else throw new RequestError('INVITE_EXPIRED', 410);
     const credential = id(32);
     const guest = member('guest', name, await digest(credential), now);
     room.members.push(guest);
-    room.invite = null;
+    if (room.members.length === maxMembers) {
+      room.invite = null;
+      for (const item of room.members) delete item.invite;
+    }
+    room.inviteVersion = (room.inviteVersion ?? 0) + 1;
     room.revision++;
     room.activityAt = now;
     await this.commit(room);
     this.publish(room);
-    return json({ roomId: room.roomId, memberId: guest.memberId, credential, snapshot: snapshot(room) });
+    return json({ roomId: room.roomId, memberId: guest.memberId, credential, snapshot: snapshot(room, guest.memberId) });
   }
 
   private async authenticate(request: Request, room: Room): Promise<Member> {
@@ -249,13 +260,41 @@ export class JamRoom extends DurableObject<Env> {
         if (operation === 'ws') return await this.acceptSocket(request, state, now);
         const sender = await this.authenticate(request, state);
         if (operation === 'invite') {
-          if (sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
-          if (state.members.length > 1) throw new RequestError('ROOM_FULL', 409);
+          if (state.members.length >= maxMembers) throw new RequestError('ROOM_FULL', 409);
           const secret = id(32);
-          state.invite = { hash: await digest(secret), expires: now + idleMs };
+          if (sender.role === 'host') state.invite = null;
+          sender.invite = { hash: await digest(secret), expires: now + idleMs };
           state.activityAt = now;
           await this.commit(state);
-          return json({ inviteUrl: this.inviteUrl(request, state, secret) });
+          return json({ inviteUrl: this.inviteUrl(request, state, secret), inviteVersion: state.inviteVersion ?? 0 });
+        }
+        if (operation === 'settings') {
+          if (sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
+          const { guestControls } = await body(request);
+          if (typeof guestControls !== 'boolean') throw new RequestError('INVALID_REQUEST');
+          if (guestControls !== (state.guestControls ?? false)) {
+            state.guestControls = guestControls;
+            state.revision++;
+            state.activityAt = now;
+            await this.commit(state);
+            this.publish(state);
+          }
+          return json({ guestControls });
+        }
+        if (operation === 'remove') {
+          if (sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
+          const { memberId } = await body(request);
+          const removed = state.members.find((item) => item.memberId === memberId && item.role === 'guest');
+          if (!removed) throw new RequestError('GUEST_NOT_FOUND', 404);
+          removeMembers(state, [removed]);
+          // Existing links may have been shared with the removed guest.
+          state.invite = null;
+          for (const item of state.members) delete item.invite;
+          state.inviteVersion = (state.inviteVersion ?? 0) + 1;
+          state.activityAt = now;
+          await this.commit(state);
+          this.publish(state, removed.memberId);
+          return json({ removed: true });
         }
         if (operation === 'socket-ticket') {
           if (!takeRateSlot(sender.ticketUse, now, 10)) throw new RequestError('RATE_LIMITED', 429);
@@ -271,9 +310,7 @@ export class JamRoom extends DurableObject<Env> {
             await this.commit(terminal);
             this.publish(terminal);
           } else {
-            state.members = state.members.filter((m) => m !== sender);
-            state.outcomes = state.outcomes.filter((item) => item.memberId !== sender.memberId);
-            state.revision++;
+            removeMembers(state, [sender]);
             state.activityAt = now;
             await this.commit(state);
             this.publish(state);
@@ -307,6 +344,15 @@ export class JamRoom extends DurableObject<Env> {
       try { data = object(JSON.parse(message)); } catch { return; }
       const now = Date.now();
       if (data.type === 'clock_ping' && typeof data.probeId === 'string' && /^[\w-]{1,64}$/.test(data.probeId)) {
+        const active = snapshot(state, memberId).active;
+        const position = data.positionMs;
+        if (active && active.entryId === data.entryId && data.transitionId === active.transitionId &&
+            typeof position === 'number' && Number.isSafeInteger(position) && position >= 0 && position <= 7_200_000) {
+          socket.serializeAttachment({
+            ...attachment,
+            drift: { entryId: active.entryId, deltaMs: project(active, received) - position, sampledAt: received },
+          } satisfies SocketAttachment);
+        }
         if (sender.deadline <= now + graceMs - 20_000) {
           sender.deadline = now + graceMs;
           await this.commit(state);
@@ -337,10 +383,14 @@ export class JamRoom extends DurableObject<Env> {
       if (data.type !== 'command' || typeof data.commandId !== 'string' || !/^[\w-]{1,64}$/.test(data.commandId)) return;
       const oldRevision = state.revision;
       let ack: Ack;
-      const allowed = takeRateSlot(sender.commandUse, now, 60);
+      let allowed = false;
       try {
+        const parsed = command(data);
+        // Skips are coalesced for listeners. Keep the initiator responsive even in a long burst.
+        allowed = parsed.action === 'next' && (sender.role === 'host' || state.guestControls === true) ||
+          takeRateSlot(sender.commandUse, now, 60);
         if (!allowed) throw new RequestError('RATE_LIMITED', 429);
-        ack = commandOutcome(state, sender, command(data), now);
+        ack = commandOutcome(state, sender, parsed, now);
       } catch (error) {
         if (!(error instanceof RequestError)) throw error;
         ack = {
@@ -351,7 +401,7 @@ export class JamRoom extends DurableObject<Env> {
       if (allowed) await this.commit(state);
       if (oldRevision !== state.revision) this.publish(state);
       send(socket, ack);
-      if (ack.code === 'STALE_PLAYBACK') send(socket, snapshot(state));
+      if (ack.code === 'STALE_PLAYBACK') send(socket, snapshot(state, memberId));
     });
   }
 

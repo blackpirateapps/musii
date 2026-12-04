@@ -95,7 +95,7 @@ class _JamSheetState extends State<_JamSheet> {
     if (jam.host &&
         !await _confirm(
           'End Jam?',
-          'This ends the room for both participants.',
+          'This ends the room for everyone.',
           'End Jam',
         )) {
       return;
@@ -107,6 +107,17 @@ class _JamSheetState extends State<_JamSheet> {
       'Leave on this device',
     )) {
       await jam.leaveOffline();
+    }
+  }
+
+  Future<void> _removeGuest(JamMember member) async {
+    if (await _confirm(
+          'Remove ${member.name}?',
+          'They will leave this Jam and existing invite links will expire.',
+          'Remove guest',
+        ) &&
+        mounted) {
+      await jam.removeGuest(member.id);
     }
   }
 
@@ -215,7 +226,9 @@ class _JamSheetState extends State<_JamSheet> {
     final status = switch (jam.connection) {
       JamConnection.connecting => 'Connecting',
       JamConnection.connected =>
-        jam.host && jam.seatFree ? 'Waiting for a guest' : 'Connected',
+        jam.host && room?.members.length == 1
+            ? 'Waiting for a guest'
+            : 'Connected',
       JamConnection.reconnecting => 'Reconnecting',
       JamConnection.offline => 'Offline',
     };
@@ -226,9 +239,37 @@ class _JamSheetState extends State<_JamSheet> {
       for (final member in room?.members ?? const <JamMember>[])
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            '${member.name} · ${member.host ? 'Host' : 'Guest'}${member.connected ? '' : ' · reconnecting'}',
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${member.name} · ${member.host ? 'Host' : 'Guest'}${member.connected ? '' : ' · reconnecting'}',
+                ),
+              ),
+              if (jam.host && !member.host)
+                CupertinoButton(
+                  onPressed:
+                      jam.busy || jam.connection != JamConnection.connected
+                      ? null
+                      : () => _removeGuest(member),
+                  child: const Text('Remove'),
+                ),
+            ],
           ),
+        ),
+      if (room != null)
+        Text('${room.members.length} of $jamMaxMembers participants'),
+      if (jam.host)
+        Row(
+          children: [
+            const Expanded(child: Text('Let guests control playback')),
+            CupertinoSwitch(
+              value: jam.guestControls,
+              onChanged: jam.busy || jam.connection != JamConnection.connected
+                  ? null
+                  : jam.setGuestControls,
+            ),
+          ],
         ),
       const SizedBox(height: 16),
       Text(
@@ -249,7 +290,7 @@ class _JamSheetState extends State<_JamSheet> {
           onPressed: jam.resumeLocally,
           child: const Text('Resume on this device'),
         ),
-      if (jam.host) ...[
+      if (jam.host || jam.guestControls) ...[
         Wrap(
           children: [
             CupertinoButton(
@@ -330,7 +371,7 @@ class _JamSheetState extends State<_JamSheet> {
           ),
         ),
       const SizedBox(height: 12),
-      if (jam.host && jam.seatFree)
+      if (jam.seatFree)
         Wrap(
           children: [
             CupertinoButton(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type Command, RequestError, displayName, graceMs, idleMs, project, track } from '../src/protocol';
+import { type Command, RequestError, displayName, graceMs, idleMs, project, track, trackChangeQuietMs } from '../src/protocol';
 import { type Room, advance, anchor, commandOutcome, deadline, isTerminal, member, snapshot } from '../src/reducer';
 import { fixtures } from '../web/fixtures';
 import { RoomClock } from '../web/clock';
@@ -52,13 +52,43 @@ test('host transport is versioned and enqueues are ordered and idempotent', () =
   assert.equal(commandOutcome(room, guest, command(room, 'next', 'guest'), time).code, 'HOST_ONLY');
   const seek = command(room, 'seek', 'seek', { positionMs: 3000 });
   assert.equal(commandOutcome(room, host, command(room, 'next', 'next'), time).accepted, true);
-  assert.equal(room.pending?.entryId, room.queue[0].entryId);
-  assert.equal(room.pending?.effectiveAtServerMs, time + 1500);
+  assert.equal(room.currentTrack?.videoId, first.videoId);
+  assert.equal(room.active?.effectiveAtServerMs, time);
+  assert.equal(snapshot(room, guest.memberId).currentTrack?.entryId, first.entryId);
   assert.equal(commandOutcome(room, host, seek, time + 1).code, 'STALE_PLAYBACK');
-  assert.equal(room.queue.length, 2);
-  advance(room, time + 1500);
   assert.equal(room.queue.length, 1);
+  advance(room, time + trackChangeQuietMs);
+  assert.equal(snapshot(room, guest.memberId).currentTrack?.entryId, room.currentTrack?.entryId);
   assert.equal(room.active?.positionMs, 0);
+});
+
+test('rapid shared skips keep each listener on their track and publish the final selection after quiet', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  const observer = member('guest', 'Listener', 'listener', time);
+  room.members.push(observer);
+  room.guestControls = true;
+  const third = { ...second, entryId: 'third' };
+  const fourth = { ...second, entryId: 'fourth' };
+  room.queue.push(second, third, fourth);
+  const skip = command(room, 'next', 'first-skip');
+  assert.equal(commandOutcome(room, guest, skip, time).accepted, true);
+  assert.equal(snapshot(room, guest.memberId).active?.entryId, second.entryId);
+  assert.equal(commandOutcome(room, guest, { ...skip, commandId: 'second-skip' }, time + 100).accepted, true);
+  assert.equal(snapshot(room, guest.memberId).active?.entryId, third.entryId);
+  assert.equal(snapshot(room, host.memberId).active?.entryId, first.entryId);
+  assert.equal(commandOutcome(room, host, { ...skip, commandId: 'host-skip' }, time + 200).accepted, true);
+  assert.equal(snapshot(room, host.memberId).active?.entryId, fourth.entryId);
+  assert.equal(snapshot(room, guest.memberId).active?.entryId, third.entryId);
+  assert.equal(snapshot(room, observer.memberId).active?.entryId, first.entryId);
+  assert.equal(commandOutcome(room, host, { ...skip, commandId: 'extra-skip' }, time + 300).accepted, true);
+  assert.equal(snapshot(room, host.memberId).active?.playing, true);
+  advance(room, time + 200 + trackChangeQuietMs - 1);
+  assert.equal(snapshot(room, observer.memberId).active?.entryId, first.entryId);
+  advance(room, time + 200 + trackChangeQuietMs);
+  for (const { memberId } of room.members) {
+    assert.equal(snapshot(room, memberId).active?.entryId, fourth.entryId);
+  }
 });
 
 test('a newer accepted action uses the active baseline and schedules a projected pause', () => {
@@ -66,7 +96,9 @@ test('a newer accepted action uses the active baseline and schedules a projected
   const [host] = room.members;
   commandOutcome(room, host, command(room, 'play', 'play'), time + 100);
   assert.equal(room.pending?.positionMs, 850);
+  assert.equal(room.pending?.positionSyncId, room.active?.positionSyncId);
   commandOutcome(room, host, command(room, 'seek', 'seek', { positionMs: 4000 }), time + 500);
+  assert.notEqual(room.pending?.positionSyncId, room.active?.positionSyncId);
   const superseded = room.pending?.transitionId;
   commandOutcome(room, host, command(room, 'pause', 'pause'), time + 600);
   assert.notEqual(room.pending?.transitionId, superseded);
@@ -103,9 +135,10 @@ test('preannouncement is persisted, an enqueue replaces the end pause, and a lat
 
 test('offline seats expire, a terminal state keeps no room data, and idle time is bounded', () => {
   const room = roomAt();
+  room.members.push(member('guest', 'Also offline', 'offline', time), member('guest', 'Stays', 'stays', time + 500));
   room.members[0].deadline += 1000;
   advance(room, time + graceMs);
-  assert.equal(room.members.length, 1);
+  assert.deepEqual(room.members.map((item) => item.displayName), ['Alice', 'Stays']);
   assert.equal(snapshot(room).members[0].connected, false);
   const ended = advance(room, time + graceMs + 1000);
   assert.ok(isTerminal(ended));
@@ -167,4 +200,37 @@ test('simulated and iframe adapters follow the same position without API access'
   assert.equal(iframe.position(), 1450);
   iframe.error(101);
   assert.match(iframe.state, /unavailable/);
+});
+
+test('both players preserve sub-five-second offsets on pause and play and honor explicit seeks', () => {
+  let elapsed = 0;
+  const simulated = new SimulatedPlayer(() => elapsed);
+  const start = anchor(first, 0, time, true);
+  simulated.follow(start, () => time);
+  elapsed = 500;
+  const pause = anchor(first, 2500, time + 2500, false, start.positionSyncId);
+  simulated.follow(pause, () => time + 2500);
+  assert.equal(simulated.position(), 500);
+  const resume = anchor(first, 2500, time + 3000, true, pause.positionSyncId);
+  simulated.follow(resume, () => time + 3000);
+  assert.equal(simulated.position(), 500);
+  const seek = anchor(first, 3000, time + 3500, true);
+  simulated.follow(seek, () => time + 3500);
+  assert.equal(simulated.position(), 3000);
+
+  const calls: string[] = [];
+  const iframe = new IFramePlayer();
+  iframe.ready({
+    cueVideoById: () => calls.push('cue'),
+    loadVideoById: () => calls.push('load'),
+    playVideo: () => calls.push('play'),
+    pauseVideo: () => calls.push('pause'),
+    seekTo: (seconds) => calls.push('seek ' + seconds),
+    getCurrentTime: () => 0.5, getDuration: () => 5, getPlayerState: () => 1,
+  });
+  iframe.follow(start, () => time);
+  iframe.follow(pause, () => time + 2500);
+  iframe.follow(resume, () => time + 3000);
+  iframe.follow(seek, () => time + 3500);
+  assert.deepEqual(calls, ['load', 'pause', 'play', 'seek 3']);
 });

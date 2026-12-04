@@ -1,7 +1,10 @@
 import {
   type Anchor, type Command, type Entry, type Role, type Snapshot, type Ack,
-  encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id,
+  encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
+
+type Invite = { hash: string; expires: number };
+type PlaybackView = Pick<Room, 'active' | 'currentTrack'>;
 
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
@@ -9,25 +12,38 @@ export type Member = {
   tickets: { hash: string; expires: number }[];
   ticketUse: number[];
   commandUse: number[];
+  invite?: Invite;
 };
 export type Room = {
   roomId: string; clockEpoch: string; revision: number; playbackRevision: number;
   createdAt: number; activityAt: number;
-  invite: { hash: string; expires: number } | null;
+  invite: Invite | null;
+  inviteVersion?: number;
+  guestControls?: boolean;
   members: Member[];
   active: Anchor | null; pending: Anchor | null; natural: boolean;
   currentTrack: Entry | null; queue: Entry[];
+  trackChange?: {
+    senderId: string; publishAt: number; firstRevision: number;
+    shared: PlaybackView; privateViews: { memberId: string; view: PlaybackView }[];
+  };
   outcomes: { memberId: string; commandId: string; payload: string; expires: number; ack: Ack }[];
 };
 export type Terminal = { reason: string; until: number };
 export type State = Room | Terminal;
 export const isTerminal = (state: State): state is Terminal => 'reason' in state;
 
-export function snapshot(room: Room): Snapshot {
+export function snapshot(room: Room, memberId?: string): Snapshot {
+  const change = room.trackChange;
+  const view = change && change.senderId !== memberId
+    ? change.privateViews.find((item) => item.memberId === memberId)?.view ?? change.shared
+    : room;
   return {
     type: 'room_snapshot', roomId: room.roomId, clockEpoch: room.clockEpoch,
     revision: room.revision, playbackRevision: room.playbackRevision,
-    active: room.active, pending: room.pending, currentTrack: room.currentTrack, queue: room.queue,
+    guestControls: room.guestControls ?? false, inviteVersion: room.inviteVersion ?? 0,
+    active: view.active, pending: view === room ? room.pending : null,
+    currentTrack: view.currentTrack, queue: room.queue,
     members: room.members.map(({ memberId, role, displayName, socketId }) => ({
       memberId, role, displayName, connected: socketId !== null,
     })),
@@ -43,11 +59,23 @@ export function member(role: Role, displayName: string, hash: string, now: numbe
 
 export const end = (reason: string, now: number): Terminal => ({ reason, until: now + terminalMs });
 
-export function anchor(entry: Entry, positionMs: number, effectiveAtServerMs: number, playing: boolean): Anchor {
+export function anchor(entry: Entry, positionMs: number, effectiveAtServerMs: number, playing: boolean,
+  positionSyncId = id()): Anchor {
   return {
-    transitionId: id(), entryId: entry.entryId, videoId: entry.videoId, durationMs: entry.durationMs,
+    transitionId: id(), positionSyncId, entryId: entry.entryId, videoId: entry.videoId, durationMs: entry.durationMs,
     positionMs: Math.max(0, Math.min(entry.durationMs, positionMs)), effectiveAtServerMs, playing,
   };
+}
+
+export function removeMembers(room: Room, members: Member[]) {
+  if (!members.length) return;
+  const ids = new Set(members.map(({ memberId }) => memberId));
+  room.members = room.members.filter((item) => !ids.has(item.memberId));
+  room.outcomes = room.outcomes.filter((item) => !ids.has(item.memberId));
+  if (room.trackChange) {
+    room.trackChange.privateViews = room.trackChange.privateViews.filter((item) => !ids.has(item.memberId));
+  }
+  room.revision++;
 }
 
 function schedule(room: Room, next: Anchor, natural = false) {
@@ -64,12 +92,13 @@ function trackEnd(active: Anchor): number {
 export function deadline(state: State): number {
   if (isTerminal(state)) return state.until;
   const playback = state.pending?.effectiveAtServerMs ??
-    (state.active?.playing ? trackEnd(state.active) - 1500 : Infinity);
+    (!state.trackChange && state.active?.playing ? trackEnd(state.active) - 1500 : Infinity);
   return Math.min(
     state.createdAt + maxRoomMs,
     !state.active?.playing ? state.activityAt + idleMs : Infinity,
-    playback, state.invite?.expires ?? Infinity,
+    playback, state.trackChange?.publishAt ?? Infinity, state.invite?.expires ?? Infinity,
     ...state.members.map((m) => m.deadline),
+    ...state.members.map((m) => m.invite?.expires ?? Infinity),
   );
 }
 
@@ -81,12 +110,15 @@ function naturalTransition(room: Room, at: number) {
 export function advance(room: Room, now: number): Room | Terminal {
   if (now >= room.createdAt + maxRoomMs) return end('ROOM_EXPIRED', now);
   if (room.members[0].deadline <= now) return end('HOST_DISCONNECTED', now);
-  if (room.members[1]?.deadline <= now) {
-    const guest = room.members.pop()!;
-    room.outcomes = room.outcomes.filter((item) => item.memberId !== guest.memberId);
+  removeMembers(room, room.members.filter((item) => item.role === 'guest' && item.deadline <= now));
+  if (room.invite && room.invite.expires <= now) room.invite = null;
+  for (const item of room.members) {
+    if (item.invite && item.invite.expires <= now) delete item.invite;
+  }
+  if (room.trackChange && room.trackChange.publishAt <= now) {
+    delete room.trackChange;
     room.revision++;
   }
-  if (room.invite && room.invite.expires <= now) room.invite = null;
 
   // An alarm can wake after multiple absolute track boundaries.
   while (true) {
@@ -100,7 +132,7 @@ export function advance(room: Room, now: number): Room | Terminal {
       if (!next.playing) room.activityAt = Math.max(room.activityAt, next.effectiveAtServerMs);
       room.revision++;
       room.playbackRevision++;
-    } else if (!room.pending && room.active?.playing && trackEnd(room.active) - 1500 <= now) {
+    } else if (!room.pending && !room.trackChange && room.active?.playing && trackEnd(room.active) - 1500 <= now) {
       naturalTransition(room, trackEnd(room.active));
     } else {
       break;
@@ -110,13 +142,36 @@ export function advance(room: Room, now: number): Room | Terminal {
   return room;
 }
 
+function changeTrack(room: Room, sender: Member, next: Anchor, entry: Entry, now: number) {
+  const view = { active: room.active, currentTrack: room.currentTrack };
+  const change = room.trackChange ??= {
+    senderId: sender.memberId, publishAt: now, firstRevision: room.playbackRevision,
+    shared: view, privateViews: [],
+  };
+  if (change.senderId !== sender.memberId) {
+    change.privateViews = change.privateViews.filter((item) =>
+      item.memberId !== sender.memberId && item.memberId !== change.senderId);
+    if (room.members.some((item) => item.memberId === change.senderId)) {
+      change.privateViews.push({ memberId: change.senderId, view });
+    }
+  }
+  change.senderId = sender.memberId;
+  change.publishAt = now + trackChangeQuietMs;
+  room.active = next;
+  room.currentTrack = entry;
+  room.pending = null;
+  room.natural = false;
+  room.revision++;
+  room.playbackRevision++;
+}
+
 export function applyCommand(room: Room, sender: Member, cmd: Command, now: number): string | undefined {
   if (cmd.action === 'enqueue') {
     if (room.queue.length >= 50) return 'QUEUE_FULL';
     const entry = { ...(cmd.data as Omit<Entry, 'entryId'>), entryId: id(9) };
     room.queue.push(entry);
-    // Reserve space for pending, metadata, and a second participant as the room evolves.
-    if (encoder.encode(JSON.stringify(snapshot(room))).length > maxMessageBytes - 1400) {
+    // Leave room for pending playback, current track metadata, and additional members.
+    if (encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length > maxMessageBytes - 2000) {
       room.queue.pop();
       return 'QUEUE_FULL';
     }
@@ -125,8 +180,13 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
       naturalTransition(room, room.pending.effectiveAtServerMs);
     }
   } else {
-    if (sender.role !== 'host') return 'HOST_ONLY';
-    if (cmd.expectedPlaybackRevision !== room.playbackRevision) return 'STALE_PLAYBACK';
+    if (sender.role !== 'host' && !room.guestControls) return 'HOST_ONLY';
+    const change = room.trackChange;
+    const version = cmd.expectedPlaybackRevision;
+    const rapidNext = cmd.action === 'next' && change && version !== undefined &&
+      version >= change.firstRevision && version <= room.playbackRevision;
+    if (version !== room.playbackRevision && !rapidNext) return 'STALE_PLAYBACK';
+    if (change && cmd.action !== 'next' && change.senderId !== sender.memberId) return 'STALE_PLAYBACK';
     const active = room.active;
     const current = room.currentTrack;
     const head = room.queue[0];
@@ -134,21 +194,26 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     const pos = active ? project(active, now) : 0;
     switch (cmd.action) {
       case 'next':
-        if (head) schedule(room, anchor(head, 0, now + 1500, true));
-        else if (current) schedule(room, anchor(current, current.durationMs, now + 1500, false));
-        else return 'QUEUE_EMPTY';
+        if (head) {
+          room.queue.shift();
+          changeTrack(room, sender, anchor(head, 0, now, true), head, now);
+        } else if (current) {
+          if (!change && (active?.playing || pos < current.durationMs)) {
+            changeTrack(room, sender, anchor(current, current.durationMs, now, false), current, now);
+          }
+        } else return 'QUEUE_EMPTY';
         break;
       case 'play':
         if (current && pos < current.durationMs) {
           const startPosition = active?.playing ? project(active, at) : pos;
-          schedule(room, anchor(current, startPosition, at, true));
+          schedule(room, anchor(current, startPosition, at, true, active?.positionSyncId ?? active?.transitionId));
         }
         else if (head) schedule(room, anchor(head, 0, now + 1500, true));
         else return 'QUEUE_EMPTY';
         break;
       case 'pause':
         if (!current || !active) return 'QUEUE_EMPTY';
-        schedule(room, anchor(current, project(active, at), at, false));
+        schedule(room, anchor(current, project(active, at), at, false, active.positionSyncId ?? active.transitionId));
         break;
       case 'seek':
         if (!current || !active) return 'QUEUE_EMPTY';

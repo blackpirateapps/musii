@@ -94,12 +94,12 @@ test('invite preview, atomic redemption, ticket replay, socket replacement, gues
   const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
   assert.equal((await mf.dispatchFetch(testOrigin + '/join')).status, 200);
   const submissions = await Promise.all([1, 2].map(() => post(mf, '/' + host.roomId + '/join', { displayName: 'Alex', invite })));
-  assert.deepEqual(submissions.map((reply) => reply.status).sort(), [200, 409]);
+  assert.deepEqual(submissions.map((reply) => reply.status).sort(), [200, 410]);
   const guest = await submissions.find((reply) => reply.status === 200)!.json() as Session;
   assert.equal(guest.snapshot.members[0].connected, true);
   const guestSocket = await attach(mf, guest);
   await guestSocket.until(snapshot);
-  assert.equal((await post(mf, '/' + host.roomId + '/invite', undefined, host)).status, 409);
+  assert.equal((await post(mf, '/' + host.roomId + '/invite', undefined, host)).status, 200);
   guestSocket.send({ type: 'command', commandId: 'guest-next', action: 'next', expectedPlaybackRevision: 0 });
   const denied = await guestSocket.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'guest-next');
   assert.equal(denied.code, 'HOST_ONLY');
@@ -114,13 +114,60 @@ test('invite preview, atomic redemption, ticket replay, socket replacement, gues
   assert.equal((await post(mf, '/' + host.roomId + '/invite', undefined, host)).status, 200);
   const next = { type: 'command', commandId: 'next', action: 'next', expectedPlaybackRevision: 0 };
   hostSocket.send(next);
-  await hostSocket.until((msg): msg is Snapshot => snapshot(msg) && msg.pending?.videoId === fixtures[0].videoId);
+  await hostSocket.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[0].videoId);
   hostSocket.send({ ...next, commandId: 'stale', action: 'seek', data: { positionMs: 20 } });
   const stale = await hostSocket.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'stale');
   assert.equal(stale.code, 'STALE_PLAYBACK');
   assert.equal((await post(mf, '/' + host.roomId + '/leave', undefined, host)).status, 200);
   await hostSocket.until((msg) => msg.type === 'room_ended');
   assert.equal((await post(mf, '/' + host.roomId + '/socket-ticket', undefined, host)).status, 410);
+});
+
+test('five seats, guest invitations and shared playback, and host-only moderation', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] })).json() as Session;
+  const room = '/' + host.roomId;
+  const joinWith = (link: string, displayName: string) =>
+    post(mf, room + '/join', { displayName, invite: new URLSearchParams(new URL(link).hash.slice(1)).get('invite') });
+  const inviteFrom = async (session: Session) => {
+    const response = await post(mf, room + '/invite', undefined, session);
+    assert.equal(response.status, 200);
+    return (await response.json() as { inviteUrl: string }).inviteUrl;
+  };
+  const guests = [await (await joinWith(host.inviteUrl!, 'Guest 1')).json() as Session];
+  for (let number = 2; number <= 4; number++) {
+    const response = await joinWith(await inviteFrom(guests.at(-1)!), 'Guest ' + number);
+    assert.equal(response.status, 200);
+    guests.push(await response.json() as Session);
+  }
+  const [guest, secondGuest] = guests;
+  assert.equal(guests.at(-1)!.snapshot.members.length, 5);
+  assert.equal((await joinWith(host.inviteUrl!, 'Overflow')).status, 409);
+  assert.equal((await post(mf, room + '/invite', undefined, guest)).status, 409);
+  assert.equal((await post(mf, room + '/settings', { guestControls: true }, guest)).status, 403);
+  assert.equal((await post(mf, room + '/remove', { memberId: secondGuest.memberId }, guest)).status, 403);
+  assert.equal((await post(mf, room + '/remove', { memberId: host.memberId }, host)).status, 404);
+  const peer = await attach(mf, host);
+  const actor = await attach(mf, guest);
+  const removed = await attach(mf, secondGuest);
+  assert.equal((await post(mf, room + '/settings', { guestControls: true }, host)).status, 200);
+  await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.guestControls === true);
+  for (const [index, fixture] of fixtures.slice(1, 3).entries()) {
+    actor.send({ type: 'command', commandId: 'enqueue-' + index, action: 'enqueue', data: fixture });
+  }
+  await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.queue.length === 2);
+  actor.send({ type: 'command', commandId: 'next-1', action: 'next', expectedPlaybackRevision: 1 });
+  const first = await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[1].videoId);
+  actor.send({ type: 'command', commandId: 'next-2', action: 'next', expectedPlaybackRevision: 1 });
+  await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[2].videoId);
+  await peer.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[2].videoId);
+  assert.ok(!peer.messages.filter(snapshot).some((msg) => msg.active?.transitionId === first.active?.transitionId));
+  assert.equal((await post(mf, room + '/remove', { memberId: secondGuest.memberId }, host)).status, 200);
+  const ended = await removed.until((msg) => msg.type === 'room_ended');
+  assert.equal(ended.reason, 'REMOVED');
+  assert.equal((await post(mf, room + '/socket-ticket', undefined, secondGuest)).status, 401);
+  assert.equal((await joinWith(await inviteFrom(guest), 'New guest')).status, 200);
 });
 
 test('a committed transition and alarm survive a runtime restart', async (t) => {

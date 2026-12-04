@@ -8,6 +8,8 @@ import '../../library/domain/entities/music_entities.dart';
 
 const jamProtocol = 'musii-jam.v1';
 const jamMessageBytes = 8192;
+const jamMaxMembers = 5;
+const jamDriftToleranceMs = 5000;
 final _roomId = RegExp(r'^[A-Za-z0-9_-]{22}$');
 final _opaque = RegExp(r'^[A-Za-z0-9_-]{43}$');
 final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
@@ -163,6 +165,8 @@ class JamEntry {
 class JamAnchor {
   JamAnchor.fromJson(JamJson data)
     : id = data['transitionId'] as String,
+      positionSyncId =
+          (data['positionSyncId'] ?? data['transitionId']) as String,
       entryId = data['entryId'] as String,
       videoId = data['videoId'] as String,
       positionMs = data['positionMs'] as int,
@@ -171,6 +175,7 @@ class JamAnchor {
       durationMs = data['durationMs'] as int;
 
   final String id;
+  final String positionSyncId;
   final String entryId;
   final String videoId;
   final int positionMs;
@@ -202,6 +207,8 @@ class JamSnapshot {
     : clockEpoch = data['clockEpoch'] as String,
       revision = data['revision'] as int,
       playbackRevision = data['playbackRevision'] as int,
+      guestControls = data['guestControls'] == true,
+      inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       active = _optional(data['active'], JamAnchor.fromJson),
       pending = _optional(data['pending'], JamAnchor.fromJson),
       current = _optional(data['currentTrack'], JamEntry.fromJson),
@@ -217,6 +224,8 @@ class JamSnapshot {
   final String clockEpoch;
   final int revision;
   final int playbackRevision;
+  final bool guestControls;
+  final int inviteVersion;
   final JamAnchor? active;
   final JamAnchor? pending;
   final JamEntry? current;
@@ -313,14 +322,17 @@ String jamStatusMessage(String? code) => switch (code) {
   'HOST_DISCONNECTED' => 'The host could not reconnect. The Jam ended.',
   'ROOM_IDLE' => 'The Jam expired after inactivity.',
   'ROOM_EXPIRED' => 'The Jam reached its six-hour limit.',
-  'ROOM_FULL' => 'This Jam already has two participants.',
-  'INVITE_EXPIRED' => 'This invite expired. Ask the host for a fresh link.',
+  'ROOM_FULL' => 'This Jam already has $jamMaxMembers participants.',
+  'INVITE_EXPIRED' =>
+    'This invite expired. Ask a participant for a fresh link.',
   'INVALID_CREDENTIAL' => 'Your seat expired.',
+  'REMOVED' => 'The host removed you from the Jam.',
+  'GUEST_NOT_FOUND' => 'That guest has already left the Jam.',
   'INVALID_NAME' => 'Enter 1–24 characters without control characters.',
   'INVALID_TRACK' => 'This track is unavailable for Jam.',
   'QUEUE_FULL' => 'The Jam queue is full.',
   'QUEUE_EMPTY' => 'Add a YouTube Music track first.',
-  'HOST_ONLY' => 'The host controls room playback.',
+  'HOST_ONLY' => 'Only the host can do that in this Jam.',
   'RATE_LIMITED' => 'Too many requests. Try again shortly.',
   'STALE_PLAYBACK' => 'Room playback changed. Try again.',
   _ => 'The Jam request could not be completed.',

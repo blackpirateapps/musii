@@ -1,6 +1,8 @@
 # Musii Jam
 
-Musii Jam coordinates a host and a guest across Android and the browser. Each client plays the same public, on-demand YouTube video locally. The Worker stores room state in a SQLite-backed Durable Object and serves the browser harness from the same origin.
+Musii Jam supports up to five participants across Android and the browser, including the host. Each client plays the same public, on-demand YouTube video locally. Any member can enqueue tracks and invite others while space is available. The host can enable **Let guests control playback** to share play, pause, seek, and Next. Only the host can remove guests.
+
+Ordinary playback leaves offsets below five seconds alone. A track change or explicit seek brings listeners to the room position. During rapid skips, the requester selects tracks immediately and other listeners switch to the final track after 900 ms without a skip. The Worker stores room state in a SQLite-backed Durable Object and serves the browser harness from the same origin.
 
 ## Deploy on Cloudflare Workers Free
 
@@ -19,7 +21,7 @@ Musii Jam coordinates a host and a guest across Android and the browser. Each cl
 
 Wrangler creates the `ROOMS` binding and SQLite migration on first deploy and uploads the Vite build as Workers Static Assets. The rate limiting bindings come from the same configuration. The host, guest, and invite credentials are generated on demand. Deployment credentials stay in Wrangler's local account session.
 
-Workers Free allows 100,000 Worker requests per day. SQLite-backed Durable Objects have a separate allowance of 100,000 requests, 13,000 GB-s, 5 million row reads, and 100,000 row writes per day, plus 5 GB of stored data. Cloudflare counts 20 incoming WebSocket messages as one Durable Object request for billing. The hibernating sockets let idle rooms release compute time. The service applies approximate per-IP limits of 5 creates and 15 joins per minute per Cloudflare location. Each room also limits each member to 10 socket tickets and 60 commands per minute. The queue accepts up to 50 entries within the 8 KiB message limit. Free-plan operations fail when the applicable quota is reached. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) · [Rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+Workers Free allows 100,000 Worker requests per day. SQLite-backed Durable Objects have a separate allowance of 100,000 requests, 13,000 GB-s, 5 million row reads, and 100,000 row writes per day, plus 5 GB of stored data. Cloudflare counts 20 incoming WebSocket messages as one Durable Object request for billing. The hibernating sockets let idle rooms release compute time. The service applies approximate per-IP limits of 5 creates and 15 joins per minute per Cloudflare location. Each room limits each member to 10 socket tickets and 60 commands per minute. Authorized Next commands use the quiet period instead of the command quota. The queue accepts up to 50 entries within the 8 KiB message limit. Free-plan operations fail when the applicable quota is reached. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) · [Rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 
 ## Verify Android App Links
 
@@ -65,7 +67,7 @@ The browser starts with **Simulated player** selected. Load and buffer delay aff
 
 ## Diagnose a room
 
-- **Invite expired or room full**. The host can generate a new invite once the seat is free. A dropped or never-connected guest has up to 60 seconds to reconnect. A dropped host has the same grace period before the room ends.
+- **Invite expired or room full**. Any participant can generate a new invite once there is a free seat. Each invite can be used once. Removing a guest expires outstanding links. A dropped or never-connected guest has up to 60 seconds to reconnect. A dropped host has the same grace period before the room ends.
 - **Creation or joining could not be confirmed**. Wait for the initial connection window to expire before asking for a replacement invite. A link preview and a request to `/join` do not redeem the invite.
 - **Local track unavailable**. Try the other fixture or ask the host to skip. Check the actual local player state, buffering, autoplay, and the difference between measured and queued duration.
 - **Browser capture looks healthy but App Links open in the browser**. Check the exact APK signer, manifest hostname, website association output, and Android verification state.

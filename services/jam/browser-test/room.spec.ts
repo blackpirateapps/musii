@@ -32,21 +32,33 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
   await expect(action(guest, 'Seek')).toBeDisabled();
 
   const third = await context.newPage();
-  await join(third, invite, 'Third');
-  await expect(third.getByRole('status')).toContainText('already has two');
+  await join(third, invite, 'Expired invite');
+  await expect(third.getByRole('status')).toContainText('invite expired');
+  const fromGuest = guest.waitForResponse((reply) => reply.url().endsWith('/invite'));
+  await action(guest, 'New invite').click();
+  await join(third, ((await (await fromGuest).json()) as { inviteUrl: string }).inviteUrl, 'Third');
+  await expect(third.getByRole('status')).toHaveText('Connected');
+  await expect(page.getByRole('heading', { name: 'Participants (3/5)' })).toBeVisible();
+  await expect(guest.getByRole('button', { name: 'Remove Third' })).toHaveCount(0);
+  page.once('dialog', (dialog) => dialog.accept());
+  await action(page, 'Remove Third').click();
+  await expect(third.getByRole('status')).toContainText('removed you');
+  await page.getByLabel('Let guests control playback').check();
+  await expect(action(guest, 'Play')).toBeEnabled();
+  await expect(action(guest, 'Seek')).toBeEnabled();
 
   await action(guest, 'Add to queue').click();
   await expect(page.locator('#queue li')).toHaveCount(1);
   await action(page, 'Add to queue').click();
   await expect(guest.locator('#queue li')).toHaveCount(2);
-  await action(page, 'Play').click();
+  await action(guest, 'Play').click();
   await expect(guest.locator('#track')).toContainText('Invincible');
   await expect(guest.locator('#player-status')).toHaveText('Playing');
   await action(guest, 'Add simulated buffer delay').click();
   await expect(guest.locator('#player-status')).toHaveText('Buffering');
   await expect(page.locator('#player-status')).toHaveText('Playing');
   await expect(guest.locator('#player-status')).toHaveText('Playing');
-  await action(page, 'Pause').click();
+  await action(guest, 'Pause').click();
   await expect(guest.locator('#player-status')).toHaveText('Paused');
 
   await guest.locator('summary').click();
@@ -54,7 +66,9 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
   await page.getByLabel('Position (seconds)').fill('20');
   await action(page, 'Seek').click();
   await expect(guest.locator('#diagnostics')).toContainText('"projectedMs": 20000');
-  await action(page, 'Next').click();
+  await action(guest, 'Next').click();
+  await expect(page.locator('#queue li')).toHaveCount(0);
+  await expect(page.locator('#player-status')).toHaveText('Playing');
   await expect(guest.locator('#queue li')).toHaveCount(0);
   await expect(guest.locator('#diagnostics')).not.toContainText(firstEntry);
   await expect(guest.locator('#player-status')).toHaveText('Playing');

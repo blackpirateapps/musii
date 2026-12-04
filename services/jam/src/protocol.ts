@@ -1,5 +1,8 @@
 export const protocol = 'musii-jam.v1';
 export const maxMessageBytes = 8192;
+export const maxMembers = 5;
+export const trackChangeQuietMs = 900;
+export const playbackDriftMs = 5000;
 export const graceMs = 60_000;
 export const idleMs = 30 * 60_000;
 export const maxRoomMs = 6 * 60 * 60_000;
@@ -14,6 +17,7 @@ export type Track = { videoId: string; title: string; artist?: string; durationM
 export type Entry = Track & { entryId: string };
 export type Anchor = {
   transitionId: string;
+  positionSyncId?: string;
   entryId: string;
   videoId: string;
   positionMs: number;
@@ -28,6 +32,8 @@ export type Snapshot = {
   clockEpoch: string;
   revision: number;
   playbackRevision: number;
+  guestControls?: boolean;
+  inviteVersion?: number;
   active: Anchor | null;
   pending: Anchor | null;
   currentTrack: Entry | null;
