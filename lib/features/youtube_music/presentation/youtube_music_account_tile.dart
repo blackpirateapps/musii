@@ -3,11 +3,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/bootstrap/providers.dart';
 import '../../../core/error/failures.dart';
+import '../../library/presentation/widgets/home_surfaces.dart';
+import '../domain/youtube_music_account.dart';
 
 class YouTubeMusicAccountTile extends ConsumerStatefulWidget {
-  const YouTubeMusicAccountTile({super.key, this.reconnect = false});
+  const YouTubeMusicAccountTile({
+    super.key,
+    this.reconnect = false,
+    this.showStatus = false,
+    this.manageAccount = false,
+    this.compact = false,
+  });
 
   final bool reconnect;
+  final bool showStatus;
+  final bool manageAccount;
+  final bool compact;
 
   @override
   ConsumerState<YouTubeMusicAccountTile> createState() =>
@@ -81,22 +92,112 @@ class _YouTubeMusicAccountTileState
     final state = ref.watch(youtubeMusicAccountProvider);
     final account = state.value;
     final busy = state.isLoading || _busy;
-    final title = account == null
-        ? 'Sign In to YouTube Music'
-        : widget.reconnect
-        ? 'Sign In Again'
+    final expired =
+        account != null &&
+        identical(ref.watch(youtubeMusicExpiredAccountProvider), account);
+    final reconnect = widget.reconnect || expired;
+    final title = state.isLoading && account == null
+        ? 'Checking YouTube Music account…'
+        : state.hasError && account == null
+        ? 'Retry YouTube Music account'
+        : account == null
+        ? 'Sign in to YouTube Music'
+        : reconnect
+        ? 'Reconnect YouTube Music'
         : account.name;
+    final showProfile = widget.showStatus && account != null && !reconnect;
+    final action = busy
+        ? null
+        : state.hasError && account == null
+        ? () => ref.invalidate(youtubeMusicAccountProvider)
+        : account == null || (reconnect && !widget.manageAccount)
+        ? () => _changeAccount(signIn: true)
+        : () => _showAccountActions(account.name);
+    if (widget.compact) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: CupertinoButton(
+          minimumSize: const Size.square(48),
+          padding: EdgeInsets.zero,
+          onPressed: action,
+          child: Row(
+            children: [
+              if (busy) const CupertinoActivityIndicator(),
+              if (busy) const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: busy
+                        ? homeSecondaryColor(context)
+                        : homeActionColor(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return CupertinoListTile(
-      leading: const Icon(CupertinoIcons.person_crop_circle),
-      title: Text(title),
+      leadingSize: showProfile ? 36 : 28,
+      leading: showProfile
+          ? _YouTubeMusicProfileAvatar(account: account)
+          : Icon(
+              CupertinoIcons.person_crop_circle,
+              color: CupertinoTheme.of(context).primaryColor,
+            ),
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: showProfile
+          ? Text(
+              'Signed in',
+              style: TextStyle(color: homeSecondaryColor(context)),
+            )
+          : null,
       trailing: busy
           ? const CupertinoActivityIndicator()
-          : const CupertinoListTileChevron(),
-      onTap: busy
+          : widget.showStatus && account != null
           ? null
-          : account == null || widget.reconnect
-          ? () => _changeAccount(signIn: true)
-          : () => _showAccountActions(account.name),
+          : const CupertinoListTileChevron(),
+      onTap: action,
+    );
+  }
+}
+
+class _YouTubeMusicProfileAvatar extends ConsumerWidget {
+  const _YouTubeMusicProfileAvatar({required this.account});
+
+  final YouTubeMusicAccount account;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final photoUrl =
+        account.photoUrl ??
+        ref.watch(youtubeMusicAccountPhotoProvider(account)).value;
+    final fallback = ColoredBox(
+      color: CupertinoColors.systemGrey5.resolveFrom(context),
+      child: Center(
+        child: Icon(
+          CupertinoIcons.person_fill,
+          size: 18,
+          color: CupertinoColors.label.resolveFrom(context),
+        ),
+      ),
+    );
+    return ExcludeSemantics(
+      child: ClipOval(
+        child: photoUrl == null
+            ? fallback
+            : Image.network(
+                photoUrl,
+                key: ValueKey(account),
+                fit: BoxFit.cover,
+                cacheWidth: (36 * MediaQuery.devicePixelRatioOf(context))
+                    .round(),
+                errorBuilder: (_, _, _) => fallback,
+              ),
+      ),
     );
   }
 }

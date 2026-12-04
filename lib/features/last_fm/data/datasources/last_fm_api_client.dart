@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../../../../core/error/failures.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/result/result.dart';
+import '../../domain/entities/last_fm_album_stats.dart';
 import '../../domain/entities/pending_scrobble.dart';
 
 class LastFmScrobbleBatchResult {
@@ -244,6 +245,107 @@ class LastFmApiClient {
     }
   }
 
+  /// Reads the personal play count returned by track.getInfo.
+  Future<Result<int, AppFailure>> getTrackScrobbleCount({
+    required String apiKey,
+    required String username,
+    required String artist,
+    required String title,
+  }) async {
+    final uri = Uri.parse(baseUrl).replace(
+      queryParameters: {
+        'method': 'track.getInfo',
+        'api_key': apiKey,
+        'username': username,
+        'artist': artist,
+        'track': title,
+        'autocorrect': '1',
+        'format': 'json',
+      },
+    );
+
+    try {
+      final response = await _client.get(uri).timeout(defaultTimeout);
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      if (json.containsKey('error')) return Failure(_mapApiError(json));
+
+      final track = json['track'];
+      final count = track is Map
+          ? int.tryParse('${track['userplaycount']}')
+          : null;
+      if (response.statusCode != 200 || count == null || count < 0) {
+        return const Failure(
+          LastFmApiFailure('Last.fm did not return a personal scrobble count.'),
+        );
+      }
+      return Success(count);
+    } on TimeoutException catch (error) {
+      return Failure(
+        LastFmNetworkFailure('Last.fm request timed out', cause: error),
+      );
+    } on FormatException catch (error) {
+      return Failure(
+        LastFmApiFailure('Invalid Last.fm response', cause: error),
+      );
+    } catch (error) {
+      return Failure(
+        LastFmNetworkFailure(
+          'Could not fetch the scrobble count',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  Future<Result<LastFmAlbumStats, AppFailure>> getAlbumStats({
+    required String apiKey,
+    required String artist,
+    required String album,
+    String? username,
+  }) async {
+    final uri = Uri.parse(baseUrl).replace(
+      queryParameters: {
+        'method': 'album.getInfo',
+        'api_key': apiKey,
+        'artist': artist,
+        'album': album,
+        'username': ?username,
+        'autocorrect': '1',
+        'format': 'json',
+      },
+    );
+    try {
+      final response = await _client.get(uri).timeout(defaultTimeout);
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      if (json.containsKey('error')) return Failure(_mapApiError(json));
+
+      final details = json['album'];
+      if (response.statusCode != 200 || details is! Map) {
+        return const Failure(
+          LastFmApiFailure('Album information unavailable.'),
+        );
+      }
+
+      int? count(String field) {
+        final value = int.tryParse('${details[field]}');
+        return value != null && value >= 0 ? value : null;
+      }
+
+      return Success((
+        userScrobbles: username == null ? null : count('userplaycount'),
+        listeners: count('listeners'),
+      ));
+    } on FormatException catch (error) {
+      return Failure(
+        LastFmApiFailure('Invalid Last.fm response', cause: error),
+      );
+    } catch (error) {
+      return Failure(
+        LastFmNetworkFailure('Could not fetch album statistics', cause: error),
+      );
+    }
+  }
+
   /// Sends real-time currently playing track notification (track.updateNowPlaying).
   Future<Result<void, AppFailure>> updateNowPlaying({
     required String apiKey,
@@ -443,7 +545,7 @@ class LastFmApiClient {
   }
 
   AppFailure _mapApiError(Map<String, dynamic> json) {
-    final code = json['error'] as int? ?? 0;
+    final code = int.tryParse('${json['error']}') ?? 0;
     final message = json['message'] as String? ?? 'Unknown Last.fm error';
 
     AppLogger.warning(LogCategory.lastFm, 'Last.fm API error $code: $message');

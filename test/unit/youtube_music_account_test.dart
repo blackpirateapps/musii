@@ -10,6 +10,7 @@ void main() {
   const channel = MethodChannel('test/youtube_music_account');
   const client = YouTubeMusicClient(channel);
   const cookie = 'SAPISID=fixture';
+  const photoUrl = 'https://yt3.ggpht.com/fixture';
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late InMemoryCredentialStore store;
@@ -22,16 +23,22 @@ void main() {
     () async {
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'signIn');
-        return {'name': 'Music listener', 'cookie': cookie};
+        return {
+          'name': 'Music listener',
+          'cookie': cookie,
+          'photoUrl': photoUrl,
+        };
       });
       final accounts = YouTubeMusicAccountRepository(store, client);
       final account = (await accounts.signIn())!;
       expect(account.name, 'Music listener');
+      expect(account.photoUrl, photoUrl);
       expect(accounts.cookieFor(account), cookie);
 
       final reopened = YouTubeMusicAccountRepository(store, client);
       final restored = (await reopened.restore())!;
       expect(restored.name, account.name);
+      expect(restored.photoUrl, photoUrl);
       expect(reopened.cookieFor(restored), cookie);
       expect(
         () => reopened.cookieFor(account),
@@ -47,6 +54,34 @@ void main() {
         isNull,
       );
       expect(await store.read('last_fm_session'), 'existing');
+    },
+  );
+
+  test(
+    'legacy sessions can look up an optional photo without signing in again',
+    () async {
+      await store.write(
+        'youtube_music_session',
+        '{"name":"Music listener","cookie":"$cookie"}',
+      );
+      String? responsePhoto = photoUrl;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'getAccountProfile');
+        expect(call.arguments, {'cookie': cookie});
+        return {'name': 'Music listener', 'photoUrl': responsePhoto};
+      });
+
+      final accounts = YouTubeMusicAccountRepository(store, client);
+      final restored = (await accounts.restore())!;
+      expect(restored.photoUrl, isNull);
+      expect(await accounts.loadPhoto(restored), photoUrl);
+      responsePhoto = 'http://yt3.ggpht.com/insecure';
+      expect(await accounts.loadPhoto(restored), isNull);
+      await accounts.signOut();
+      expect(
+        () => accounts.loadPhoto(restored),
+        throwsA(isA<AuthenticationFailure>()),
+      );
     },
   );
 

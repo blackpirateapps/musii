@@ -10,14 +10,11 @@ import '../../data/repositories/last_fm_repository_impl.dart';
 import '../../data/services/last_fm_playback_coordinator.dart';
 import '../../data/services/last_fm_sync_service.dart';
 import '../../domain/entities/last_fm_account.dart';
+import '../../domain/entities/last_fm_album_stats.dart';
 import '../../domain/entities/pending_scrobble.dart';
 import '../../domain/entities/scrobble_history_item.dart';
 import '../../domain/entities/scrobble_settings.dart';
 import '../../domain/repositories/last_fm_repository.dart';
-
-final secureCredentialStoreProvider = Provider<SecureCredentialStore>((ref) {
-  return FlutterSecureCredentialStore();
-});
 
 final lastFmApiClientProvider = Provider<LastFmApiClient>((ref) {
   return LastFmApiClient();
@@ -41,6 +38,42 @@ final lastFmAccountProvider = StreamProvider<LastFmAccount?>((ref) {
   final repo = ref.watch(lastFmRepositoryProvider);
   return repo.watchAccount();
 });
+
+final lastFmTrackScrobbleCountProvider = FutureProvider.autoDispose
+    .family<int, ({String username, String artist, String title})>((
+      ref,
+      track,
+    ) async {
+      final result = await ref
+          .watch(lastFmRepositoryProvider)
+          .getTrackScrobbleCount(
+            username: track.username,
+            artist: track.artist,
+            title: track.title,
+          );
+      return result.fold(
+        onSuccess: (count) => count,
+        onFailure: (error) => throw error,
+      );
+    }, retry: (_, _) => null);
+
+final lastFmAlbumStatsProvider = FutureProvider.autoDispose
+    .family<
+      LastFmAlbumStats,
+      ({String artist, String album, String? username})
+    >((ref, album) async {
+      final result = await ref
+          .watch(lastFmRepositoryProvider)
+          .getAlbumStats(
+            artist: album.artist,
+            album: album.album,
+            username: album.username,
+          );
+      return result.fold(
+        onSuccess: (stats) => stats,
+        onFailure: (failure) => throw failure,
+      );
+    }, retry: (_, _) => null);
 
 final lastFmSettingsProvider = StreamProvider<ScrobbleSettings>((ref) {
   final repo = ref.watch(lastFmRepositoryProvider);

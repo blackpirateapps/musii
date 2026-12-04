@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/core/constants/app_constants.dart';
 import 'package:musii/core/database/app_database.dart';
 import 'package:musii/core/error/failures.dart';
@@ -213,6 +214,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
           isTrackFavoriteProvider('a').overrideWith((ref) => favorite.stream),
         ],
         child: CupertinoApp(
@@ -239,11 +241,11 @@ void main() {
     expect(find.text('Checking favorite…'), findsOneWidget);
     favorite.add(true);
     await tester.pumpAndSettle();
-    expect(find.text('Remove from Favorites'), findsOneWidget);
+    expect(find.text('Favorited'), findsOneWidget);
     favorite.add(false);
     await tester.pumpAndSettle();
     expect(find.text('Favorite'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.bySemanticsLabel('Close'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
   });

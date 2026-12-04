@@ -436,6 +436,7 @@ class MusicLibraryRepositoryImpl implements MusicLibraryRepository {
       format: row.format,
       fileSize: row.fileSize,
       mimeType: row.mimeType,
+      addedAt: row.createdAt,
       driveModifiedAt: row.driveModifiedAt,
       localPath: row.localPath,
       isCached: row.isCached,

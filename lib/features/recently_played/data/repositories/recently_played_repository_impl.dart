@@ -6,7 +6,10 @@ import '../../../../core/filesystem/app_file_system.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 
+import '../../domain/recent_playback.dart';
+
 abstract class RecentlyPlayedRepository {
+  Stream<List<RecentPlayback>> watchHistory({int? limit});
   Stream<List<Track>> watchRecentlyPlayed({int limit = 30});
   Future<void> recordPlayback(
     String trackId,
@@ -70,28 +73,45 @@ class RecentlyPlayedRepositoryImpl implements RecentlyPlayedRepository {
   }
 
   @override
-  Stream<List<Track>> watchRecentlyPlayed({int limit = 30}) {
+  Stream<List<Track>> watchRecentlyPlayed({int limit = 30}) =>
+      watchHistory(limit: limit)
+          .map((entries) => entries.map((entry) => entry.track).toList());
+
+  @override
+  Stream<List<RecentPlayback>> watchHistory({int? limit}) {
     return _database
         .customSelect(
           """
       WITH latest AS (
-        SELECT track_id, played_at, id,
+        SELECT track_id, played_at, id, playback_duration_ms, completed,
           ROW_NUMBER() OVER (PARTITION BY track_id ORDER BY played_at DESC, id DESC) AS rank
         FROM recently_played
       )
-      SELECT tracks.* FROM latest JOIN tracks ON tracks.id = latest.track_id
+      SELECT tracks.*, latest.playback_duration_ms AS pause_position,
+        latest.completed AS playback_completed
+      FROM latest JOIN tracks ON tracks.id = latest.track_id
       WHERE latest.rank = 1
       ORDER BY latest.played_at DESC, latest.id DESC
       LIMIT ?
       """,
-          variables: [Variable.withInt(limit)],
+          variables: [Variable.withInt(limit ?? -1)],
           readsFrom: {_database.tracks, _database.recentlyPlayed},
         )
         .watch()
         .map(
-          (rows) => rows
-              .map((row) => _mapDbTrackToEntity(_database.tracks.map(row.data)))
-              .toList(),
+          (rows) => rows.map((row) {
+            final track = _mapDbTrackToEntity(_database.tracks.map(row.data));
+            final position = row.read<int>('pause_position');
+            return (
+              track: track,
+              resumePosition:
+                  !row.read<bool>('playback_completed') &&
+                      position > 0 &&
+                      (track.durationMs <= 0 || position < track.durationMs)
+                  ? Duration(milliseconds: position)
+                  : null,
+            );
+          }).toList(),
         );
   }
 

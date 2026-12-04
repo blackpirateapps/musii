@@ -1,10 +1,10 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.24.0
+> **Document Version**: 1.28.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
-> **Last Verified**: 2026-11-30 against application commit `eac7633`
+> **Last Verified**: 2026-12-02 on the Android updater for `codex/android-updater`
 > **App Identifier**: `com.blackpirateapps.musii`  
-> **Verification**: Static analysis reported zero issues and the full local suite passed 368 tests. Native sources compiled against Android SDK and Flutter embedding classes. [Android APK workflow](https://github.com/blackpirateapps/musii/actions/runs/46470070536)
+> **Verification**: See [Android app updates](#16-android-app-updates) for the updater checks and device test procedure.
 
 ---
 
@@ -15,7 +15,7 @@ Musii is a Cupertino-styled Android music player with Google Drive and YouTube M
 ### ⚠️ Strict Operational Rules for AI Assistants
 1. **DO NOT BUILD APK LOCALLY**:
    - **Rule**: Never run `flutter build apk` or local Gradle build tasks in this development environment.
-   - **Rationale**: Local Android SDK/Gradle dependencies and memory constraints are reserved for development and testing. All APK compilation, keystore signing, and release artifact generation are strictly delegated to GitHub Actions CI (`.github/workflows/build-apk.yml`).
+   - **Rationale**: Local Android SDK/Gradle dependencies and memory constraints are reserved for development and testing. GitHub Actions handles APK compilation and signing in `build-apk.yml` and publishes signed APKs through `release-apk.yml`.
 2. **Standard Workflow Protocol**:
    - Verify all Dart code with `flutter analyze` (enforce 0 issues).
    - Run the automated test suite with `flutter test` (must maintain 100% passing).
@@ -35,7 +35,7 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
    - `constants/app_constants.dart`: Design tokens (`AppRadii`, `AppSpacing`, `AppAudioConstants`, `AppGreeting`).
    - `filesystem/app_file_system.dart`: Centralized cache directory management, `.partial` file staging, and atomic commits.
    - `storage/secure_credential_store.dart`: Abstract `SecureCredentialStore` with hardware-backed Android Keystore (`FlutterSecureStorage`) and in-memory test store.
-   - `database/`: Drift SQLite setup, 26 tables with `@DataClassName` annotations and schema v13 migration.
+   - `database/`: Drift SQLite setup with schema v14 and provider-scoped album favourites.
 2. **Domain (`lib/features/*/domain/`)**:
    - Pure Dart entities (`Track`, `Album`, `Artist`, `Genre`, `Playlist`, `CacheEntry`, `PlayerStateSnapshot`, `TrackLyrics`, `LyricLine`, `LyricWord`, `LyricSource`, `SyncProgress`, `SyncPhase`, `SyncCancellationToken`).
    - Repository interfaces declaring business contracts (`MusicLibraryRepository`, `GoogleDriveRepository`, `CacheRepository`, `PlaybackRepository`, `LyricsRepository`, `PlaylistRepository`, etc.).
@@ -59,27 +59,14 @@ Both rounds of the music library audit are resolved. The reports retain the orig
 
 The music library regressions cover Unicode identity repair on incremental sync, literal search and live search refresh, shared-account membership, resumed deletion checks, verified offline audio, and precise playlist entry removal. The audit reports contain the verification results for their respective revisions.
 
-### 1. Home Screen Experience (Visual Authority)
-Located in `lib/features/library/presentation/pages/home_page.dart` and `lib/features/library/presentation/widgets/`:
-- **Source selection**: Home shows Google Drive and YouTube Music when Drive is connected. Without a Drive connection, Home opens YouTube Music and the account control still offers Drive setup. Search offers Library and YouTube Music. The YouTube Music source exposes Songs, Albums, Artists, and Playlists in both screens.
-- **Atmospheric Twilight Backdrop**: Rich twilight and warm sunset gradient glow (`RadialGradient`) with 90px Gaussian blur, giving Cupertino dark mode depth and warmth without visual noise.
-- **Dynamic Header & Subtitle**: Time-of-day greeting (`AppGreeting.getGreeting()`) paired with the subtitle *"Your music, your way."* in clean Cupertino typography.
-- **Upper-Right Account Control (`AccountInfoSheet`)**: Subtle 38px circular avatar with Google profile photo or fallback avatar. Tapping opens a Cupertino modal sheet displaying Google account info, live music library statistics (song, album, artist counts), Google Drive connection state, and last sync timestamp.
-- **Continue Listening Card (`ContinueListeningCard`)**:
-  - Derived from active playback state or recent history.
-  - Frosted glass container with rounded corners (`22px`), 1px translucent border, and subtle drop shadow.
-  - Square album artwork (102px, radius 16px).
-  - Left metadata: Song title (bold 16sp), artist name (13sp), album name (12sp), and technical badge pill (`FLAC · 706 kbps`, `MP3 · 320 kbps`).
-  - Right circular play/pause action button (48px circle, translucent fill).
-  - Bottom scrubber bar: Thin progress line with circular white thumb dot, current position (`1:43`), and remaining time (`-2:20`).
-- **Horizontal Carousels for All Music Sections (`HomeArtworkCard`)**:
-  - **Favorites**: Horizontal artwork carousel of favorited songs.
-  - **Recently Played**: Horizontal carousel derived from actual playback history.
-  - **Recently Added**: Horizontal carousel of recently added/indexed music (replaces legacy dense vertical rows).
-  - **Albums & Playlists**: Horizontal carousels of square artwork cards.
-  - **Artists**: Horizontal carousel of circular artist items.
-- **Refined Section Headers (`SectionHeader`)**: Bold section titles with subtle "See All >" affordances and title chevrons where appropriate.
-- **Content-aware layout**: The Drive panel renders sections with indexed data. A connected account with an empty library gets a folder-picker prompt.
+### 1. Home screen
+
+- Home opens on **All Music**. **Google Drive** and **YouTube Music** are always available in the same tab. The indexed shell retains the selected filter and scroll position across tabs and pushed pages. Selecting a different filter scrolls Home to the top.
+- **All Music** shows Continue Listening, unified Recently Played, a compact YouTube Music mix or account action, and the populated Drive shelves. **Google Drive** limits the track shelves to Drive and keeps indexed and offline content visible during setup or sync. Drive playlist shelves include local playlists with Drive entries. Those playlist detail views queue the Drive entries. Opening Home does not initiate a sync.
+- SQLite history supplies the latest row per canonical track ID, ordered by `played_at` and history row ID, both descending. Home and its full history pages use that same order and filter by provider ID. Historical Continue Listening uses the position recorded when playback paused, if available, and passes it to the audio loader. An active or restored track uses the shared player state, with interactive seeking enabled after loading.
+- **YouTube Music** shows the current account, its library link, up to two mixes, and recent YouTube Music history from Musii. The account mixes endpoint supplies artwork, titles, and any continuation. **See All** uses the existing paginated mixes page when there is more to browse. Public regional discovery appears below Recently Played as Songs, Albums, Artists, and Playlists shelves. Each populated shelf opens a full category list. YouTube Music search lives in the Search tab.
+- An account instance scopes the mixes request. Authentication rejection replaces private content with reconnect controls. A network error keeps that account and any cached mixes and offers a retry. Drive OAuth and YouTube Music sign-in remain independent.
+- Home uses the existing greeting, account controls, artwork fallbacks, navigation shell, and MiniPlayer. The dark backdrop uses warm and cool gradients. Light mode uses the app's Cupertino palette. Live position ticks update the scrubber and mini-player progress independently of the Home feed.
 
 ### 2. Now Playing Experience (Visual Authority)
 
@@ -287,17 +274,15 @@ Located in `lib/features/playback/presentation/widgets/now_playing_inline_lyrics
 
 | When changing | Start with | Contract |
 | --- | --- | --- |
-| Home, search, and collection screens | [Discovery sliver](../lib/features/youtube_music/presentation/youtube_music_discovery_sliver.dart) and [catalog widgets](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart) | Home and Search share discovery. Album pages supply their release title for rows without an album name. Other lists reuse saved albums and request missing album credits by exact video ID from the YouTube Music queue endpoint. Song rows show the album on its own line when available. Album and playlist pages queue the loaded tracks. Artist pages expose songs and releases. Pagination uses service continuations, and search discards superseded responses. |
-| YouTube Music sign-in | [Android sign-in](../android/app/src/main/kotlin/com/blackpirateapps/musii/YouTubeMusicSignIn.kt) and [account repository](../lib/features/youtube_music/data/youtube_music_account_repository.dart) | The YouTube Music source in Home opens Google's sign-in page in a WebView. Navigation history and page completion trigger checks for cookies scoped to YouTube Music. Musii verifies the account with YouTube Music before dismissing the WebView, clearing its cookies, and saving the verified session in secure storage. The account menu offers reconnect and sign-out. Account changes discard private browsing results. |
-| YouTube Music library and mixes | [Account feed](../lib/features/youtube_music/presentation/youtube_music_account_feed_page.dart) and [Android catalog bridge](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) | Home offers Your Library and Mixes for You. Library also links directly to the YouTube Music collection. The library lists saved songs, albums, followed artists, and playlists. Both feeds follow service continuations. Mixes load through playlist browse or the YouTube Music queue endpoint. |
+| Home, search, and collection screens | [Home shelves](../lib/features/youtube_music/presentation/youtube_music_home_sliver.dart), [Search sliver](../lib/features/youtube_music/presentation/youtube_music_search_sliver.dart), and [catalog widgets](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart) | The YouTube Music Home filter and Search share catalog widgets. Album pages supply their release title for rows without an album name. Other lists reuse saved albums and request missing album credits by exact video ID from the YouTube Music queue endpoint. Song rows show the album on its own line when available. Album and playlist pages queue the loaded tracks. Artist pages expose songs and releases. Pagination uses service continuations, and search discards superseded responses. |
+| YouTube Music sign-in | [Android sign-in](../android/app/src/main/kotlin/com/blackpirateapps/musii/YouTubeMusicSignIn.kt) and [account repository](../lib/features/youtube_music/data/youtube_music_account_repository.dart) | The YouTube Music account action opens Google's sign-in page in a WebView. Navigation history and page completion trigger checks for cookies scoped to YouTube Music. Musii verifies the account with YouTube Music before dismissing the WebView, clearing its cookies, and saving the verified session in secure storage. The account menu offers reconnect and sign-out. The Home account row shows the account-menu photo when YouTube Music supplies one. Older saved sessions can look it up on demand. Account changes discard private browsing results. |
+| YouTube Music library and mixes | [Account feed](../lib/features/youtube_music/presentation/youtube_music_account_feed_page.dart) and [Android catalog bridge](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) | Home offers Your Library and Mixes for You. The Library tab reads saved songs and albums, followed artists, and account playlists through the same repository. Both feeds follow service continuations. Mixes load through playlist browse or the YouTube Music queue endpoint. |
 | Remote catalog and links | [Client](../lib/features/youtube_music/data/youtube_music_client.dart) and [repository](../lib/features/youtube_music/data/youtube_music_repository.dart) | Android registers `musii/youtube_music` on the Flutter engine. Home reads the device region and supplements missing categories from Explore and Charts. Song search reads YouTube Music's catalog rows and their album links. Collection search uses NewPipe's Music filters. Collections open by browse ID. Search → Play a YouTube Music Link accepts public on-demand song links. |
 | Track identity, queue, and playback | [Drift schema](../lib/core/database/tables.dart), [migration](../lib/core/database/app_database.dart), and [audio handler](../lib/features/playback/data/repositories/playback_repository_impl.dart) | Schema v13 preserves Drive track IDs. Each row has exactly one provider ID, and YouTube rows use the local ID `youtube_<videoId>`. Browse results stay in memory until the selected track or queue is saved, while newly found album names fill gaps in existing rows. Persist tracks before queue rows so restoration can join them. Queue-entry IDs distinguish repeated occurrences of the same track. Playback can look up a missing album in the background and refresh Now Playing and the media session. |
 | Source resolution and recovery | [Android resolver](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicResolver.java) and [audio handler](../lib/features/playback/data/repositories/playback_repository_impl.dart) | Drive uses its file cache. YouTube resolves an HTTPS audio URL and its stream metadata on demand. Audio Information shows the source and any available technical details from the active stream. A player error can trigger one fresh resolution at the last reported position. A newer load or cancellation supersedes the previous request. Drive sync and offline downloads apply to Drive rows. |
 | Online lyrics | [Lyrics loader](../lib/features/lyrics/data/youtube_music_lyrics_loader.dart) and [providers](../lib/app/bootstrap/providers.dart) | The lyrics sheet and enabled inline lyrics request lookup. The loader checks cached lyrics, queries LRCLIB using title, artist, and known duration, then follows the YouTube Music Lyrics tab when LRCLIB has no usable result. Results go through the LRC parser into the existing Drift lyrics tables. Synced lyrics can appear inline and plain lyrics appear in the sheet. |
 
 YouTube Music sends session cookies only to the YouTube Music catalog origin, with redirects disabled on authenticated requests. Keep those cookies and authorization headers out of logs. Search, audio resolution, and online lyrics use public requests. The account library is read-only and loads on demand. Availability and Home shelves depend on the account, region, and service response, so test a second region when changing catalog parsing or fallbacks. [SimpMusic's Android login](https://github.com/maxrave-dev/SimpMusic/blob/4f6fb2f6ec4ea88c4d94c7763fd4c3eeb2d30ea3/composeApp/src/commonMain/kotlin/com/maxrave/simpmusic/ui/screen/login/LogInScreen.kt) · [SimpMusic's YouTube Music endpoints](https://github.com/maxrave-dev/core/blob/36db877b583bd262f70d716bb5db81366c9dd256/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/YouTube.kt)
-
-The main Library and YouTube Music Library offer text filtering and category-specific sorting. The YouTube Music controls apply to loaded pages. Playing from either song list queues the visible songs in their displayed order.
 
 Album lookup sends up to 50 missing video IDs per catalog response in a single public request. It can use a counterpart explicitly linked by YouTube Music. Video uploads with no usable album credit show the artist alone.
 
@@ -308,6 +293,42 @@ The Android build pins NewPipe Extractor v0.27.1 and nanojson in [app/build.grad
 The latest documented phone smoke used discovery build `0869e7e` on a Redmi K20 Pro. The in-place install and Home entry were verified, and the phone logged a successful YouTube Music scrobble sync. The `c4e0034` collections and lyrics build was verified through CI and live checks against the catalog, LRCLIB, and YouTube Music endpoints.
 
 For `eac7633`, live signed-out Home loaded songs and collections in India and the US. Simulated Android catalog responses covered account verification, grid continuation, mix queue continuation, and expired sessions. Live sign-in, private library contents, and personalized mixes still need an on-device pass with a Google account.
+
+### 13. Library tab
+
+- `/library` opens on All Music. Its source selection and scroll position belong to the Library branch. The Songs and Albums routes inherit that selection and maintain their own source, search, sort, and scroll state while their routes are in the stack. The landing Search button opens the Library scope in the global Search tab. Artists and Playlists reuse the existing local category and YouTube Music collection views, with provider headings in All Music. [Router](../lib/app/router/app_router.dart) · [Landing](../lib/features/library/presentation/pages/library_landing_page.dart) · [Songs and Albums](../lib/features/library/presentation/pages/library_collection_page.dart)
+- Indexed Drive music and the active account's saved YouTube Music are read independently. The presentation feed is scoped to the account instance and category. It deduplicates items by provider identity, keeps the loaded results visible on continuation failure, and retries the failed page. Late responses from a previous account are discarded. Search and sort use the loaded remote pages, and Load more remains available when the current query has zero matches. [Library feed](../lib/features/library/presentation/providers/library_feed_provider.dart)
+- Recently Added uses the newest indexed track creation timestamp for each Drive album. Its See All view uses the same newest-first order. The YouTube Music account feed supplies album save order without save dates. Saved on YouTube Music uses that order and links to the YouTube Music Albums scope. Album cards open the appropriate provider detail with its original ID.
+- Songs uses a snapshot of the filtered, sorted results for Play, row selection, and Shuffle. Remote rows are saved locally before the queue is written. The collection shuffle action sets the queue and shuffle mode in the existing audio handler, using the same shuffle operation as the transport toggle. The Library branch scrolls above the measured shell dock, including during text scaling and keyboard changes. [Playback repository](../lib/features/playback/data/repositories/playback_repository_impl.dart)
+
+**Verification on 2026-12-02.** Formatted changed Dart files with `dart format`. `flutter analyze --no-pub` reported zero issues. `flutter test --no-pub test tool/audit` passed 392 tests. Widget tests cover the source and navigation state, mixed identities, playback input, retry and account replacement, detail links, and scroll clearance. Playback integration covers collection shuffle and visible order in the existing audio handler. Reviewed Flutter renders of the three routes at about 400 logical pixels in dark mode and a compact Songs render at increased text scale in light mode. Android device playback, live accounts, and offline behavior still need an on-device pass. [Library widget tests](../test/widget/library_redesign_test.dart) · [Playback integration tests](../test/integration/youtube_music_playback_test.dart)
+
+---
+
+### 14. Track actions and playlist picker
+
+- The track overflow popup uses one scrollable sheet for its track actions and playlist picker. The picker uses local playlist artwork or the first available track cover. It watches the library for updates and creates a new playlist and its initial track in one database transaction. [Overflow](../lib/features/library/presentation/widgets/track_overflow_sheet.dart) · [Picker](../lib/features/library/presentation/widgets/track_playlist_picker.dart)
+- The Last.fm row watches the existing account provider and reads personal play counts through `track.getInfo`. Since December 1, 2026, the API key owner needs Last.fm Pro for this read. Error 33 shows the Pro requirement and a browser link to the connected listener's track history. Network and rate-limit failures can be retried. The Connect button opens Last.fm settings. [Last.fm API policy](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030) · [Providers](../lib/features/last_fm/presentation/providers/last_fm_providers.dart)
+- YouTube Music album and artist actions resolve browse IDs from the selected video and its catalog-linked counterpart. If the catalog supplies no direct link, the action opens a category search with the available track metadata. [Android catalog](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) · [Widget coverage](../test/widget/track_overflow_sheet_test.dart)
+- Bundled brand marks were sourced from the YouTube Music asset on Wikimedia Commons and the Last.fm asset from Simple Icons. [YouTube Music](https://commons.wikimedia.org/wiki/File:YouTube_Music_icon_2024.svg) · [Last.fm](https://github.com/simple-icons/simple-icons/blob/develop/icons/lastdotfm.svg)
+
+### 15. Album details and favourites
+
+- Google Drive and YouTube Music share the artwork-led album view and the album queue controls. Play starts at the first track, Shuffle uses the playback repository's shuffle mode, and a track starts at its album position. YouTube Music tracks are saved before playback or track actions. Album routes keep the shared tab bar and mini-player. [Album view](../lib/features/library/presentation/widgets/album_detail_view.dart)
+- The YouTube Music browse response supplies the available release artwork, artist link, year and canonical IDs. The page retains the loaded tracks on continuation failure and retries the failed page. The source list and track credits supply metadata when the release header omits it. [Catalog bridge](../android/app/src/main/java/com/blackpirateapps/musii/YouTubeMusicCatalog.java) · [Repository](../lib/features/youtube_music/data/youtube_music_repository.dart)
+- The Last.fm card uses `album.getInfo` with the configured API key. A connected username supplies personal scrobbles. The global listener count is available without a connected username. Missing counts appear as dashes. [Last.fm API](https://www.last.fm/it/api/show/album.getInfo)
+- Drift v14 adds `album_favorites` with a composite primary key of source and album identity. Drive uses the library album ID. YouTube Music prefers the release playlist ID when the catalog provides it and saves a browse ID for reopening. Each row also stores display metadata and the save date. The heart watches the stored state and reports write failures. The Library Favourites list is deferred. [Schema](../lib/core/database/tables.dart) · [Repository](../lib/features/favorites/data/repositories/album_favorite_repository.dart)
+
+Static analysis reported zero issues and the full Flutter suite passed 404 tests. The migration test reopens SQLite and checks saved albums, removal, provider separation, duplicate writes and preservation of existing track favourites. The album widget test covers the controls and both heart states. A Java 17 compile and fixtures exercise the modern and legacy YouTube Music album headers. A live Android playback and account pass remains pending. [Migration test](../test/integration/database_migration_test.dart) · [Widget test](../test/widget/youtube_music_discovery_test.dart)
+
+### 16. Android app updates
+
+- Musii checks GitHub after the Android navigation shell renders on launch. **Settings → About → Check for Updates** also checks on demand and displays the version and build number from the installed package. A startup check only presents a dialog when a newer compatible release is available. [Startup](../lib/app/router/app_router.dart) · [Update flow](../lib/features/app_update/presentation/app_update_flow.dart)
+- The GitHub client reads the latest stable release, compares the `v<major>.<minor>.<patch>` tag to the installed version, and chooses an uploaded `app-<abi>-release.apk` in Android's ABI preference order. An empty release feed produces no update. Downloads require consent and can be cancelled. Musii checks the byte count and GitHub's SHA-256 digest when supplied before renaming the staged file. The verified APK can be reused from the private cache after an interrupted install. [GitHub client](../lib/features/app_update/data/github_app_updates.dart) · [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
+- After download, **Install** opens Android's package installer. If Android 8 or later requires permission, **Open Settings** opens Musii's **Allow from this source** screen. Musii rechecks permission when the user returns and opens the installer if granted. The native bridge verifies the APK's package, release version and increasing Android build number before sharing it through a scoped `FileProvider` URI. Android enforces signing compatibility and asks the user to confirm installation. [Android bridge](../android/app/src/main/kotlin/com/blackpirateapps/musii/AppUpdatePlugin.kt) · [Android install settings](https://developer.android.com/reference/android/provider/Settings#ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+- Publish the APKs to GitHub Releases under a new version tag with a higher Android build number and the same signing key used by installed copies. [Release workflow](release.md#5-build-and-publish-apks)
+
+The Flutter regressions exercise numeric version comparison, ABI selection, an empty release feed, invalid assets, download integrity, cache reuse, cancellation, and the install permission flow with a mock Android channel. To verify on a device, install an updater-enabled build signed with the release key and publish a newer signed release. Start with **Allow from this source** off. Verify denial and retry, grant permission and return to the installer, confirm the update, then relaunch and check the installed version in About. [Service test](../test/unit/github_app_updates_test.dart) · [Flow test](../test/widget/app_update_flow_test.dart)
 
 ---
 
@@ -327,7 +348,7 @@ For `eac7633`, live signed-out Home loaded songs and collections in India and th
 5. **Playlist Reordering Index**:
    - When moving items in `PlaylistRepositoryImpl.reorderPlaylistTracks(playlistId, oldIndex, newIndex)`, do not apply an off-by-one decrement in the repository layer; the repository operates on target index slots directly.
 6. **Auth Stream Cold Start — Broadcast Stream Initial Value**:
-   - `GoogleAuthRepository._userStreamController` emits sign-in and sign-out events. On cold start, `watchCurrentUser()` first yields the current user from silent sign-in or the DB fallback. Home uses that first value to expose the connected Drive source.
+   - `GoogleAuthRepository._userStreamController` emits sign-in and sign-out events. On cold start, `watchCurrentUser()` first yields the current user from silent sign-in or the DB fallback. Home uses that first value to show Drive account status and setup actions.
 7. **AudioService Platform Channel Binding in Tests**:
    - `AudioService.init` interacts with Android native platform channels (`flutter.baseflow.com/permissions/methods`, `com.ryanheise.audioservice`). In unit and widget tests, avoid calling raw `AudioService.init` without mock platform channels; `MusiiAudioHandler` can be instantiated directly or overridden via `musiiAudioHandlerProvider.overrideWithValue(...)` or `playerStateProvider.overrideWith(...)`.
 8. **Stale Audio Prevention & Track Loading State in Playback Pipeline**:
@@ -450,17 +471,25 @@ dart format path/to/changed_file.dart
 
 ## 6. CI/CD & Build Workflows
 
-Both Android workflows pin Flutter 3.50.1 and use Java 17. The project uses Gradle 9.5.0, Android Gradle Plugin 9.3.2, and Kotlin 2.4.20. When updating Flutter in CI, update both workflow pins and check the Android toolchain against that Flutter release.
+The APK build, signing report, and test workflows pin Flutter 3.50.1. The Android jobs use Java 17, Gradle 9.5.0, Android Gradle Plugin 9.3.2, and Kotlin 2.4.20. When updating Flutter in CI, update all three pins and check the Android toolchain against that Flutter release.
 
 ### 1. Build APK Workflow (`.github/workflows/build-apk.yml`)
 - **Trigger**: Push to `main`, PR, or manual `workflow_dispatch`.
 - **Keystore Secrets**: Automatically checks for `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
-- **Output Artifact**: `musii-release-apk` (`build/app/outputs/flutter-apk/app-release.apk`).
+- **Output Artifact**: `musii-release-apks` contains `app-<abi>-release.apk` for `armeabi-v7a`, `arm64-v8a`, and `x86_64`. The build verifies the native ABI and media notification drawables in each APK.
 - **Fallback**: Gracefully uses debug signing if secrets are not populated.
 
-For an authorized device update, download `musii-release-apk` from the successful run for the intended commit. Verify the artifact digest and use `apksigner verify --print-certs` to compare the new APK's signing certificate with the installed package. With a matching signer, use `adb install -r app-release.apk` to retain app data. Confirm the installed APK matches the downloaded APK and launch `com.blackpirateapps.musii/.MainActivity`. A signer mismatch calls for an APK signed with the installed app's key.
+For an authorized device update, download `musii-release-apks` from the successful run for the intended commit. Use `adb shell getprop ro.product.cpu.abilist` to identify the device's preferred supported ABI. Verify the artifact digest and use `apksigner verify --print-certs` to compare the matching APK's signing certificate with the installed package. When both use the same signing key, install with `adb install -r app-arm64-v8a-release.apk`, substituting the device's ABI as needed. Confirm the installed APK matches the downloaded APK and launch `com.blackpirateapps.musii/.MainActivity`. A signer mismatch calls for an APK signed with the installed app's key.
 
-### 2. Signing Report Workflow (`.github/workflows/signing-report.yml`)
+### 2. Build and Release Workflow (`.github/workflows/release-apk.yml`)
+
+Manually dispatch **Build and Release Musii APKs** from **Actions** on the branch or tag you intend to release. It calls the APK build with release signing required, then publishes those APKs as separate GitHub Release assets under the `v<version>` tag from `pubspec.yaml`. [Release guide](release.md#5-build-and-publish-apks)
+
+### 3. Test Workflow (`.github/workflows/test.yml`)
+
+**Test Musii** runs `flutter test --coverage test tool/audit` on pushes and pull requests to `main` and on manual dispatch.
+
+### 4. Signing Report Workflow (`.github/workflows/signing-report.yml`)
 - **Trigger**: Manual `workflow_dispatch` or push affecting Android configs.
 - **Function**: Executes Gradle `signingReport` and `keytool` on the release keystore to output SHA-1, SHA-256, and MD5 fingerprints.
 - **Output**: Posts a Markdown summary directly to `$GITHUB_STEP_SUMMARY` and uploads `android-signing-report` artifact.

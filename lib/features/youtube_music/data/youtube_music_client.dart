@@ -37,6 +37,15 @@ typedef YouTubeBrowsePage = ({
   List<YouTubeHomeShelf> sections,
   String? nextPage,
 });
+typedef YouTubeAlbumHeader = ({
+  String? title,
+  String? artist,
+  String? artistId,
+  String? artworkUrl,
+  int? year,
+  String? canonicalBrowseId,
+  String? playlistId,
+});
 
 class YouTubeMusicClient {
   const YouTubeMusicClient([
@@ -55,7 +64,7 @@ class YouTubeMusicClient {
     return track;
   }
 
-  Future<({String name, String cookie})?> signIn() async {
+  Future<({String name, String cookie, String? photoUrl})?> signIn() async {
     final response = await _request('signIn', const {}, timeout: null);
     if (response.isEmpty) return null;
     final cookie = response['cookie'];
@@ -68,7 +77,16 @@ class YouTubeMusicClient {
         'Could not verify the YouTube Music account.',
       );
     }
-    return (name: name, cookie: cookie);
+    return (
+      name: name,
+      cookie: cookie,
+      photoUrl: _httpsUri(response['photoUrl'])?.toString(),
+    );
+  }
+
+  Future<String?> getAccountPhoto(String cookie) async {
+    final response = await _request('getAccountProfile', {'cookie': cookie});
+    return _httpsUri(response['photoUrl'])?.toString();
   }
 
   Future<List<YouTubeHomeShelf>> getHome({String? cookie}) async {
@@ -86,6 +104,52 @@ class YouTubeMusicClient {
     'nextPage': ?nextPage,
   });
 
+  Future<({YouTubeBrowsePage page, YouTubeAlbumHeader? header})> getAlbum(
+    String browseId, {
+    String? cookie,
+    String? nextPage,
+  }) async {
+    final response = await _request('getCollection', {
+      'browseId': browseId,
+      'cookie': ?cookie,
+      'nextPage': ?nextPage,
+    });
+    final header = response['albumHeader'];
+    return (
+      page: _browsePage(response),
+      header: header is Map ? _albumHeader(header) : null,
+    );
+  }
+
+  YouTubeAlbumHeader _albumHeader(Map<Object?, Object?> data) {
+    final uri = _httpsUri(data['canonicalUrl']);
+    final segments = uri?.pathSegments;
+    final canonicalBrowseId =
+        uri?.host == 'music.youtube.com' &&
+            segments != null &&
+            segments.length == 2 &&
+            segments.first == 'browse' &&
+            RegExp(r'^MPRE[A-Za-z0-9_-]+$').hasMatch(segments.last)
+        ? segments.last
+        : null;
+    final playlistId =
+        _nonEmptyText(data['playlistId']) ??
+        (uri?.host == 'music.youtube.com'
+            ? uri?.queryParameters['list']
+            : null);
+    return (
+      title: _nonEmptyText(data['title']),
+      artist: _nonEmptyText(data['artist']),
+      artistId: _nonEmptyText(data['artistId']),
+      artworkUrl: _httpsUri(data['artworkUrl'])?.toString(),
+      year: _positiveInt(data['year']),
+      canonicalBrowseId: canonicalBrowseId,
+      playlistId: playlistId?.startsWith('OLAK5uy_') == true
+          ? playlistId
+          : null,
+    );
+  }
+
   Future<YouTubeBrowsePage> getLibrary(
     YouTubeMusicCategory category,
     String cookie, {
@@ -102,13 +166,12 @@ class YouTubeMusicClient {
   Future<YouTubeBrowsePage> _getBrowsePage(
     String method,
     Map<String, String> arguments,
-  ) async {
-    final response = await _request(method, arguments);
-    return (
-      sections: _sections(response['sections']),
-      nextPage: response['nextPage'] as String?,
-    );
-  }
+  ) async => _browsePage(await _request(method, arguments));
+
+  YouTubeBrowsePage _browsePage(Map<String, Object?> response) => (
+    sections: _sections(response['sections']),
+    nextPage: response['nextPage'] as String?,
+  );
 
   Future<YouTubeCollectionSearchPage> searchCollections(
     String query,
@@ -129,6 +192,15 @@ class YouTubeMusicClient {
   Future<String?> getLyrics(String videoId) async {
     final response = await _request('getLyrics', {'videoId': videoId});
     return response['lyrics'] as String?;
+  }
+
+  Future<List<YouTubeMusicCollection>> getTrackCollections(
+    String videoId,
+  ) async {
+    final response = await _request('getTrackCollections', {
+      'videoId': videoId,
+    }, timeout: const Duration(seconds: 8));
+    return _collections(response['collections']);
   }
 
   List<YouTubeHomeShelf> _sections(Object? sections) {

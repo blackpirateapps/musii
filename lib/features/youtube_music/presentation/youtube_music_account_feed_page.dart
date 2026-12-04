@@ -29,7 +29,7 @@ class _YouTubeMusicAccountFeedPageState
 
   @override
   Widget build(BuildContext context) {
-    final account = ref.watch(youtubeMusicAccountProvider).value;
+    final account = ref.watch(activeYouTubeMusicAccountProvider);
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         middle: Text(widget.mixes ? 'Mixes for You' : 'YouTube Music Library'),
@@ -146,6 +146,11 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
       });
     } catch (error) {
       if (!mounted) return;
+      if (error is AuthenticationFailure) {
+        ref
+            .read(youtubeMusicExpiredAccountProvider.notifier)
+            .expire(widget.account);
+      }
       setState(() {
         _error = error;
         _loading = false;

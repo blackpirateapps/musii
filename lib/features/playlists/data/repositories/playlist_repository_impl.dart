@@ -64,25 +64,39 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
   }
 
   @override
-  Stream<List<Playlist>> watchPlaylists() {
-    return (_database.select(_database.playlists)
-          ..orderBy([(tbl) => OrderingTerm.desc(tbl.updatedAt)]))
-        .watch()
-        .map((rows) {
-          return rows
-              .map(
-                (r) => Playlist(
-                  id: r.id,
-                  name: r.name,
-                  description: r.description,
-                  artworkPath: r.artworkPath,
-                  trackCount: r.trackCount,
-                  createdAt: r.createdAt,
-                  updatedAt: r.updatedAt,
-                ),
-              )
-              .toList();
-        });
+  Stream<List<Playlist>> watchPlaylists({bool driveOnly = false}) {
+    final playlists = _database.playlists;
+    final query = _database.select(playlists)
+      ..orderBy([(tbl) => OrderingTerm.desc(tbl.updatedAt)]);
+    if (driveOnly) {
+      final entries = _database.playlistTracks;
+      final tracks = _database.tracks;
+      final driveEntries =
+          _database.selectOnly(entries).join([
+              innerJoin(tracks, tracks.id.equalsExp(entries.trackId)),
+            ])
+            ..addColumns([entries.id])
+            ..where(
+              entries.playlistId.equalsExp(playlists.id) &
+                  tracks.driveFileId.isNotNull(),
+            );
+      query.where((_) => existsQuery(driveEntries));
+    }
+    return query.watch().map((rows) {
+      return rows
+          .map(
+            (r) => Playlist(
+              id: r.id,
+              name: r.name,
+              description: r.description,
+              artworkPath: r.artworkPath,
+              trackCount: r.trackCount,
+              createdAt: r.createdAt,
+              updatedAt: r.updatedAt,
+            ),
+          )
+          .toList();
+    });
   }
 
   @override
@@ -118,21 +132,27 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
   Future<Result<String, AppFailure>> createPlaylist(
     String name, {
     String? description,
+    String? initialTrackId,
   }) async {
     try {
       final id = 'pl_${DateTime.now().millisecondsSinceEpoch}';
-      await _database
-          .into(_database.playlists)
-          .insert(
-            PlaylistsCompanion(
-              id: Value(id),
-              name: Value(name.trim()),
-              description: Value(description?.trim()),
-              trackCount: const Value(0),
-              createdAt: Value(DateTime.now()),
-              updatedAt: Value(DateTime.now()),
-            ),
-          );
+      await _database.transaction(() async {
+        await _database
+            .into(_database.playlists)
+            .insert(
+              PlaylistsCompanion(
+                id: Value(id),
+                name: Value(name.trim()),
+                description: Value(description?.trim()),
+                trackCount: const Value(0),
+                createdAt: Value(DateTime.now()),
+                updatedAt: Value(DateTime.now()),
+              ),
+            );
+        if (initialTrackId != null) {
+          await _appendTrack(id, initialTrackId, 0);
+        }
+      });
       return Result.success(id);
     } catch (e) {
       return Result.failure(
@@ -193,34 +213,54 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
           _database.playlistTracks,
         )..where((tbl) => tbl.playlistId.equals(playlistId))).get();
 
-        final nextOrder = existingTracks.length;
-
-        await _database
-            .into(_database.playlistTracks)
-            .insert(
-              PlaylistTracksCompanion(
-                id: Value('plt_${DateTime.now().microsecondsSinceEpoch}'),
-                playlistId: Value(playlistId),
-                trackId: Value(trackId),
-                sortOrder: Value(nextOrder),
-                addedAt: Value(DateTime.now()),
-              ),
-            );
-
-        await (_database.update(
-          _database.playlists,
-        )..where((tbl) => tbl.id.equals(playlistId))).write(
-          PlaylistsCompanion(
-            trackCount: Value(nextOrder + 1),
-            updatedAt: Value(DateTime.now()),
-          ),
-        );
+        await _appendTrack(playlistId, trackId, existingTracks.length);
       });
       return const Result.success(null);
     } catch (e) {
       return Result.failure(
         DatabaseFailure('Failed to add track to playlist', cause: e),
       );
+    }
+  }
+
+  Future<void> _appendTrack(
+    String playlistId,
+    String trackId,
+    int order,
+  ) async {
+    final tracks = _database.tracks;
+    final track =
+        await (_database.selectOnly(tracks)
+              ..addColumns([tracks.id])
+              ..where(tracks.id.equals(trackId)))
+            .getSingleOrNull();
+    if (track == null) {
+      throw StateError('The track is no longer in the library.');
+    }
+
+    final now = DateTime.now();
+    await _database
+        .into(_database.playlistTracks)
+        .insert(
+          PlaylistTracksCompanion(
+            id: Value('plt_${now.microsecondsSinceEpoch}'),
+            playlistId: Value(playlistId),
+            trackId: Value(trackId),
+            sortOrder: Value(order),
+            addedAt: Value(now),
+          ),
+        );
+    final updated =
+        await (_database.update(
+          _database.playlists,
+        )..where((tbl) => tbl.id.equals(playlistId))).write(
+          PlaylistsCompanion(
+            trackCount: Value(order + 1),
+            updatedAt: Value(now),
+          ),
+        );
+    if (updated != 1) {
+      throw StateError('The playlist is no longer in the library.');
     }
   }
 

@@ -1,0 +1,53 @@
+name: Build and Release Musii APKs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: musii-github-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      require-release-signing: true
+    secrets:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+
+      - name: Download signed APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: musii-release-apks
+          path: release-apks
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(awk '/^version:/ { split($2, parts, "+"); print parts[1] }' pubspec.yaml)
+          if [[ -z "$version" ]]; then
+            echo "::error::Missing app version in pubspec.yaml."
+            exit 1
+          fi
+
+          tag="v$version"
+          git push origin "$GITHUB_SHA:refs/tags/$tag"
+          gh release create "$tag" release-apks/*.apk \
+            --verify-tag --title "Musii $version" --generate-notes

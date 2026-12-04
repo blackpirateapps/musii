@@ -4,6 +4,8 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musii/core/database/app_database.dart';
+import 'package:musii/features/favorites/data/repositories/album_favorite_repository.dart';
+import 'package:musii/features/favorites/domain/album_favorite.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as raw_sqlite;
 
@@ -265,6 +267,69 @@ void main() {
   }
 
   group('Database Migration Suite', () {
+    test('v13 adds persistent, provider-scoped album favourites', () async {
+      final file = createDbFile('v13_album_favourites.sqlite');
+      final original = AppDatabase(NativeDatabase(file));
+      await original
+          .into(original.favorites)
+          .insert(
+            FavoritesCompanion.insert(
+              id: 'existing',
+              trackId: 'old-track',
+              addedAt: DateTime(2026),
+            ),
+          );
+      await original.customStatement('DROP TABLE album_favorites');
+      await original.customStatement('PRAGMA user_version = 13');
+      await original.close();
+
+      const drive = (source: AlbumSource.drive, id: 'same-id');
+      const youtube = (source: AlbumSource.youtube, id: 'same-id');
+      AlbumFavorite album(AlbumIdentity identity) => (
+        identity: identity,
+        browseId: 'reopen-id',
+        title: 'Release',
+        artist: 'Artist',
+        year: 2007,
+        artworkPath: null,
+        artworkUrl: null,
+      );
+
+      final migrated = AppDatabase(NativeDatabase(file));
+      final favorites = AlbumFavoriteRepository(migrated);
+      expect(await favorites.watchIsFavorite(drive).first, isFalse);
+      expect(
+        (await favorites.setFavorite(album(drive), true)).isSuccess,
+        isTrue,
+      );
+      expect(
+        (await favorites.setFavorite(album(drive), true)).isSuccess,
+        isTrue,
+      );
+      expect(await favorites.watchIsFavorite(youtube).first, isFalse);
+      expect(
+        (await favorites.setFavorite(album(youtube), true)).isSuccess,
+        isTrue,
+      );
+      await migrated.close();
+
+      final reopened = AppDatabase(NativeDatabase(file));
+      addTearDown(reopened.close);
+      final saved = AlbumFavoriteRepository(reopened);
+      expect(await saved.watchIsFavorite(drive).first, isTrue);
+      expect(await saved.watchIsFavorite(youtube).first, isTrue);
+      final rows = await reopened.select(reopened.albumFavorites).get();
+      expect(rows, hasLength(2));
+      expect(rows.every((row) => row.browseId == 'reopen-id'), isTrue);
+      expect((await saved.setFavorite(album(drive), false)).isSuccess, isTrue);
+      expect(await saved.watchIsFavorite(drive).first, isFalse);
+      expect(await saved.watchIsFavorite(youtube).first, isTrue);
+      expect(
+        (await reopened.select(reopened.favorites).getSingle()).trackId,
+        'old-track',
+      );
+    });
+
     test('v12 upgrade preserves Drive track references and adds YouTube tracks', () async {
       final dbFile = createDbFile('v12_tracks.sqlite');
       final rawDb = raw_sqlite.sqlite3.open(dbFile.path);
@@ -315,7 +380,7 @@ void main() {
     });
 
     test(
-      'fresh database creation initializes at schemaVersion 13 with all tables',
+      'fresh database creation initializes at schemaVersion 15 with all tables',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -326,10 +391,12 @@ void main() {
         final discoveredFiles = await db.select(db.discoveredFiles).get();
         expect(discoveredFiles, isEmpty);
 
+        expect(await db.select(db.pendingListenBrainzListens).get(), isEmpty);
+
         final userVersionResult = await db
             .customSelect('PRAGMA user_version;')
             .getSingle();
-        expect(userVersionResult.read<int>('user_version'), 13);
+        expect(userVersionResult.read<int>('user_version'), 15);
       },
     );
 
@@ -354,7 +421,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 13);
+      expect(uvResult.read<int>('user_version'), 15);
 
       // Verify columns in discovered_files exist and can be inserted/selected
       final now = DateTime.now();
@@ -438,7 +505,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 13);
+      expect(uvResult.read<int>('user_version'), 15);
     });
 
     test('migration from schema v5 (with legacy discovered_files without is_processed) to v13', () async {
@@ -462,7 +529,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 13);
+      expect(uvResult.read<int>('user_version'), 15);
 
       // Ensure newly added columns can be written and read
       final now = DateTime.now();
@@ -531,7 +598,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 13);
+      expect(uvResult.read<int>('user_version'), 15);
     });
 
     test('idempotency: re-running onUpgrade with existing tables/columns does not error', () async {

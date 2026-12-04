@@ -14,7 +14,7 @@ import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/domain/entities/sync_progress.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
 import 'package:musii/features/library/presentation/pages/library_page.dart';
-import 'package:musii/features/library/presentation/widgets/section_header.dart';
+import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
@@ -62,7 +62,7 @@ void main() {
 
   group('HomePage', () {
     testWidgets(
-      'renders dynamic greeting, subtitle, and library sections with real data',
+      'renders dynamic greeting and library sections with real data',
       (tester) async {
         tester.view.physicalSize = const Size(1080, 2400);
         tester.view.devicePixelRatio = 1.0;
@@ -89,8 +89,9 @@ void main() {
                 ),
               ),
               currentUserProvider.overrideWith((ref) => Stream.value(testUser)),
-              recentlyPlayedTracksProvider.overrideWith(
-                (ref) => Stream.value([sampleTrack]),
+              playbackHistoryProvider.overrideWith(
+                (ref) =>
+                    Stream.value([(track: sampleTrack, resumePosition: null)]),
               ),
               favoriteTracksProvider.overrideWith(
                 (ref) => Stream.value([sampleTrack]),
@@ -105,6 +106,7 @@ void main() {
               allArtistsProvider.overrideWith(
                 (ref) => Stream.value([sampleArtist]),
               ),
+              drivePlaylistsProvider.overrideWith((ref) => Stream.value([])),
               playlistsProvider.overrideWith((ref) => Stream.value([])),
             ],
             child: const CupertinoApp(home: HomePage()),
@@ -115,7 +117,7 @@ void main() {
 
         final expectedGreeting = AppGreeting.getGreeting();
         expect(find.text(expectedGreeting), findsWidgets);
-        expect(find.text('Your music, your way.'), findsOneWidget);
+        expect(find.text('Your music, your way.'), findsNothing);
         expect(find.text('Continue Listening'), findsOneWidget);
         expect(find.text('Recently Played'), findsOneWidget);
         expect(find.text('Favorites'), findsOneWidget);
@@ -123,7 +125,7 @@ void main() {
         expect(find.text('Albums'), findsOneWidget);
         expect(find.text('Artists'), findsOneWidget);
 
-        final favorites = find.widgetWithText(SectionHeader, 'Favorites');
+        final favorites = find.widgetWithText(HomeSectionHeader, 'Favorites');
         await tester.tap(
           find.descendant(of: favorites, matching: find.text('See All')),
         );
@@ -160,8 +162,9 @@ void main() {
                 (ref) => Stream.value(const PlayerStateSnapshot()),
               ),
               currentUserProvider.overrideWith((ref) => Stream.value(testUser)),
-              recentlyPlayedTracksProvider.overrideWith(
-                (ref) => Stream.value([sampleTrack]),
+              playbackHistoryProvider.overrideWith(
+                (ref) =>
+                    Stream.value([(track: sampleTrack, resumePosition: null)]),
               ),
               favoriteTracksProvider.overrideWith(
                 (ref) => Stream.value([sampleTrack]),
@@ -176,6 +179,7 @@ void main() {
               allArtistsProvider.overrideWith(
                 (ref) => Stream.value([sampleArtist]),
               ),
+              drivePlaylistsProvider.overrideWith((ref) => Stream.value([])),
               playlistsProvider.overrideWith((ref) => Stream.value([])),
             ],
             child: const CupertinoApp(home: HomePage()),
@@ -227,15 +231,14 @@ void main() {
                 (ref) => Stream.value(const PlayerStateSnapshot()),
               ),
               currentUserProvider.overrideWith((ref) => Stream.value(testUser)),
-              recentlyPlayedTracksProvider.overrideWith(
-                (ref) => Stream.value([]),
-              ),
+              playbackHistoryProvider.overrideWith((ref) => Stream.value([])),
               favoriteTracksProvider.overrideWith((ref) => Stream.value([])),
               allTracksProvider('recent')
                   .overrideWith((ref) => Stream.value([])),
               allTracksProvider(null).overrideWith((ref) => Stream.value([])),
               allAlbumsProvider.overrideWith((ref) => Stream.value([])),
               allArtistsProvider.overrideWith((ref) => Stream.value([])),
+              drivePlaylistsProvider.overrideWith((ref) => Stream.value([])),
               playlistsProvider.overrideWith((ref) => Stream.value([])),
             ],
             child: const CupertinoApp(home: HomePage()),
@@ -244,13 +247,8 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(find.text('No Music Indexed Yet'), findsOneWidget);
-        expect(
-          find.text(
-            'Select your music folder to index your music library and start listening.',
-          ),
-          findsOneWidget,
-        );
+        await tester.tap(find.text('Google Drive'));
+        await tester.pumpAndSettle();
         expect(find.text('Select Music Folder'), findsOneWidget);
       },
     );
@@ -365,6 +363,7 @@ void main() {
             allTracksProvider(
               null,
             ).overrideWith((ref) => Stream.value([sampleTrack, second, third])),
+            drivePlaylistsProvider.overrideWith((ref) => Stream.value([])),
             playlistsProvider.overrideWith((ref) => Stream.value([])),
           ],
           child: const CupertinoApp(

@@ -12,7 +12,13 @@ import '../../domain/entities/playlist_entities.dart';
 class PlaylistDetailPage extends ConsumerWidget {
   final String playlistId;
 
-  const PlaylistDetailPage({super.key, required this.playlistId});
+  final bool driveTracksOnly;
+
+  const PlaylistDetailPage({
+    super.key,
+    required this.playlistId,
+    this.driveTracksOnly = false,
+  });
 
   void _showDeleteConfirm(BuildContext context, WidgetRef ref, String name) {
     showCupertinoDialog(
@@ -72,22 +78,24 @@ class PlaylistDetailPage extends ConsumerWidget {
         previousPageTitle: 'Library',
         backgroundColor: CupertinoColors.transparent,
         border: null,
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          minSize: 0,
-          onPressed: () {
-            if (playlist.id.isNotEmpty) {
-              _showDeleteConfirm(context, ref, playlist.name);
-            }
-          },
-          child: Icon(
-            CupertinoIcons.trash,
-            color: isDark
-                ? CupertinoColors.white.withOpacity(0.5)
-                : CupertinoColors.black.withOpacity(0.5),
-            size: 22,
-          ),
-        ),
+        trailing: driveTracksOnly
+            ? null
+            : CupertinoButton(
+                padding: EdgeInsets.zero,
+                minSize: 0,
+                onPressed: () {
+                  if (playlist.id.isNotEmpty) {
+                    _showDeleteConfirm(context, ref, playlist.name);
+                  }
+                },
+                child: Icon(
+                  CupertinoIcons.trash,
+                  color: isDark
+                      ? CupertinoColors.white.withOpacity(0.5)
+                      : CupertinoColors.black.withOpacity(0.5),
+                  size: 22,
+                ),
+              ),
       ),
       child: SafeArea(
         bottom: false,
@@ -99,7 +107,12 @@ class PlaylistDetailPage extends ConsumerWidget {
             title: 'Error loading playlist',
             subtitle: e.toString(),
           ),
-          data: (entries) {
+          data: (allEntries) {
+            final entries = driveTracksOnly
+                ? allEntries
+                      .where((entry) => entry.track.driveFileId != null)
+                      .toList()
+                : allEntries;
             final tracks = entries.map((entry) => entry.track).toList();
             final artworkSize = MediaQuery.of(context).size.width * 0.50;
 

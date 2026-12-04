@@ -4,15 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
+import 'home_surfaces.dart';
 import 'track_overflow_sheet.dart';
 
 class HomeArtworkCard extends ConsumerWidget {
   final Track? track;
   final Album? album;
   final String title;
-  final String subtitle;
+  final String? subtitle;
+  final String? artworkUrl;
+  final bool circularArtwork;
   final String? artworkPath;
   final VoidCallback onTap;
+  final VoidCallback? onMore;
   final double width;
   final TrackActionContext trackContext;
 
@@ -21,9 +25,12 @@ class HomeArtworkCard extends ConsumerWidget {
     this.track,
     this.album,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
+    this.artworkUrl,
+    this.circularArtwork = false,
     this.artworkPath,
     required this.onTap,
+    this.onMore,
     this.width = 132.0,
     this.trackContext = TrackActionContext.library,
   });
@@ -32,6 +39,8 @@ class HomeArtworkCard extends ConsumerWidget {
     Key? key,
     required Track track,
     required VoidCallback onTap,
+    VoidCallback? onMore,
+    String? subtitle,
     double width = 132.0,
     TrackActionContext trackContext = TrackActionContext.library,
   }) {
@@ -39,9 +48,11 @@ class HomeArtworkCard extends ConsumerWidget {
       key: key,
       track: track,
       title: track.title,
-      subtitle: track.artistName ?? 'Unknown Artist',
+      subtitle: subtitle ?? track.artistName,
+      artworkUrl: track.artworkUrl,
       artworkPath: track.artworkPath,
       onTap: onTap,
+      onMore: onMore,
       width: width,
       trackContext: trackContext,
     );
@@ -67,71 +78,62 @@ class HomeArtworkCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
-
     return CupertinoButton(
       padding: EdgeInsets.zero,
-      minSize: 0,
       onPressed: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onLongPress: () {
-          if (track != null) {
-            HapticFeedback.mediumImpact();
-            showTrackActionSheet(
-              context: context,
-              track: track!,
-              ref: ref,
-              trackContext: trackContext,
-            );
-          }
-        },
+        onLongPress:
+            onMore ??
+            (track == null
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    showTrackActionSheet(
+                      context: context,
+                      track: track!,
+                      ref: ref,
+                      trackContext: trackContext,
+                    );
+                  }),
         child: SizedBox(
           width: width,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Artwork with rounded corners
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16.0),
+              ExcludeSemantics(
                 child: AlbumArtwork(
                   artworkPath: artworkPath,
-                  artworkUrl: track?.artworkUrl,
+                  artworkUrl: artworkUrl,
                   title: title,
-                  artist: subtitle,
+                  artist: track?.artistName ?? subtitle,
                   size: width,
-                  borderRadius: 16.0,
+                  borderRadius: circularArtwork ? width / 2 : 14,
                 ),
               ),
-              const SizedBox(height: 6.0),
-              // Track / Album Title
+              const SizedBox(height: 4),
               Text(
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 14.0,
+                  fontSize: 15,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.2,
-                  color: isDark ? CupertinoColors.white : CupertinoColors.black,
+                  color: CupertinoColors.label.resolveFrom(context),
                 ),
               ),
-              const SizedBox(height: 2.0),
-              // Artist / Subtitle
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w400,
-                  letterSpacing: -0.1,
-                  color: isDark
-                      ? CupertinoColors.systemGrey
-                      : CupertinoColors.secondaryLabel,
+              if (subtitle case final detail?)
+                Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: homeSecondaryColor(context),
+                  ),
                 ),
-              ),
             ],
           ),
         ),

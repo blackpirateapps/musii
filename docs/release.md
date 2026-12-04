@@ -107,10 +107,16 @@ android {
 
 ---
 
-## 5. Automated GitHub Actions Release Workflow
+## 5. Build and publish APKs
 
-- **Workflow File**: [`.github/workflows/build-apk.yml`](../.github/workflows/build-apk.yml)
-- **Behavior**:
-  - Automatically loads `KEYSTORE_BASE64` and credentials if configured.
-  - Falls back gracefully to debug signing if secrets are not set yet.
-  - Builds `app-release.apk` and uploads the artifact `musii-release-apk`.
+1. Make sure `pubspec.yaml` contains the version and Android build number you want to ship. For example, `1.0.0+2` publishes as `v1.0.0`. Increase the build number for app updates and use a new version for each new GitHub release.
+2. With the workflow on the repository's default branch, open **Actions → Build and Release Musii APKs → Run workflow** and select the ref you want to release. The workflow requires the four signing secrets above.
+3. Open **Releases** once the run succeeds. The release points to the built commit and contains three installable APKs.
+
+| Android device ABI | APK |
+| --- | --- |
+| `arm64-v8a` (64-bit ARM) | `app-arm64-v8a-release.apk` |
+| `armeabi-v7a` (32-bit ARM) | `app-armeabi-v7a-release.apk` |
+| `x86_64` (64-bit x86) | `app-x86_64-release.apk` |
+
+**Build Musii Android APK** uploads the same three files as the `musii-release-apks` Actions artifact. It uses debug signing when the release keystore secret is absent. [Release workflow](../.github/workflows/release-apk.yml) · [Build workflow](../.github/workflows/build-apk.yml)

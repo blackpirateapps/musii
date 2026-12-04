@@ -57,6 +57,7 @@ class PlayerStateSnapshot {
   final bool isPlaying;
   final bool isBuffering;
   final bool isLoadingTrack;
+  final bool canSeek;
   final bool hasLoadError;
   final String? loadErrorMessage;
   final bool shuffleMode;
@@ -72,6 +73,7 @@ class PlayerStateSnapshot {
     this.isPlaying = false,
     this.isBuffering = false,
     this.isLoadingTrack = false,
+    this.canSeek = false,
     this.hasLoadError = false,
     this.loadErrorMessage,
     this.shuffleMode = false,
@@ -122,6 +124,7 @@ class PlayerStateSnapshot {
     bool? isPlaying,
     bool? isBuffering,
     bool? isLoadingTrack,
+    bool? canSeek,
     bool? hasLoadError,
     String? loadErrorMessage,
     bool? shuffleMode,
@@ -153,6 +156,7 @@ class PlayerStateSnapshot {
       isPlaying: isPlaying ?? this.isPlaying,
       isBuffering: isBuffering ?? this.isBuffering,
       isLoadingTrack: isLoadingTrack ?? this.isLoadingTrack,
+      canSeek: canSeek ?? this.canSeek,
       hasLoadError: hasLoadError ?? this.hasLoadError,
       loadErrorMessage: hasLoadError == false
           ? null
@@ -177,6 +181,7 @@ class PlayerStateSnapshot {
           isPlaying == other.isPlaying &&
           isBuffering == other.isBuffering &&
           isLoadingTrack == other.isLoadingTrack &&
+          canSeek == other.canSeek &&
           hasLoadError == other.hasLoadError &&
           loadErrorMessage == other.loadErrorMessage &&
           shuffleMode == other.shuffleMode &&
@@ -192,6 +197,7 @@ class PlayerStateSnapshot {
     isPlaying,
     isBuffering,
     isLoadingTrack,
+    canSeek,
     hasLoadError,
     loadErrorMessage,
     shuffleMode,

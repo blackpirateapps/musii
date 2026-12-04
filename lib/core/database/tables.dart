@@ -168,6 +168,22 @@ class Favorites extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+@DataClassName('AlbumFavoriteRow')
+class AlbumFavorites extends Table {
+  TextColumn get source => text()();
+  TextColumn get albumId => text()();
+  TextColumn get browseId => text()();
+  TextColumn get title => text()();
+  TextColumn get artist => text().nullable()();
+  IntColumn get year => integer().nullable()();
+  TextColumn get artworkPath => text().nullable()();
+  TextColumn get artworkUrl => text().nullable()();
+  DateTimeColumn get addedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {source, albumId};
+}
+
 class RecentlyPlayed extends Table {
   TextColumn get id => text()();
   TextColumn get trackId => text()();
@@ -294,6 +310,17 @@ class AppSettings extends Table {
 
   @override
   Set<Column> get primaryKey => {key};
+}
+
+@DataClassName('PendingListenBrainzListenRow')
+class PendingListenBrainzListens extends Table {
+  TextColumn get username => text()();
+  TextColumn get trackId => text()();
+  IntColumn get listenedAt => integer()();
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column> get primaryKey => {username, listenedAt, trackId};
 }
 
 class PlaybackStates extends Table {

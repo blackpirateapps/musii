@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/favorites/data/repositories/favorite_repository_impl.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
@@ -67,6 +68,7 @@ void main() {
   Widget buildTestWidget({required PlayerStateSnapshot snapshot}) {
     return ProviderScope(
       overrides: [
+        lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
         playerStateProvider.overrideWith((ref) => Stream.value(snapshot)),
         playbackRepositoryProvider.overrideWithValue(mockPlayback),
         favoriteRepositoryProvider.overrideWithValue(mockFavorite),
@@ -199,7 +201,7 @@ void main() {
       expect(find.text('Play Now'), findsOneWidget);
       expect(find.text('Play Next'), findsOneWidget);
       expect(find.text('Remove from Queue'), findsOneWidget);
-      expect(find.text('Add to Playlist...'), findsOneWidget);
+      expect(find.text('Add to Playlist'), findsOneWidget);
       expect(find.text('Favorite'), findsOneWidget);
     },
   );

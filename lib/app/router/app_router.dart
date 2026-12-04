@@ -1,14 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../bootstrap/providers.dart';
+import '../../core/constants/app_constants.dart';
+import '../../features/app_update/presentation/app_update_flow.dart';
 import '../../features/google_drive/presentation/pages/drive_connect_page.dart';
 import '../../features/google_drive/presentation/pages/drive_folder_picker_page.dart';
 import '../../features/library/presentation/pages/album_detail_page.dart';
 import '../../features/library/presentation/pages/artist_detail_page.dart';
 import '../../features/library/presentation/pages/home_page.dart';
 import '../../features/library/presentation/pages/library_page.dart';
+import '../../features/library/presentation/pages/library_collection_page.dart';
+import '../../features/library/presentation/pages/library_landing_page.dart';
+import '../../features/library/presentation/providers/home_feed_provider.dart';
 import '../../features/playback/presentation/pages/now_playing_page.dart';
 import '../../features/playback/presentation/widgets/mini_player.dart';
 import '../../features/playlists/presentation/pages/playlist_detail_page.dart';
@@ -21,6 +28,17 @@ import '../../features/last_fm/presentation/pages/scrobble_history_page.dart';
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'root',
 );
+
+HomeSource _librarySource(GoRouterState state) => HomeSource.values.firstWhere(
+  (source) => source.name == state.uri.queryParameters['source'],
+  orElse: () => HomeSource.all,
+);
+
+LibraryAlbumView _libraryAlbumView(GoRouterState state) =>
+    LibraryAlbumView.values.firstWhere(
+      (view) => view.name == state.uri.queryParameters['view'],
+      orElse: () => LibraryAlbumView.collection,
+    );
 
 final appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
@@ -55,8 +73,37 @@ final appRouter = GoRouter(
           routes: [
             GoRoute(
               path: '/library',
-              builder: (context, state) => const LibraryPage(),
+              builder: (context, state) => const LibraryLandingPage(),
               routes: [
+                GoRoute(
+                  path: 'songs',
+                  builder: (context, state) => LibraryCollectionPage.songs(
+                    initialSource: _librarySource(state),
+                  ),
+                ),
+                GoRoute(
+                  path: 'albums',
+                  builder: (context, state) => LibraryCollectionPage.albums(
+                    initialSource: _librarySource(state),
+                    albumView: _libraryAlbumView(state),
+                  ),
+                ),
+                GoRoute(
+                  path: 'artists',
+                  builder: (context, state) => LibraryPage(
+                    initialCategory: LibraryCategory.artists,
+                    scopedSource: _librarySource(state),
+                  ),
+                ),
+                GoRoute(
+                  path: 'playlists',
+                  builder: (context, state) => LibraryPage(
+                    initialCategory: LibraryCategory.playlists,
+                    scopedSource: _librarySource(state),
+                    drivePlaylistsOnly:
+                        _librarySource(state) == HomeSource.drive,
+                  ),
+                ),
                 GoRoute(
                   path: 'album/:id',
                   builder: (context, state) =>
@@ -138,6 +185,18 @@ class RootNavigationShell extends ConsumerStatefulWidget {
 
 class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final updates = ref.read(appUpdateFlowProvider);
+      if (updates != null) {
+        unawaited(updates.check(context, automatic: true));
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final hasActiveTrack = ref.watch(
       playerStateProvider.select((s) => s.value?.currentTrack != null),
@@ -145,21 +204,20 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
     return CupertinoPageScaffold(
-      child: Stack(
+      child: CustomMultiChildLayout(
+        delegate: _DockLayout(
+          reserveDock: widget.navigationShell.currentIndex == 1,
+        ),
         children: [
-          // Current branch's navigation stack
-          widget.navigationShell,
-
-          // Docked Mini-Player & CupertinoTabBar
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
+          LayoutId(id: _ShellSlot.content, child: widget.navigationShell),
+          LayoutId(
+            id: _ShellSlot.dock,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (hasActiveTrack) const MiniPlayer(),
                 CupertinoTabBar(
+                  height: AppLayout.tabBarHeight,
                   currentIndex: widget.navigationShell.currentIndex,
                   activeColor: CupertinoColors.systemPink,
                   inactiveColor: CupertinoColors.systemGrey,
@@ -220,4 +278,36 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
       ),
     );
   }
+}
+
+enum _ShellSlot { content, dock }
+
+// Library pages scroll in the space left by the measured dock. Other branches
+// manage their own scroll padding under the existing overlay.
+class _DockLayout extends MultiChildLayoutDelegate {
+  _DockLayout({required this.reserveDock});
+
+  final bool reserveDock;
+
+  @override
+  void performLayout(Size size) {
+    final dock = layoutChild(
+      _ShellSlot.dock,
+      BoxConstraints.tightFor(width: size.width)
+          .copyWith(maxHeight: size.height),
+    );
+    final dockTop = size.height - dock.height;
+    layoutChild(
+      _ShellSlot.content,
+      BoxConstraints.tight(
+        Size(size.width, reserveDock ? dockTop : size.height),
+      ),
+    );
+    positionChild(_ShellSlot.content, Offset.zero);
+    positionChild(_ShellSlot.dock, Offset(0, dockTop));
+  }
+
+  @override
+  bool shouldRelayout(_DockLayout oldDelegate) =>
+      reserveDock != oldDelegate.reserveDock;
 }

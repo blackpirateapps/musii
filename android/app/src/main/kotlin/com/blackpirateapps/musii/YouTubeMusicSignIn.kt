@@ -16,7 +16,7 @@ import android.widget.Toast
 
 internal class YouTubeMusicSignIn(
     activity: Activity,
-    private val verify: (YouTubeMusicSession, (Result<String>) -> Unit) -> Unit,
+    private val verify: (YouTubeMusicSession, (Result<Map<String, String>>) -> Unit) -> Unit,
     private val complete: (Map<String, String>?, String?) -> Unit,
 ) {
     private val dialog = Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar)
@@ -131,7 +131,7 @@ internal class YouTubeMusicSignIn(
             verifying = false
             continueButton.isEnabled = true
             result.fold(
-                onSuccess = { name -> finish(account = mapOf("cookie" to cookie, "name" to name)) },
+                onSuccess = { profile -> finish(account = profile + ("cookie" to cookie)) },
                 onFailure = {
                     rejectedSession = candidate
                     if (!checkSession()) {

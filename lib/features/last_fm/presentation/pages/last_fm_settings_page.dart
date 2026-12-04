@@ -182,7 +182,7 @@ class _LastFmSettingsPageState extends ConsumerState<LastFmSettingsPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Enter your Last.fm API Key and Shared Secret to enable scrobbling.\n(Obtain free at last.fm/api/account/create)',
+                'Enter your Last.fm API key and shared secret. Creating a key and reading scrobble counts in Musii require Pro on the account that owns the key. Existing keys can still submit scrobbles.',
                 style: TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 12),

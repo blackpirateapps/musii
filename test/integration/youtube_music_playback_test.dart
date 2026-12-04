@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audio_service/audio_service.dart' show AudioServiceShuffleMode;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +19,7 @@ import 'package:musii/features/recently_played/data/repositories/recently_played
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
+import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_link.dart';
 
 class _Player extends Mock implements AudioPlayer {}
@@ -81,8 +83,20 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'getHome':
-          case 'getCollection':
             return page;
+          case 'getCollection':
+            return {
+              ...page,
+              'albumHeader': {
+                'title': 'Collection Title',
+                'artist': 'Album Artist',
+                'artistId': 'UCartist',
+                'year': 2007,
+                'canonicalUrl': 'https://music.youtube.com/browse/MPRE_album',
+                'playlistId': 'OLAK5uy_album',
+                'artworkUrl': 'https://lh3.googleusercontent.com/cover',
+              },
+            };
           case 'searchSongs':
             return {'tracks': tracks};
           case 'getAlbumNames':
@@ -114,11 +128,22 @@ void main() {
         [unknownId],
       ]);
 
-      final album = await repository.browseCollection(
-        'MPRE_album',
-        albumTitle: 'Collection Title',
+      final album = await repository.browseAlbum((
+        browseId: 'VLOLAK5uy_album',
+        category: YouTubeMusicCategory.albums,
+        title: 'Search result',
+        subtitle: null,
+        artworkUrl: null,
+      ));
+      expect(album.header?.artistId, 'UCartist');
+      expect(album.header?.year, 2007);
+      expect(album.header?.canonicalBrowseId, 'MPRE_album');
+      expect(album.header?.playlistId, 'OLAK5uy_album');
+      expect(
+        album.header?.artworkUrl,
+        'https://lh3.googleusercontent.com/cover',
       );
-      expect(album.sections.single.tracks.map((track) => track.albumName), [
+      expect(album.tracks.map((track) => track.albumName), [
         'Collection Title',
         'Collection Title',
       ]);
@@ -278,10 +303,16 @@ void main() {
         player: player,
       );
       final playback = handler();
-      await playback.loadAndPlayTrack(
+      const savedDrivePosition = Duration(seconds: 5);
+      await PlaybackRepositoryImpl(audioHandler: playback).playTrack(
         first,
         queue: [first, imported, last, withoutAlbum],
+        initialPosition: savedDrivePosition,
       );
+      verify(
+        () => player.setFilePath('/a.mp3', initialPosition: savedDrivePosition),
+      ).called(1);
+      expect(playback.currentSnapshot.canSeek, isTrue);
       final skippedLoad = playback.skipToNext();
       await resolving.future;
       await playback.skipToNext();
@@ -342,6 +373,51 @@ void main() {
       expect(restored.currentSnapshot.currentTrack?.youtubeVideoId, videoId);
       expect(restored.currentSnapshot.currentTrack?.albumName, 'YouTube Album');
       expect(restored.currentSnapshot.isPlaying, isFalse);
+      expect(restored.currentSnapshot.canSeek, isFalse);
+
+      final transport = PlaybackRepositoryImpl(audioHandler: playback);
+      final collection = [first, imported, last];
+      await transport.playCollection(collection, startIndex: 0, shuffle: true);
+      expect(playback.currentSnapshot.shuffleMode, isTrue);
+      expect(
+        playback.currentSnapshot.queue.map((track) => track.id),
+        unorderedEquals(collection.map((track) => track.id)),
+      );
+      expect(
+        playback.currentSnapshot.currentTrack?.id,
+        playback.currentSnapshot.queue.first.id,
+      );
+      expect(
+        playback.playbackState.value.shuffleMode,
+        AudioServiceShuffleMode.all,
+      );
+
+      await transport.toggleShuffle();
+      expect(
+        playback.playbackState.value.shuffleMode,
+        AudioServiceShuffleMode.none,
+      );
+
+      expect(
+        playback.currentSnapshot.queue.map((track) => track.id),
+        collection.map((track) => track.id),
+      );
+      final selected = playback.currentSnapshot.currentTrack?.id;
+      expect(collection[playback.currentSnapshot.queueIndex].id, selected);
+
+      await transport.playCollection(collection, startIndex: 0, shuffle: true);
+      await transport.playCollection(collection, startIndex: 1, shuffle: false);
+      expect(
+        playback.currentSnapshot.queue.map((track) => track.id),
+        collection.map((track) => track.id),
+      );
+      expect(playback.currentSnapshot.currentTrack?.id, imported.id);
+      expect(playback.currentSnapshot.queueIndex, 1);
+      expect(playback.currentSnapshot.shuffleMode, isFalse);
+      expect(
+        playback.playbackState.value.shuffleMode,
+        AudioServiceShuffleMode.none,
+      );
     },
   );
 }

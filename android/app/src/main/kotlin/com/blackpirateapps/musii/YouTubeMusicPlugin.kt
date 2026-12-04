@@ -37,8 +37,8 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
             return
         }
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
-        val needsVideo = isPlayback || call.method == "getLyrics"
-        val needsAccount = call.method in setOf("getLibrary", "getMixes")
+        val needsVideo = isPlayback || call.method == "getLyrics" || call.method == "getTrackCollections"
+        val needsAccount = call.method in setOf("getLibrary", "getMixes", "getAccountProfile")
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
                 "getHome", "searchSongs", "searchCollections", "getCollection", "getAlbumNames",
@@ -69,12 +69,14 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                         call.argument<List<String>>("videoIds").orEmpty(),
                     )
                     "getLyrics" -> catalog.getLyrics(videoId!!)
+                    "getTrackCollections" -> catalog.getTrackCollections(videoId!!)
                     "getLibrary" -> catalog.getLibrary(
                         call.argument<String>("kind").orEmpty(),
                         call.argument<String>("nextPage"),
                         session!!,
                     )
                     "getMixes" -> catalog.getMixes(call.argument<String>("nextPage"), session!!)
+                    "getAccountProfile" -> catalog.getAccountProfile(session!!)
                     "getCollection" -> catalog.getCollection(
                         call.argument<String>("browseId").orEmpty(),
                         call.argument<String>("nextPage"),
@@ -127,10 +129,10 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         signIn?.show()
     }
 
-    private fun verifyAccount(session: YouTubeMusicSession, complete: (Result<String>) -> Unit) {
+    private fun verifyAccount(session: YouTubeMusicSession, complete: (Result<Map<String, String>>) -> Unit) {
         val executor = catalogWorker
         executor.execute {
-            val account = runCatching { catalog.getAccountName(session) }
+            val account = runCatching { catalog.getAccountProfile(session) }
             main.post { if (!executor.isShutdown) complete(account) }
         }
     }

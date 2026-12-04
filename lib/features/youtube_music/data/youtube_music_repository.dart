@@ -22,6 +22,11 @@ typedef YouTubeMusicBrowsePage = ({
   List<YouTubeMusicSection> sections,
   String? nextPage,
 });
+typedef YouTubeMusicAlbumPage = ({
+  List<Track> tracks,
+  String? nextPage,
+  YouTubeAlbumHeader? header,
+});
 
 class YouTubeMusicRepository {
   const YouTubeMusicRepository(this._database, this._client, this._accounts);
@@ -52,6 +57,27 @@ class YouTubeMusicRepository {
     ),
     albumTitle: albumTitle,
   );
+
+  Future<YouTubeMusicAlbumPage> browseAlbum(
+    YouTubeMusicCollection album, {
+    String? nextPage,
+    YouTubeMusicAccount? account,
+  }) async {
+    final result = await _client.getAlbum(
+      album.browseId,
+      cookie: account == null ? null : _accounts.cookieFor(account),
+      nextPage: nextPage,
+    );
+    final sections = await _toSections(
+      result.page.sections,
+      albumTitle: result.header?.title ?? album.title,
+    );
+    return (
+      tracks: [for (final section in sections) ...section.tracks],
+      nextPage: result.page.nextPage,
+      header: result.header,
+    );
+  }
 
   Future<YouTubeMusicBrowsePage> browseLibrary(
     YouTubeMusicAccount account,

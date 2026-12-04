@@ -4,13 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/error/failures.dart';
+import '../../favorites/domain/album_favorite.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
+import '../../library/presentation/widgets/album_detail_view.dart';
 import '../../library/presentation/widgets/empty_state.dart';
+import '../../library/presentation/widgets/home_artwork_card.dart';
+import '../../library/presentation/widgets/home_sections.dart';
 import '../../library/presentation/widgets/section_header.dart';
 import '../../library/presentation/widgets/song_row.dart';
 import '../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../data/youtube_music_repository.dart';
+import '../data/youtube_music_client.dart';
 import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
 
@@ -23,10 +28,15 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
     super.key,
     required this.tracks,
     this.showPlayButton = false,
-  });
+  }) : horizontal = false;
+
+  const YouTubeMusicTrackSliver.shelf({super.key, required this.tracks})
+    : showPlayButton = false,
+      horizontal = true;
 
   final List<Track> tracks;
   final bool showPlayButton;
+  final bool horizontal;
 
   @override
   ConsumerState<YouTubeMusicTrackSliver> createState() =>
@@ -83,6 +93,23 @@ class _YouTubeMusicTrackSliverState
 
   @override
   Widget build(BuildContext context) {
+    if (widget.horizontal) {
+      return SliverToBoxAdapter(
+        child: HomeArtworkShelf(
+          itemCount: widget.tracks.length,
+          itemBuilder: (_, index, width) {
+            final track = widget.tracks[index];
+            return HomeArtworkCard.fromTrack(
+              key: ValueKey(track.id),
+              track: track,
+              width: width,
+              onTap: () => _play(index),
+              onMore: () => _options(track),
+            );
+          },
+        ),
+      );
+    }
     final (currentId, currentAlbum) = ref.watch(
       currentTrackDetailsProvider.select(
         (details) => (details.track?.id, details.album),
@@ -139,6 +166,7 @@ class YouTubeMusicCollectionSliver extends StatelessWidget {
         final collection = collections[index];
         final subtitle = collection.subtitle;
         return CupertinoListTile(
+          key: ValueKey(('youtube', collection.category, collection.browseId)),
           leadingSize: 52,
           leading: AlbumArtwork(
             artworkUrl: collection.artworkUrl,
@@ -151,18 +179,25 @@ class YouTubeMusicCollectionSliver extends StatelessWidget {
           title: Text(collection.title),
           subtitle: subtitle == null ? null : Text(subtitle),
           trailing: const CupertinoListTileChevron(),
-          onTap: () => Navigator.of(context).push(
-            CupertinoPageRoute<void>(
-              builder: (_) => _YouTubeMusicCollectionPage(
-                collection: collection,
-                account: account,
-              ),
-            ),
-          ),
+          onTap: () =>
+              openYouTubeMusicCollection(context, collection, account: account),
         );
       },
     );
   }
+}
+
+void openYouTubeMusicCollection(
+  BuildContext context,
+  YouTubeMusicCollection collection, {
+  YouTubeMusicAccount? account,
+}) {
+  Navigator.of(context).push(
+    CupertinoPageRoute<void>(
+      builder: (_) =>
+          _YouTubeMusicCollectionPage(collection: collection, account: account),
+    ),
+  );
 }
 
 class _YouTubeMusicCollectionPage extends ConsumerStatefulWidget {
@@ -181,6 +216,9 @@ class _YouTubeMusicCollectionPage extends ConsumerStatefulWidget {
 
 class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
   List<YouTubeMusicSection> _sections = const [];
+  List<Track> _albumTracks = const [];
+  YouTubeAlbumHeader? _albumHeader;
+  bool _albumLoaded = false;
   String? _nextPage;
   String? _error;
   bool _loading = false;
@@ -200,24 +238,46 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     final continuation = _nextPage;
     final collection = widget.collection;
     try {
-      final page = await ref
-          .read(youtubeMusicRepositoryProvider)
-          .browseCollection(
-            collection.browseId,
-            nextPage: continuation,
-            account: widget.account,
-            albumTitle: collection.category == YouTubeMusicCategory.albums
-                ? collection.title
-                : null,
-          );
-      if (!mounted) return;
-      setState(() {
-        _sections = [..._sections, ...page.sections];
-        _nextPage = page.nextPage == continuation ? null : page.nextPage;
-        _loading = false;
-      });
+      final repository = ref.read(youtubeMusicRepositoryProvider);
+      if (collection.category == YouTubeMusicCategory.albums) {
+        final page = await repository.browseAlbum(
+          (
+            browseId: collection.browseId,
+            category: collection.category,
+            title: _albumHeader?.title ?? collection.title,
+            subtitle: collection.subtitle,
+            artworkUrl: collection.artworkUrl,
+          ),
+          nextPage: continuation,
+          account: widget.account,
+        );
+        if (!mounted) return;
+        setState(() {
+          _albumLoaded = true;
+          _albumHeader = page.header ?? _albumHeader;
+          _albumTracks = [..._albumTracks, ...page.tracks];
+          _nextPage = page.nextPage == continuation ? null : page.nextPage;
+          _loading = false;
+        });
+      } else {
+        final page = await repository.browseCollection(
+          collection.browseId,
+          nextPage: continuation,
+          account: widget.account,
+        );
+        if (!mounted) return;
+        setState(() {
+          _sections = [..._sections, ...page.sections];
+          _nextPage = page.nextPage == continuation ? null : page.nextPage;
+          _loading = false;
+        });
+      }
     } catch (error) {
       if (!mounted) return;
+      final account = widget.account;
+      if (account != null && error is AuthenticationFailure) {
+        ref.read(youtubeMusicExpiredAccountProvider.notifier).expire(account);
+      }
       setState(() {
         _error = youtubeMusicErrorMessage(error);
         _loading = false;
@@ -225,11 +285,77 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     }
   }
 
+  Widget? _footer({required bool isEmpty}) {
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.all(AppSpacing.lg),
+        child: Center(child: CupertinoActivityIndicator()),
+      );
+    }
+    if (_error case final error?) {
+      return EmptyState(
+        icon: CupertinoIcons.exclamationmark_circle,
+        title: 'Could not load this collection',
+        subtitle: error,
+        actionLabel: 'Retry',
+        onAction: _load,
+      );
+    }
+    if (_nextPage != null) {
+      return CupertinoButton(onPressed: _load, child: const Text('Load More'));
+    }
+    if (isEmpty) {
+      return const EmptyState(
+        icon: CupertinoIcons.music_note_2,
+        title: 'No items available',
+      );
+    }
+    return null;
+  }
+
+  Widget _buildAlbum(BuildContext context) {
+    final collection = widget.collection;
+    final header = _albumHeader;
+    final browseId = header?.canonicalBrowseId ?? collection.browseId;
+    final playlistId =
+        header?.playlistId ??
+        (browseId.startsWith('VLOLAK5uy_') ? browseId.substring(2) : null);
+    final artist =
+        header?.artist ??
+        _albumTracks.firstOrNull?.artistName ??
+        collection.subtitle?.split(' • ').firstOrNull;
+    final artistId = header?.artistId;
+    return AlbumDetailView(
+      album: (
+        identity: (source: AlbumSource.youtube, id: playlistId ?? browseId),
+        browseId: browseId,
+        title: header?.title ?? collection.title,
+        artist: artist,
+        year: header?.year,
+        artworkPath: null,
+        artworkUrl: header?.artworkUrl ?? collection.artworkUrl,
+      ),
+      tracks: _albumTracks,
+      onArtist: artist == null || artistId == null
+          ? null
+          : () => openYouTubeMusicCollection(context, (
+              browseId: artistId,
+              category: YouTubeMusicCategory.artists,
+              title: artist,
+              subtitle: null,
+              artworkUrl: null,
+            ), account: widget.account),
+      saveTracks: ref.read(youtubeMusicRepositoryProvider).saveTracks,
+      footer: _footer(isEmpty: _albumTracks.isEmpty),
+      canFavorite: _albumLoaded,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = widget.account;
     if (account != null &&
-        !identical(ref.watch(youtubeMusicAccountProvider).value, account)) {
+        !identical(ref.watch(activeYouTubeMusicAccountProvider), account)) {
       return const CupertinoPageScaffold(
         navigationBar: CupertinoNavigationBar(middle: Text('YouTube Music')),
         child: SafeArea(
@@ -241,8 +367,17 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
       );
     }
     final collection = widget.collection;
+    if (collection.category == YouTubeMusicCategory.albums) {
+      // Resolve the release identity before reading or writing its favourite.
+      if (_loading && !_albumLoaded) {
+        return const CupertinoPageScaffold(
+          navigationBar: CupertinoNavigationBar(previousPageTitle: 'Albums'),
+          child: Center(child: CupertinoActivityIndicator()),
+        );
+      }
+      return _buildAlbum(context);
+    }
     final artist = collection.category == YouTubeMusicCategory.artists;
-    final error = _error;
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         middle: Text(collection.title, overflow: TextOverflow.ellipsis),
@@ -295,37 +430,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                 tracks: [for (final section in _sections) ...section.tracks],
                 showPlayButton: true,
               ),
-            if (_loading)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(AppSpacing.lg),
-                  child: Center(child: CupertinoActivityIndicator()),
-                ),
-              )
-            else if (error != null)
-              SliverToBoxAdapter(
-                child: EmptyState(
-                  icon: CupertinoIcons.exclamationmark_circle,
-                  title: 'Could not load this collection',
-                  subtitle: error,
-                  actionLabel: 'Retry',
-                  onAction: _load,
-                ),
-              )
-            else if (_nextPage != null)
-              SliverToBoxAdapter(
-                child: CupertinoButton(
-                  onPressed: _load,
-                  child: const Text('Load More'),
-                ),
-              )
-            else if (_sections.isEmpty)
-              const SliverToBoxAdapter(
-                child: EmptyState(
-                  icon: CupertinoIcons.music_note_2,
-                  title: 'No items available',
-                ),
-              ),
+            SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
           ],
         ),

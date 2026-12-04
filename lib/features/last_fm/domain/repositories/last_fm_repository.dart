@@ -2,6 +2,7 @@ import '../../../../core/error/failures.dart';
 import '../../../../core/result/result.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../entities/last_fm_account.dart';
+import '../entities/last_fm_album_stats.dart';
 import '../entities/pending_scrobble.dart';
 import '../entities/scrobble_history_item.dart';
 import '../entities/scrobble_settings.dart';
@@ -46,6 +47,19 @@ abstract class LastFmRepository {
 
   /// Returns currently configured API key, if any.
   Future<String?> getApiKey();
+
+  /// Fetches the connected user's scrobble count for a specific track.
+  Future<Result<int, AppFailure>> getTrackScrobbleCount({
+    required String username,
+    required String artist,
+    required String title,
+  });
+
+  Future<Result<LastFmAlbumStats, AppFailure>> getAlbumStats({
+    required String artist,
+    required String album,
+    String? username,
+  });
 
   /// Returns currently configured API secret, if any.
   Future<String?> getApiSecret();

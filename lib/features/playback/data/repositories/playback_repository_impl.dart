@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -14,6 +15,7 @@ import '../../../../core/services/connectivity_service.dart';
 import '../../../cache/domain/entities/cache_entry.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../last_fm/data/services/last_fm_playback_coordinator.dart';
+import '../../../listenbrainz/data/listenbrainz_playback_coordinator.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 import '../../../playlists/domain/entities/playlist_entities.dart';
 import '../../../recently_played/data/repositories/recently_played_repository_impl.dart';
@@ -31,6 +33,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   final ConnectivityService _connectivityService;
   final YouTubeMusicClient _youtubeMusic;
   LastFmPlaybackCoordinator? _lastFmCoordinator;
+  ListenBrainzPlaybackCoordinator? listenBrainzCoordinator;
 
   List<QueueItem> _currentQueue = [];
   int _currentIndex = 0;
@@ -54,6 +57,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     required AppDatabase database,
     ConnectivityService? connectivityService,
     LastFmPlaybackCoordinator? lastFmCoordinator,
+    this.listenBrainzCoordinator,
     YouTubeMusicClient youtubeMusic = const YouTubeMusicClient(),
     AudioPlayer? player,
   }) : _player = player ?? AudioPlayer(),
@@ -140,6 +144,9 @@ class MusiiAudioHandler extends BaseAudioHandler
     queue.add(_currentQueue.map((item) => _toMediaItem(item.track)).toList());
   }
 
+  AudioServiceShuffleMode get _mediaShuffleMode =>
+      _shuffleMode ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none;
+
   void _broadcastPlaybackState({
     bool isRestore = false,
     bool jumpStart = false,
@@ -185,6 +192,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
         queueIndex: _currentIndex,
+        shuffleMode: _mediaShuffleMode,
         updateTime: DateTime.now(),
       ),
     );
@@ -224,6 +232,10 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (state.playing && _currentTrack != null) {
         _lastFmCoordinator?.onTrackStarted(_currentTrack!);
       }
+      _updateListenBrainz(
+        playing:
+            state.playing && state.processingState == ProcessingState.ready,
+      );
       _broadcastPlaybackState();
       _emitSnapshot(
         _snapshot.copyWith(
@@ -243,6 +255,10 @@ class MusiiAudioHandler extends BaseAudioHandler
         return;
       }
       _lastFmCoordinator?.onPositionUpdated(pos, _player.duration);
+      _updateListenBrainz(
+        playing:
+            _player.playing && _player.processingState == ProcessingState.ready,
+      );
       _emitSnapshot(_snapshot.copyWith(position: pos));
     });
 
@@ -256,12 +272,29 @@ class MusiiAudioHandler extends BaseAudioHandler
     });
   }
 
+  void _updateListenBrainz({required bool playing}) {
+    final track = _snapshot.currentTrack;
+    if (track != null) {
+      listenBrainzCoordinator?.update(
+        track,
+        playing: playing,
+        duration: _player.duration,
+      );
+    }
+  }
+
   void _emitSnapshot(PlayerStateSnapshot snapshot) {
-    _snapshot = snapshot;
+    _snapshot = snapshot.copyWith(
+      canSeek:
+          _loadedTrackId != null &&
+          _loadedTrackId == snapshot.currentTrack?.id &&
+          !snapshot.hasLoadError,
+    );
     _stateController.add(_snapshot);
   }
 
   Future<void> _onTrackCompleted() async {
+    listenBrainzCoordinator?.endSession();
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
     if (current != null) {
@@ -307,6 +340,8 @@ class MusiiAudioHandler extends BaseAudioHandler
     List<Track>? queue,
     List<QueueItem>? queueItems,
     int? queueIndex,
+    bool? shuffle,
+    Duration initialPosition = Duration.zero,
   }) async {
     if (queueItems != null) {
       _currentQueue = queueItems
@@ -346,10 +381,18 @@ class MusiiAudioHandler extends BaseAudioHandler
       _playNextCount = 0;
     }
 
+    if (shuffle != null) {
+      _shuffleMode = shuffle;
+      if (shuffle) _shuffleQueue();
+    }
+
     // Sync media session queue immediately
     _syncMediaQueue();
     unawaited(_persistQueue());
-    await _loadCurrentTrack(_currentTrack ?? _resolveTrackArtwork(track));
+    await _loadCurrentTrack(
+      _currentTrack ?? _resolveTrackArtwork(track),
+      position: initialPosition,
+    );
   }
 
   Future<void> _loadCurrentTrack(
@@ -357,6 +400,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     Duration position = Duration.zero,
     bool retryingStream = false,
   }) async {
+    _updateListenBrainz(playing: false);
+    if (!retryingStream) {
+      listenBrainzCoordinator?.endSession();
+    }
     final videoId = targetTrack.youtubeVideoId;
     _cacheRepository.setCurrentlyPlayingTrackId(
       targetTrack.driveFileId == null ? null : targetTrack.id,
@@ -374,6 +421,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         isLoadingTrack: true,
         hasLoadError: false,
         isPlaying: false,
+        shuffleMode: _shuffleMode,
         queueItems: _currentQueue,
         queueIndex: _currentIndex,
         position: position,
@@ -409,6 +457,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         bufferedPosition: Duration.zero,
         speed: 1.0,
         queueIndex: _currentIndex,
+        shuffleMode: _mediaShuffleMode,
         updateTime: DateTime.now(),
       ),
     );
@@ -544,6 +593,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void _publishLoadFailure([String? message]) {
+    _updateListenBrainz(playing: false);
     _loadingTrackId = null;
     _loadedTrackId = null;
     _cacheRepository.setCurrentlyPlayingTrackId(null);
@@ -652,6 +702,8 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    _updateListenBrainz(playing: false);
+    listenBrainzCoordinator?.endSession();
     final stoppedGeneration = ++_loadGeneration;
     _loadedTrackId = null;
     _loadingTrackId = null;
@@ -672,7 +724,18 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> seek(Duration position) async {
+    final restartsTrack =
+        _player.position > const Duration(seconds: 10) &&
+        position < const Duration(seconds: 2);
+    final generation = _loadGeneration;
     await _player.seek(position);
+    if (restartsTrack && generation == _loadGeneration) {
+      listenBrainzCoordinator?.endSession();
+      _updateListenBrainz(
+        playing:
+            _player.playing && _player.processingState == ProcessingState.ready,
+      );
+    }
     _lastFmCoordinator?.onPositionUpdated(position, _player.duration);
     _broadcastPlaybackState();
   }
@@ -769,16 +832,20 @@ class MusiiAudioHandler extends BaseAudioHandler
     }
   }
 
+  void _shuffleQueue() {
+    final current = _currentQueueItem;
+    final copy = List<QueueItem>.from(_unshuffledQueue);
+    if (current != null) copy.removeWhere((q) => q.id == current.id);
+    copy.shuffle();
+    if (current != null) copy.insert(0, current);
+    _currentQueue = copy;
+    _currentIndex = 0;
+  }
+
   void toggleShuffle() {
     _shuffleMode = !_shuffleMode;
     if (_shuffleMode) {
-      final current = _currentQueueItem;
-      final copy = List<QueueItem>.from(_unshuffledQueue);
-      if (current != null) copy.removeWhere((q) => q.id == current.id);
-      copy.shuffle();
-      if (current != null) copy.insert(0, current);
-      _currentQueue = copy;
-      _currentIndex = 0;
+      _shuffleQueue();
     } else {
       final current = _currentQueueItem;
       _currentQueue = List.from(_unshuffledQueue);
@@ -794,6 +861,14 @@ class MusiiAudioHandler extends BaseAudioHandler
         shuffleMode: _shuffleMode,
         queueItems: _currentQueue,
         queueIndex: _currentIndex,
+      ),
+    );
+    final mediaState = playbackState.value;
+    playbackState.add(
+      mediaState.copyWith(
+        shuffleMode: _mediaShuffleMode,
+        queueIndex: _currentIndex,
+        updatePosition: mediaState.position,
       ),
     );
     unawaited(_persistState());
@@ -1155,11 +1230,33 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
       _audioHandler.snapshotStream;
 
   @override
-  Future<void> playTrack(Track track, {List<Track>? queue, int? queueIndex}) {
+  Future<void> playTrack(
+    Track track, {
+    List<Track>? queue,
+    int? queueIndex,
+    Duration initialPosition = Duration.zero,
+  }) {
     return _audioHandler.loadAndPlayTrack(
       track,
       queue: queue,
       queueIndex: queueIndex,
+      initialPosition: initialPosition,
+    );
+  }
+
+  @override
+  Future<void> playCollection(
+    List<Track> tracks, {
+    required int startIndex,
+    required bool shuffle,
+  }) {
+    if (tracks.isEmpty) return Future.value();
+    final index = shuffle ? Random().nextInt(tracks.length) : startIndex;
+    return _audioHandler.loadAndPlayTrack(
+      tracks[index],
+      queue: tracks,
+      queueIndex: index,
+      shuffle: shuffle,
     );
   }
 

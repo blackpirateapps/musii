@@ -5,6 +5,7 @@ import 'package:musii/core/error/failures.dart';
 import 'package:musii/core/result/result.dart';
 import 'package:musii/features/last_fm/data/services/last_fm_playback_coordinator.dart';
 import 'package:musii/features/last_fm/domain/entities/last_fm_account.dart';
+import 'package:musii/features/last_fm/domain/entities/last_fm_album_stats.dart';
 import 'package:musii/features/last_fm/domain/entities/pending_scrobble.dart';
 import 'package:musii/features/last_fm/domain/entities/scrobble_history_item.dart';
 import 'package:musii/features/last_fm/domain/entities/scrobble_settings.dart';
@@ -44,6 +45,20 @@ class FakeLastFmRepository implements LastFmRepository {
 
   @override
   Future<LastFmAccount?> getAccount() async => null;
+
+  @override
+  Future<Result<LastFmAlbumStats, AppFailure>> getAlbumStats({
+    required String artist,
+    required String album,
+    String? username,
+  }) async => const Success((userScrobbles: null, listeners: null));
+
+  @override
+  Future<Result<int, AppFailure>> getTrackScrobbleCount({
+    required String username,
+    required String artist,
+    required String title,
+  }) async => throw UnimplementedError();
 
   @override
   Future<String?> getApiKey() async => null;

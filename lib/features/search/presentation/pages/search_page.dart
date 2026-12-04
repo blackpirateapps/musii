@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
@@ -16,7 +17,11 @@ import '../../../library/presentation/widgets/song_row.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
 import '../../../youtube_music/presentation/youtube_music_link_page.dart';
-import '../../../youtube_music/presentation/youtube_music_discovery_sliver.dart';
+import '../../../youtube_music/presentation/youtube_music_search_sliver.dart';
+
+final searchYouTubeSelectedProvider = StateProvider.autoDispose<bool>(
+  (ref) => false,
+);
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -28,7 +33,6 @@ class SearchPage extends ConsumerStatefulWidget {
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounceTimer;
-  bool _youtubeSelected = false;
 
   @override
   void dispose() {
@@ -46,6 +50,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    final youtubeSelected = ref.watch(searchYouTubeSelectedProvider);
     final query = ref.watch(searchQueryStateProvider);
     final searchResultsAsync = ref.watch(searchResultsProvider);
     final currentTrackId = ref.watch(
@@ -71,7 +76,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               child: SizedBox(
                 width: double.infinity,
                 child: CupertinoSlidingSegmentedControl<bool>(
-                  groupValue: _youtubeSelected,
+                  groupValue: youtubeSelected,
                   children: const {
                     false: Text('Library'),
                     true: Text('YouTube Music'),
@@ -79,13 +84,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   onValueChanged: (value) {
                     if (value == null) return;
                     FocusScope.of(context).unfocus();
-                    setState(() => _youtubeSelected = value);
+                    ref.read(searchYouTubeSelectedProvider.notifier).state =
+                        value;
                   },
                 ),
               ),
             ),
           ),
-          if (!_youtubeSelected)
+          if (!youtubeSelected)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -112,8 +118,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             ),
           ),
-          if (_youtubeSelected)
-            const YouTubeMusicDiscoverySliver()
+          if (youtubeSelected)
+            const YouTubeMusicSearchSliver()
           else if (query.trim().isEmpty)
             const SliverFillRemaining(
               child: EmptyState(

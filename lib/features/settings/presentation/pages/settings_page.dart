@@ -7,12 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/services/notification_permission_service.dart';
+import '../../../app_update/presentation/app_update_flow.dart';
 import '../../../google_drive/presentation/pages/drive_connect_page.dart';
 import '../../../google_drive/presentation/pages/drive_folder_picker_page.dart';
 import '../../../last_fm/presentation/pages/last_fm_settings_page.dart';
 import '../../../last_fm/presentation/providers/last_fm_providers.dart';
 import '../../../library/domain/entities/sync_progress.dart';
 import '../../../library/presentation/widgets/sync_progress_sheet.dart';
+import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
+import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
 import '../../domain/entities/app_theme_mode.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -305,7 +308,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final cacheSizeAsync = ref.watch(cacheSizeProvider);
     final cacheSize = cacheSizeAsync.value ?? 0;
     final lastFmAccount = ref.watch(lastFmAccountProvider).value;
+    final listenBrainzAccount = ref.watch(listenBrainzAccountProvider).value;
     final themeMode = ref.watch(themeModeProvider);
+    final updates = ref.watch(appUpdateFlowProvider);
+    final installedApp = ref.watch(installedAppProvider).value;
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
     return CupertinoPageScaffold(
@@ -526,6 +532,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 header: const Text('SERVICES'),
                 children: [
                   CupertinoListTile(
+                    title: const Text('ListenBrainz'),
+                    subtitle: Text(
+                      listenBrainzAccount == null
+                          ? 'Listen submission & history'
+                          : listenBrainzAccount.needsReconnect
+                          ? 'Reconnect needed'
+                          : 'Connected as @${listenBrainzAccount.username}',
+                    ),
+                    trailing: const Icon(
+                      CupertinoIcons.chevron_forward,
+                      size: 18,
+                      color: CupertinoColors.systemGrey,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        CupertinoPageRoute(
+                          builder: (_) => const ListenBrainzSettingsPage(),
+                        ),
+                      );
+                    },
+                  ),
+                  CupertinoListTile(
                     title: const Text('Last.fm'),
                     subtitle: Text(
                       lastFmAccount != null && lastFmAccount.isConnected
@@ -585,16 +613,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               CupertinoListSection.insetGrouped(
                 header: const Text('ABOUT'),
                 children: [
-                  const CupertinoListTile(
-                    title: Text('Musii'),
-                    subtitle: Text(
+                  CupertinoListTile(
+                    title: const Text('Musii'),
+                    subtitle: const Text(
                       'Cupertino Personal Music Player for Android',
                     ),
-                    trailing: Text(
-                      'v1.0.0 (1)',
-                      style: TextStyle(color: CupertinoColors.systemGrey),
-                    ),
+                    trailing: installedApp == null
+                        ? null
+                        : Text(
+                            'v${installedApp.version} (${installedApp.buildNumber})',
+                            style: const TextStyle(
+                              color: CupertinoColors.systemGrey,
+                            ),
+                          ),
                   ),
+                  if (updates != null)
+                    CupertinoListTile(
+                      title: const Text('Check for Updates'),
+                      onTap: () => updates.check(context),
+                    ),
                   CupertinoListTile(
                     title: const Text('Open Source Licenses'),
                     trailing: const Icon(

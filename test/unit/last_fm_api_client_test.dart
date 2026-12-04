@@ -14,6 +14,33 @@ void main() {
     const testApiKey = 'test_api_key_123';
     const testApiSecret = 'test_api_secret_456';
 
+    test('album statistics use personal plays and global listeners', () async {
+      final client = LastFmApiClient(
+        client: MockClient((request) async {
+          expect(request.url.queryParameters['method'], 'album.getInfo');
+          expect(request.url.queryParameters['artist'], 'Amy Macdonald');
+          expect(request.url.queryParameters['album'], 'This Is the Life');
+          return http.Response(
+            '{"album":{"userplaycount":"0","listeners":"1200000","playcount":"12345678"}}',
+            200,
+          );
+        }),
+      );
+      final signedIn = await client.getAlbumStats(
+        apiKey: testApiKey,
+        artist: 'Amy Macdonald',
+        album: 'This Is the Life',
+        username: 'listener',
+      );
+      expect(signedIn.dataOrNull, (userScrobbles: 0, listeners: 1200000));
+      final public = await client.getAlbumStats(
+        apiKey: testApiKey,
+        artist: 'Amy Macdonald',
+        album: 'This Is the Life',
+      );
+      expect(public.dataOrNull, (userScrobbles: null, listeners: 1200000));
+    });
+
     group('generateSignature', () {
       test('correctly orders keys alphabetically and computes MD5 hash', () {
         final params = {
@@ -129,6 +156,86 @@ void main() {
 
         expect(uri.queryParameters['cb'], equals('musii://auth-callback'));
       });
+    });
+
+    group('getTrackScrobbleCount', () {
+      test(
+        'requests the account and returns the personal play count',
+        () async {
+          final client = LastFmApiClient(
+            client: MockClient((request) async {
+              expect(request.url.queryParameters, {
+                'method': 'track.getInfo',
+                'api_key': testApiKey,
+                'username': 'listener',
+                'artist': 'Artist & Friends',
+                'track': 'A Song',
+                'autocorrect': '1',
+                'format': 'json',
+              });
+              return http.Response(
+                '{"track":{"userplaycount":"0","playcount":"12345"}}',
+                200,
+              );
+            }),
+          );
+          final result = await client.getTrackScrobbleCount(
+            apiKey: testApiKey,
+            username: 'listener',
+            artist: 'Artist & Friends',
+            title: 'A Song',
+          );
+          expect(result.dataOrNull, 0);
+        },
+      );
+
+      test('reports an unavailable count when Last.fm omits it', () async {
+        final client = LastFmApiClient(
+          client: MockClient(
+            (_) async => http.Response('{"track":{"playcount":"12345"}}', 200),
+          ),
+        );
+        final result = await client.getTrackScrobbleCount(
+          apiKey: testApiKey,
+          username: 'listener',
+          artist: 'Artist',
+          title: 'Song',
+        );
+        expect(result.failureOrNull, isA<LastFmApiFailure>());
+      });
+
+      for (final code in [33, '33']) {
+        test(
+          'preserves the Pro restriction for error ${jsonEncode(code)}',
+          () async {
+            final client = LastFmApiClient(
+              client: MockClient(
+                (_) async => http.Response(
+                  jsonEncode({
+                    'error': code,
+                    'message': 'Last.fm Pro required',
+                  }),
+                  403,
+                ),
+              ),
+            );
+            final result = await client.getTrackScrobbleCount(
+              apiKey: testApiKey,
+              username: 'listener',
+              artist: 'Artist',
+              title: 'Song',
+            );
+            expect(
+              result.failureOrNull,
+              isA<LastFmApiFailure>().having(
+                (failure) => failure.errorCode,
+                'code',
+                33,
+              ),
+            );
+          },
+        );
+      }
     });
 
     group('getToken', () {

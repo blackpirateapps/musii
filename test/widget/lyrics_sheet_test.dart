@@ -29,10 +29,18 @@ class FakePlaybackRepository implements PlaybackRepository {
   }
 
   @override
+  Future<void> playCollection(
+    List<Track> tracks, {
+    required int startIndex,
+    required bool shuffle,
+  }) async {}
+
+  @override
   Future<void> playTrack(
     Track track, {
     List<Track>? queue,
     int? queueIndex,
+    Duration initialPosition = Duration.zero,
   }) async {}
 
   @override

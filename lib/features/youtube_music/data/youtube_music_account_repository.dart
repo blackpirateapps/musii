@@ -26,7 +26,11 @@ class YouTubeMusicAccountRepository {
     try {
       final data = jsonDecode(saved);
       if (data is Map && data['name'] is String && data['cookie'] is String) {
-        final account = YouTubeMusicAccount(data['name'] as String);
+        final photoUrl = data['photoUrl'];
+        final account = YouTubeMusicAccount(
+          data['name'] as String,
+          photoUrl: photoUrl is String ? photoUrl : null,
+        );
         _session = (account: account, cookie: data['cookie'] as String);
         return account;
       }
@@ -39,12 +43,18 @@ class YouTubeMusicAccountRepository {
   Future<YouTubeMusicAccount?> signIn() async {
     final result = await _client.signIn();
     if (result == null) return null;
-    final (:name, :cookie) = result;
-    final account = YouTubeMusicAccount(name);
-    await _store.write(_key, jsonEncode({'name': name, 'cookie': cookie}));
+    final (:name, :cookie, :photoUrl) = result;
+    final account = YouTubeMusicAccount(name, photoUrl: photoUrl);
+    await _store.write(
+      _key,
+      jsonEncode({'name': name, 'cookie': cookie, 'photoUrl': ?photoUrl}),
+    );
     _session = (account: account, cookie: cookie);
     return account;
   }
+
+  Future<String?> loadPhoto(YouTubeMusicAccount account) =>
+      _client.getAccountPhoto(cookieFor(account));
 
   Future<void> signOut() async {
     await _store.delete(_key);

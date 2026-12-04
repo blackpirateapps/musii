@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +28,110 @@ void main() {
   tearDown(() async {
     await db.close();
   });
+
+  test(
+    'creating a playlist rolls back if its initial track is missing',
+    () async {
+      final result = await playlistRepo.createPlaylist(
+        'With missing track',
+        initialTrackId: 'missing',
+      );
+      expect(result.isFailure, isTrue);
+      expect(await playlistRepo.watchPlaylists().first, isEmpty);
+    },
+  );
+
+  test(
+    'history orders canonical IDs across sources and carries pause positions',
+    () async {
+      final timestamp = DateTime.utc(2026, 1, 1);
+      const driveId = 'drive_recording';
+      const youtubeId = 'youtube_recording01';
+      const olderId = 'older_recording';
+      for (final id in [driveId, youtubeId, olderId]) {
+        await db
+            .into(db.tracks)
+            .insert(
+              TracksCompanion.insert(
+                id: id,
+                sourceId: id == youtubeId
+                    ? 'source_youtube_music'
+                    : 'source_gdrive',
+                driveFileId: Value(id == youtubeId ? null : id),
+                youtubeVideoId: Value(id == youtubeId ? 'recording01' : null),
+                title: 'Same recording',
+                normalizedTitle: 'same recording',
+                artistName: const Value('Same artist'),
+                durationMs: const Value(180000),
+                createdAt: timestamp,
+                updatedAt: timestamp,
+              ),
+            );
+      }
+
+      for (final (id, track, date, position, completed) in [
+        ('rec_1', driveId, timestamp, 90000, false),
+        ('rec_2', olderId, timestamp, 71000, false),
+        (
+          'rec_3',
+          driveId,
+          timestamp.add(const Duration(seconds: 1)),
+          62000,
+          false,
+        ),
+        (
+          'rec_4',
+          youtubeId,
+          timestamp.add(const Duration(seconds: 1)),
+          180000,
+          true,
+        ),
+      ]) {
+        await db
+            .into(db.recentlyPlayed)
+            .insert(
+              RecentlyPlayedCompanion.insert(
+                id: id,
+                trackId: track,
+                playedAt: date,
+                playbackDurationMs: Value(position),
+                completed: Value(completed),
+              ),
+            );
+      }
+
+      final history = await recentsRepo.watchHistory().first;
+      expect(history.map((entry) => entry.track.id), [
+        youtubeId,
+        driveId,
+        olderId,
+      ]);
+      expect(history.map((entry) => entry.resumePosition), [
+        null,
+        const Duration(seconds: 62),
+        const Duration(seconds: 71),
+      ]);
+
+      final playlistId = (await playlistRepo.createPlaylist(
+        'Mixed',
+        initialTrackId: youtubeId,
+      )).dataOrNull!;
+      expect((await playlistRepo.watchPlaylists().first).single.trackCount, 1);
+      expect(
+        (await playlistRepo.watchPlaylistTracks(playlistId).first).single.id,
+        youtubeId,
+      );
+      final drivePlaylists = StreamIterator(
+        playlistRepo.watchPlaylists(driveOnly: true),
+      );
+      addTearDown(drivePlaylists.cancel);
+      expect(await drivePlaylists.moveNext(), isTrue);
+      expect(drivePlaylists.current, isEmpty);
+      await playlistRepo.addTrackToPlaylist(playlistId, driveId);
+      expect(await drivePlaylists.moveNext(), isTrue);
+      expect(drivePlaylists.current.single.id, playlistId);
+    },
+  );
 
   group('Library, Lyrics, and User Activity Flow', () {
     test('inserts tracks, saves synchronized lyrics, and retrieves them in sequence', () async {

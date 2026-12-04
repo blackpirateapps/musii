@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/error/failures.dart';
 import '../../core/database/app_database.dart';
 import '../../core/filesystem/app_file_system.dart';
 import '../../core/services/connectivity_service.dart';
@@ -12,7 +13,9 @@ import '../../features/authentication/data/repositories/google_auth_repository.d
 import '../../features/authentication/domain/entities/auth_user.dart';
 import '../../features/cache/data/repositories/cache_repository_impl.dart';
 import '../../features/cache/domain/entities/cache_entry.dart';
+import '../../features/favorites/data/repositories/album_favorite_repository.dart';
 import '../../features/favorites/data/repositories/favorite_repository_impl.dart';
+import '../../features/favorites/domain/album_favorite.dart';
 import '../../features/google_drive/data/repositories/google_drive_repository_impl.dart';
 import '../../features/google_drive/domain/entities/drive_item.dart';
 import '../../features/library/data/repositories/music_library_repository_impl.dart';
@@ -30,11 +33,13 @@ import '../../features/playback/domain/entities/playback_state.dart';
 import '../../features/playlists/domain/entities/playlist.dart';
 import '../../features/playlists/domain/repositories/playlist_repository.dart';
 import '../../features/playlists/data/repositories/playlist_repository_impl.dart';
+import '../../features/recently_played/domain/recent_playback.dart';
 import '../../features/recently_played/data/repositories/recently_played_repository_impl.dart';
 import '../../features/search/data/repositories/search_repository_impl.dart';
 import '../../features/settings/data/repositories/settings_repository_impl.dart';
 import '../../features/settings/domain/entities/app_theme_mode.dart';
 import '../../features/last_fm/presentation/providers/last_fm_providers.dart';
+import '../../features/listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../features/youtube_music/data/youtube_music_account_repository.dart';
 import '../../features/youtube_music/data/youtube_music_client.dart';
 import '../../features/youtube_music/data/youtube_music_repository.dart';
@@ -99,12 +104,22 @@ final recentlyPlayedRepositoryProvider = Provider<RecentlyPlayedRepository>((
   return RecentlyPlayedRepositoryImpl(database: db, fileSystem: fs);
 });
 
-final recentlyPlayedTracksProvider = StreamProvider<List<Track>>((ref) {
-  final repo = ref.watch(recentlyPlayedRepositoryProvider);
-  return repo.watchRecentlyPlayed();
+final playbackHistoryProvider = StreamProvider<List<RecentPlayback>>((ref) {
+  return ref.watch(recentlyPlayedRepositoryProvider).watchHistory();
 });
 
 // Favorites
+final albumFavoriteRepositoryProvider = Provider<AlbumFavoriteRepository>(
+  (ref) => AlbumFavoriteRepository(ref.watch(appDatabaseProvider)),
+);
+
+final isAlbumFavoriteProvider = StreamProvider.autoDispose
+    .family<bool, AlbumIdentity>((ref, identity) {
+      return ref
+          .watch(albumFavoriteRepositoryProvider)
+          .watchIsFavorite(identity);
+    });
+
 final favoriteRepositoryProvider = Provider<FavoriteRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   final fs = ref.watch(appFileSystemProvider);
@@ -134,6 +149,10 @@ final playlistRepositoryProvider = Provider<PlaylistRepository>((ref) {
 final playlistsProvider = StreamProvider<List<Playlist>>((ref) {
   final repo = ref.watch(playlistRepositoryProvider);
   return repo.watchPlaylists();
+});
+
+final drivePlaylistsProvider = StreamProvider<List<Playlist>>((ref) {
+  return ref.watch(playlistRepositoryProvider).watchPlaylists(driveOnly: true);
 });
 
 final playlistEntriesProvider =
@@ -264,17 +283,60 @@ final youtubeMusicRepositoryProvider = Provider<YouTubeMusicRepository>((ref) {
   );
 });
 
-final youtubeMusicHomeProvider = FutureProvider<List<YouTubeMusicSection>>((
-  ref,
-) {
-  final account = ref.watch(
-    youtubeMusicAccountProvider.select((state) => state.value),
-  );
-  final repository = ref.watch(youtubeMusicRepositoryProvider);
-  return account == null
-      ? repository.browseHome()
-      : repository.browseHome(account: account);
-}, retry: (_, _) => null);
+final youtubeMusicExpiredAccountProvider =
+    NotifierProvider<YouTubeMusicExpiredAccountNotifier, YouTubeMusicAccount?>(
+      YouTubeMusicExpiredAccountNotifier.new,
+    );
+
+class YouTubeMusicExpiredAccountNotifier
+    extends Notifier<YouTubeMusicAccount?> {
+  @override
+  YouTubeMusicAccount? build() {
+    ref.watch(youtubeMusicAccountProvider.select((state) => state.value));
+    return null;
+  }
+
+  void expire(YouTubeMusicAccount account) {
+    if (identical(ref.read(youtubeMusicAccountProvider).value, account)) {
+      state = account;
+    }
+  }
+}
+
+final activeYouTubeMusicAccountProvider = Provider<YouTubeMusicAccount?>((ref) {
+  final account = ref.watch(youtubeMusicAccountProvider.select((s) => s.value));
+  return identical(ref.watch(youtubeMusicExpiredAccountProvider), account)
+      ? null
+      : account;
+});
+
+final youtubeMusicAccountPhotoProvider = FutureProvider.autoDispose
+    .family<String?, YouTubeMusicAccount>((ref, account) {
+      return ref
+          .watch(youtubeMusicAccountRepositoryProvider)
+          .loadPhoto(account);
+    }, retry: (_, _) => null);
+
+final youtubeMusicHomeProvider = FutureProvider<List<YouTubeMusicSection>>(
+  (ref) => ref.watch(youtubeMusicRepositoryProvider).browseHome(),
+  retry: (_, _) => null,
+);
+
+final youtubeMusicMixesProvider = FutureProvider.autoDispose
+    .family<YouTubeMusicBrowsePage, YouTubeMusicAccount>((ref, account) async {
+      try {
+        return await ref
+            .watch(youtubeMusicRepositoryProvider)
+            .browseMixes(account);
+      } on AuthenticationFailure {
+        // A synchronous failure must finish building before updating another provider.
+        await Future<void>.value();
+        if (ref.mounted) {
+          ref.read(youtubeMusicExpiredAccountProvider.notifier).expire(account);
+        }
+        rethrow;
+      }
+    }, retry: (_, _) => null);
 
 final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
   final cache = ref.watch(cacheRepositoryProvider);
@@ -289,6 +351,7 @@ final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
     database: db,
     connectivityService: connectivity,
     lastFmCoordinator: lastFmCoordinator,
+    listenBrainzCoordinator: ref.watch(listenBrainzPlaybackCoordinatorProvider),
     youtubeMusic: ref.watch(youtubeMusicClientProvider),
   );
   return handler;
@@ -314,6 +377,8 @@ final currentTrackDetailsProvider = Provider((ref) {
         title: track?.title,
         artist: track?.artistName,
         album: track?.albumName,
+        artworkPath: track?.artworkPath,
+        artworkUrl: track?.artworkUrl,
         format: track?.format,
         bitrate: track?.bitrate,
         sampleRate: track?.sampleRate,
@@ -338,7 +403,9 @@ final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
   return LyricsRepositoryImpl(database: db);
 });
 
-final youtubeMusicLyricsLoaderProvider = Provider<YouTubeMusicLyricsLoader>((ref) {
+final youtubeMusicLyricsLoaderProvider = Provider<YouTubeMusicLyricsLoader>((
+  ref,
+) {
   final httpClient = http.Client();
   ref.onDispose(httpClient.close);
   return YouTubeMusicLyricsLoader(
@@ -348,17 +415,18 @@ final youtubeMusicLyricsLoaderProvider = Provider<YouTubeMusicLyricsLoader>((ref
   );
 });
 
-final youtubeMusicLyricsProvider = FutureProvider.autoDispose.family<void, Track>(
-  (ref, track) async {
-    final player = ref.read(playerStateProvider).value;
-    await ref.watch(youtubeMusicLyricsLoaderProvider).load(
-      track,
-      playbackDuration: player?.currentTrack?.id == track.id
-          ? player?.duration
-          : null,
-    );
-  },
-);
+final youtubeMusicLyricsProvider = FutureProvider.autoDispose
+    .family<void, Track>((ref, track) async {
+      final player = ref.read(playerStateProvider).value;
+      await ref
+          .watch(youtubeMusicLyricsLoaderProvider)
+          .load(
+            track,
+            playbackDuration: player?.currentTrack?.id == track.id
+                ? player?.duration
+                : null,
+          );
+    });
 
 final trackLyricsProvider = StreamProvider.autoDispose
     .family<TrackLyrics?, String>((ref, trackId) {

@@ -21,6 +21,10 @@ abstract final class AppRadii {
   );
 }
 
+abstract final class AppLayout {
+  static const double tabBarHeight = 50;
+}
+
 abstract final class AppSpacing {
   static const double xxs = 4.0;
   static const double xs = 8.0;

@@ -160,7 +160,7 @@ final class YouTubeMusicCatalog {
         );
     }
 
-    String getAccountName(YouTubeMusicSession session)
+    Map<String, String> getAccountProfile(YouTubeMusicSession session)
             throws IOException, ExtractionException {
         JsonObject response = request("account/account_menu", null, null, null, null, session);
         for (Object action : response.getArray("actions")) {
@@ -170,7 +170,13 @@ final class YouTubeMusicCatalog {
                 .getObject("activeAccountHeaderRenderer");
             String name = text(account.getObject("accountName")).trim();
             if (name.isEmpty()) name = text(account.getObject("channelHandle")).trim();
-            if (!name.isEmpty()) return name;
+            if (!name.isEmpty()) {
+                Map<String, String> profile = new HashMap<>();
+                profile.put("name", name);
+                String photoUrl = thumbnail(account.getObject("accountPhoto"));
+                if (photoUrl != null) profile.put("photoUrl", photoUrl);
+                return profile;
+            }
         }
         throw new YouTubeMusicSession.Rejected();
     }
@@ -203,12 +209,90 @@ final class YouTubeMusicCatalog {
             return getMixQueue(playlistId, continuation.substring(5), session);
         }
         try {
-            Map<String, Object> page = browsePage(browse(browseId, continuation, session));
+            JsonObject response = browse(browseId, continuation, session);
+            Map<String, Object> page = browsePage(response);
+            if (continuation == null && (browseId.startsWith("MPRE")
+                    || playlistId.startsWith("OLAK5uy_"))) {
+                page.put("albumHeader", albumHeader(response));
+            }
             if (!isMix || continuation != null || hasTracks(page)) return page;
         } catch (ContentNotAvailableException error) {
             if (!isMix || continuation != null) throw error;
         }
         return getMixQueue(playlistId, null, session);
+    }
+
+    private static Map<String, Object> albumHeader(JsonObject response) {
+        JsonObject header = response.getObject("header").getObject("musicDetailHeaderRenderer");
+        if (header.isEmpty()) {
+            JsonObject contents = response.getObject("contents");
+            for (String layout : List.of("twoColumnBrowseResultsRenderer",
+                    "singleColumnBrowseResultsRenderer")) {
+                for (Object value : contents.getObject(layout).getArray("tabs")) {
+                    if (!(value instanceof JsonObject tab)) continue;
+                    JsonArray sections = tab.getObject("tabRenderer").getObject("content")
+                        .getObject("sectionListRenderer").getArray("contents");
+                    for (Object entry : sections) {
+                        if (!(entry instanceof JsonObject section)) continue;
+                        header = section.getObject("musicResponsiveHeaderRenderer");
+                        if (!header.isEmpty()) break;
+                    }
+                    if (!header.isEmpty()) break;
+                }
+                if (!header.isEmpty()) break;
+            }
+        }
+        Map<String, Object> result = new HashMap<>();
+        JsonObject microformat = response.getObject("microformat");
+        for (String renderer : List.of("microformatDataRenderer", "musicMicroformatRenderer")) {
+            String canonical = microformat.getObject(renderer).getString("urlCanonical", "");
+            if (!canonical.isEmpty()) {
+                result.put("canonicalUrl", canonical);
+                break;
+            }
+        }
+        if (header.isEmpty()) return result;
+
+        result.put("title", text(header.getObject("title")));
+        JsonObject cover = header.getObject("thumbnail").getObject("croppedSquareThumbnailRenderer");
+        result.put("artworkUrl", thumbnail(cover.isEmpty()
+            ? header.getObject("thumbnail") : cover.getObject("thumbnail")));
+
+        JsonObject subtitle = header.getObject("subtitle");
+        JsonObject artistText = header.getObject("straplineTextOne");
+        for (JsonObject byline : List.of(artistText, subtitle)) {
+            for (Object value : byline.getArray("runs")) {
+                if (!(value instanceof JsonObject run)) continue;
+                JsonObject endpoint = run.getObject("navigationEndpoint").getObject("browseEndpoint");
+                String id = endpoint.getString("browseId", "");
+                if (!"artists".equals(collectionKind(endpoint, id))) continue;
+                String artist = run.getString("text", "").trim();
+                if (artist.isEmpty()) continue;
+                result.put("artist", artist);
+                result.put("artistId", id);
+                break;
+            }
+            if (result.containsKey("artist")) break;
+        }
+        if (!result.containsKey("artist")) result.put("artist", text(artistText));
+        for (String part : text(subtitle).split(" • ")) {
+            if (part.trim().matches("(?:18|19|20|21)[0-9]{2}")) {
+                result.put("year", Integer.parseInt(part.trim()));
+                break;
+            }
+        }
+        for (Object value : header.getArray("buttons")) {
+            if (!(value instanceof JsonObject button)) continue;
+            JsonObject navigation = button.getObject("musicPlayButtonRenderer")
+                .getObject("playNavigationEndpoint");
+            String id = navigation.getObject("watchPlaylistEndpoint").getString("playlistId", "");
+            if (id.isEmpty()) id = navigation.getObject("watchEndpoint").getString("playlistId", "");
+            if (id.startsWith("OLAK5uy_")) {
+                result.put("playlistId", id);
+                break;
+            }
+        }
+        return result;
     }
 
     private static boolean hasTracks(Map<String, Object> page) {
@@ -253,14 +337,7 @@ final class YouTubeMusicCatalog {
         Map<String, String> names = new HashMap<>();
         for (Object value : response.getArray("queueDatas")) {
             if (!(value instanceof JsonObject data)) continue;
-            JsonObject item = data.getObject("content");
-            List<JsonObject> renditions = new ArrayList<>();
-            renditions.add(playlistPanelVideo(item));
-            for (Object alternate : item.getObject("playlistPanelVideoWrapperRenderer")
-                    .getArray("counterpart")) {
-                if (!(alternate instanceof JsonObject counterpart)) continue;
-                renditions.add(playlistPanelVideo(counterpart.getObject("counterpartRenderer")));
-            }
+            List<JsonObject> renditions = queueRenditions(data.getObject("content"));
             // A wrapped queue item can link the video to its official audio counterpart.
             String linkedAlbum = null;
             for (JsonObject rendition : renditions) {
@@ -276,6 +353,53 @@ final class YouTubeMusicCatalog {
             }
         }
         return names;
+    }
+
+    Map<String, Object> getTrackCollections(String videoId) throws IOException, ExtractionException {
+        JsonObject response = request("music/get_queue", "videoIds", List.of(videoId), null, null, null);
+        Map<String, Map<String, Object>> collections = new HashMap<>();
+        for (Object value : response.getArray("queueDatas")) {
+            if (!(value instanceof JsonObject data)) continue;
+            List<JsonObject> renditions = queueRenditions(data.getObject("content"));
+            JsonObject exact = renditions.stream()
+                .filter(panel -> videoId.equals(panel.getString("videoId", "")))
+                .findFirst().orElse(null);
+            if (exact == null) continue;
+
+            addTrackCollections(exact, collections);
+            for (JsonObject panel : renditions) {
+                if (panel != exact) addTrackCollections(panel, collections);
+            }
+        }
+        return Collections.singletonMap("collections", List.copyOf(collections.values()));
+    }
+
+    private static List<JsonObject> queueRenditions(JsonObject item) {
+        List<JsonObject> renditions = new ArrayList<>();
+        renditions.add(playlistPanelVideo(item));
+        for (Object alternate : item.getObject("playlistPanelVideoWrapperRenderer")
+                .getArray("counterpart")) {
+            if (alternate instanceof JsonObject counterpart) {
+                renditions.add(playlistPanelVideo(counterpart.getObject("counterpartRenderer")));
+            }
+        }
+        return renditions;
+    }
+
+    private static void addTrackCollections(JsonObject panel,
+                                            Map<String, Map<String, Object>> collections) {
+        for (String byline : List.of("longBylineText", "shortBylineText")) {
+            for (Object value : panel.getObject(byline).getArray("runs")) {
+                if (!(value instanceof JsonObject run)) continue;
+                JsonObject endpoint = run.getObject("navigationEndpoint").getObject("browseEndpoint");
+                String id = endpoint.getString("browseId", "");
+                String kind = collectionKind(endpoint, id);
+                if (!kind.equals("albums") && !kind.equals("artists")) continue;
+                Map<String, Object> link = collection(kind, id, run.getString("text", ""), "",
+                    kind.equals("albums") ? thumbnail(panel.getObject("thumbnail")) : null);
+                if (link != null) collections.putIfAbsent(kind, link);
+            }
+        }
     }
 
     private static JsonObject playlistPanelVideo(JsonObject item) {
@@ -493,16 +617,7 @@ final class YouTubeMusicCatalog {
             endpoint = titleNavigation.getObject("browseEndpoint");
         }
         String id = endpoint.getString("browseId", "");
-        String pageType = endpoint.getObject("browseEndpointContextSupportedConfigs")
-            .getObject("browseEndpointContextMusicConfig").getString("pageType", "");
-        String kind = switch (pageType) {
-            case "MUSIC_PAGE_TYPE_ALBUM" -> "albums";
-            case "MUSIC_PAGE_TYPE_ARTIST", "MUSIC_PAGE_TYPE_USER_CHANNEL" -> "artists";
-            case "MUSIC_PAGE_TYPE_PLAYLIST" -> id.startsWith("MPRE") ? "albums" : "playlists";
-            default -> id.startsWith("MPRE") ? "albums"
-                : id.startsWith("UC") ? "artists"
-                : id.startsWith("VL") ? "playlists" : "";
-        };
+        String kind = collectionKind(endpoint, id);
         if (MIX_ID.matcher(id).matches()) {
             id = "VL" + id;
             kind = "playlists";
@@ -519,6 +634,19 @@ final class YouTubeMusicCatalog {
             : row.getObject("subtitle");
         return collection(kind, id, text(title), text(subtitle),
             thumbnail(row.getObject(responsive ? "thumbnail" : "thumbnailRenderer")));
+    }
+
+    private static String collectionKind(JsonObject endpoint, String id) {
+        String pageType = endpoint.getObject("browseEndpointContextSupportedConfigs")
+            .getObject("browseEndpointContextMusicConfig").getString("pageType", "");
+        return switch (pageType) {
+            case "MUSIC_PAGE_TYPE_ALBUM" -> "albums";
+            case "MUSIC_PAGE_TYPE_ARTIST", "MUSIC_PAGE_TYPE_USER_CHANNEL" -> "artists";
+            case "MUSIC_PAGE_TYPE_PLAYLIST" -> id.startsWith("MPRE") ? "albums" : "playlists";
+            default -> id.startsWith("MPRE") ? "albums"
+                : id.startsWith("UC") ? "artists"
+                : id.startsWith("VL") ? "playlists" : "";
+        };
     }
 
     private static String mixPlaylist(JsonObject navigation) {

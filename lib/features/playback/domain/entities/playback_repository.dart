@@ -6,7 +6,17 @@ abstract class PlaybackRepository {
   PlayerStateSnapshot get currentState;
   Stream<PlayerStateSnapshot> watchPlayerState();
 
-  Future<void> playTrack(Track track, {List<Track>? queue, int? queueIndex});
+  Future<void> playTrack(
+    Track track, {
+    List<Track>? queue,
+    int? queueIndex,
+    Duration initialPosition = Duration.zero,
+  });
+  Future<void> playCollection(
+    List<Track> tracks, {
+    required int startIndex,
+    required bool shuffle,
+  });
   Future<void> playAlbum(Album album, List<Track> tracks, {int startIndex = 0});
   Future<void> playPlaylist(
     Playlist playlist,

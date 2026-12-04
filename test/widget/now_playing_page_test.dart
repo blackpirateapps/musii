@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
+import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/widgets/audio_info_sheet.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
@@ -95,6 +97,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
           playerStateProvider.overrideWith(
             (ref) => Stream.value(
               const PlayerStateSnapshot(
@@ -121,10 +124,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Action Sheet items
-    expect(find.byType(CupertinoActionSheet), findsOneWidget);
+    expect(find.byType(TrackOverflowSheet), findsOneWidget);
     expect(find.text('Play Next'), findsOneWidget);
     expect(find.text('Add to Queue'), findsOneWidget);
-    expect(find.text('Add to Playlist...'), findsOneWidget);
+    expect(find.text('Add to Playlist'), findsOneWidget);
     expect(find.text('Favorite'), findsOneWidget);
     expect(find.text('Download for Offline'), findsOneWidget);
     expect(find.text('Lyrics'), findsOneWidget);
