@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show DefaultMaterialLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/settings/domain/entities/app_theme_mode.dart';
@@ -50,6 +51,7 @@ class _MusiiAppState extends ConsumerState<MusiiApp>
     return CupertinoApp.router(
       title: 'Musii',
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: const [DefaultMaterialLocalizations.delegate],
       theme: isDark ? AppTheme.darkTheme : AppTheme.lightTheme,
       routerConfig: appRouter,
     );
