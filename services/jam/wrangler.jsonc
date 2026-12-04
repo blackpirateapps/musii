@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "musii-jam",
+  "name": "musii",
   "main": "src/worker.ts",
   "compatibility_date": "2026-06-30",
   "workers_dev": true,

@@ -14,7 +14,7 @@ Musii Jam coordinates a host and a guest across Android and the browser. Each cl
    npm run deploy
    ```
 
-3. Copy the HTTPS origin Wrangler prints, which has the form `https://musii-jam.<your-subdomain>.workers.dev`. Open that origin to create a simulated room. Open its invite in an independently opened browser tab to join. The browser uses `/join#room=…&invite=…` for confirmation and `wss://` on the deployed origin.
+3. Copy the HTTPS origin Wrangler prints, which has the form `https://musii.<your-subdomain>.workers.dev`. Open that origin to create a simulated room. Open its invite in an independently opened browser tab to join. The browser uses `/join#room=…&invite=…` for confirmation and `wss://` on the deployed origin.
 4. In GitHub Actions, run **Build Musii Android APK** on the feature branch and supply that HTTPS origin in the **Optional HTTPS Jam Worker URL for this APK build** input. To use the same origin by default for future builds, set the Actions repository variable `MUSII_JAM_BASE_URL`. A build with an empty URL hides Jam. Download the APK for the device's ABI from `musii-release-apks`.
 
 Wrangler creates the `ROOMS` binding and SQLite migration on first deploy and uploads the Vite build as Workers Static Assets. The rate limiting bindings come from the same configuration. The host, guest, and invite credentials are generated on demand. Deployment credentials stay in Wrangler's local account session.
@@ -38,7 +38,7 @@ npx wrangler secret put ANDROID_CERT_SHA256
 For multiple valid signing certificates, supply a comma-separated list. `ANDROID_PACKAGE` defaults to `com.blackpirateapps.musii`. The Worker serves `/.well-known/assetlinks.json` over HTTPS, and the APK's manifest uses the hostname from its build-time Jam URL. Verify both values against the installed APK.
 
 ```sh
-curl -fsS https://musii-jam.<your-subdomain>.workers.dev/.well-known/assetlinks.json
+curl -fsS https://musii.<your-subdomain>.workers.dev/.well-known/assetlinks.json
 adb shell pm verify-app-links --re-verify com.blackpirateapps.musii
 adb shell pm get-app-links com.blackpirateapps.musii
 ```
