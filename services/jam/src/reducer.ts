@@ -1,6 +1,6 @@
 import {
   type Anchor, type Command, type Entry, type Role, type Snapshot, type Ack,
-  encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
+  changesTrack, encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
 type Invite = { hash: string; expires: number };
@@ -183,16 +183,22 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     if (sender.role !== 'host' && !room.guestControls) return 'HOST_ONLY';
     const change = room.trackChange;
     const version = cmd.expectedPlaybackRevision;
-    const rapidNext = cmd.action === 'next' && change && version !== undefined &&
+    const switching = changesTrack(cmd.action);
+    const rapidSwitch = switching && change && version !== undefined &&
       version >= change.firstRevision && version <= room.playbackRevision;
-    if (version !== room.playbackRevision && !rapidNext) return 'STALE_PLAYBACK';
-    if (change && cmd.action !== 'next' && change.senderId !== sender.memberId) return 'STALE_PLAYBACK';
+    if (version !== room.playbackRevision && !rapidSwitch) return 'STALE_PLAYBACK';
+    if (change && !switching && change.senderId !== sender.memberId) return 'STALE_PLAYBACK';
     const active = room.active;
     const current = room.currentTrack;
     const head = room.queue[0];
     const at = now + 750;
     const pos = active ? project(active, now) : 0;
     switch (cmd.action) {
+      case 'playTrack': {
+        const entry = { ...(cmd.data as Omit<Entry, 'entryId'>), entryId: id(9) };
+        changeTrack(room, sender, anchor(entry, 0, now, true), entry, now);
+        break;
+      }
       case 'next':
         if (head) {
           room.queue.shift();

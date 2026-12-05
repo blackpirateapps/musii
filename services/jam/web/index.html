@@ -33,10 +33,10 @@
         <div class="row" id="transport">
           <button id="play" class="primary">Play</button><button id="pause">Pause</button><button id="next">Next</button>
         </div>
-        <form id="seek-form" class="row">
-          <label>Position (seconds) <input id="seek" type="number" min="0" step="0.1" value="0"></label>
-          <button id="seek-button">Seek</button>
-        </form>
+        <div class="playback-progress">
+          <input id="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Playback position" disabled>
+          <div class="playback-times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+        </div>
         <label>Local player
           <select id="mode"><option value="simulated">Simulated player</option><option value="youtube">YouTube player</option></select>
         </label>
@@ -58,7 +58,7 @@
         <h3>Queue</h3><ol id="queue"></ol>
         <form id="enqueue-form">
           <label>Add a test track <select id="fixture"></select></label>
-          <button id="enqueue">Add to queue</button>
+          <div class="row"><button id="enqueue">Add to queue</button><button id="play-track" type="button">Play now</button></div>
         </form>
       </div>
     </div>

@@ -145,6 +145,9 @@ class YouTubeMusicRepository {
     }
   }
 
+  Future<int> resolveTrackDurationMs(String videoId) async =>
+      (await _client.getTrack(videoId)).durationMs;
+
   Future<void> saveTracks(
     List<Track> tracks, {
     bool preserveExisting = false,

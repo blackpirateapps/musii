@@ -14,6 +14,9 @@ const nameInput = element<HTMLInputElement>('name');
 const inviteInput = element<HTMLInputElement>('invite');
 const mode = element<HTMLSelectElement>('mode');
 const fixtureSelect = element<HTMLSelectElement>('fixture');
+const seekBar = element<HTMLInputElement>('seek');
+const elapsedTime = element('elapsed');
+const durationTime = element('duration');
 const status = element('status');
 const simulated = new SimulatedPlayer();
 const youtube = new IFramePlayer();
@@ -45,6 +48,7 @@ let connection = 'Offline';
 let pageMessage = '';
 let guestDiagnostic = '';
 let reportedEntry: string | undefined;
+let scrubbedEntry: string | undefined;
 
 const player = (): LocalPlayer => mode.value === 'youtube' ? youtube : simulated;
 const serverNow = () => clock.serverTime(performance.now());
@@ -314,6 +318,44 @@ function currentAnchor(now: number): Anchor | null | undefined {
   return snapshot?.pending && snapshot.pending.effectiveAtServerMs <= now ? snapshot.pending : snapshot?.active;
 }
 
+function playbackAnchor() {
+  const now = serverNow();
+  return now === undefined ? snapshot?.active : currentAnchor(now);
+}
+
+function formatPlaybackTime(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(whole / 60);
+  const remainder = String(whole % 60).padStart(2, '0');
+  return minutes < 60
+    ? minutes + ':' + remainder
+    : Math.floor(minutes / 60) + ':' + String(minutes % 60).padStart(2, '0') + ':' + remainder;
+}
+
+function renderSeekbar(preview = false) {
+  const active = playbackAnchor();
+  seekBar.disabled = !active || !connected() || !canControl();
+  const duration = active?.durationMs ?? 0;
+  if (!preview && scrubbedEntry === undefined) {
+    const now = serverNow();
+    const local = player();
+    const measured = active && active.transitionId === appliedTransition &&
+      (local.state === 'Playing' || local.state === 'Paused' || local.state === 'Cued')
+      ? local.position() : null;
+    const pending = snapshot?.pending;
+    const scheduledSeek = pending && active && pending.entryId === active.entryId &&
+      pending.positionSyncId !== active.positionSyncId ? pending.positionMs : null;
+    const position = scheduledSeek ?? measured ?? (active && now !== undefined ? project(active, now) : active?.positionMs ?? 0);
+    seekBar.max = String(Math.ceil(duration / 1000));
+    seekBar.value = String(Math.floor(Math.min(duration, position) / 1000));
+  }
+  const elapsed = formatPlaybackTime(Math.min(duration / 1000, seekBar.valueAsNumber));
+  const total = formatPlaybackTime(duration / 1000);
+  elapsedTime.textContent = elapsed;
+  durationTime.textContent = total;
+  seekBar.setAttribute('aria-valuetext', elapsed + ' of ' + total);
+}
+
 function applyTimeline(force = false) {
   clearTimeout(transitionTimer);
   const now = serverNow();
@@ -369,8 +411,8 @@ function render() {
   element('rotate-invite').hidden = !seatFree();
   element<HTMLButtonElement>('rotate-invite').disabled = !online;
   element<HTMLButtonElement>('copy-invite').disabled = !inviteUrl && !online;
-  for (const id of ['play', 'pause', 'next', 'seek-button']) element<HTMLButtonElement>(id).disabled = !canControl() || !online;
-  element<HTMLInputElement>('seek').disabled = !canControl() || !online;
+  for (const id of ['play', 'pause', 'next', 'play-track']) element<HTMLButtonElement>(id).disabled = !canControl() || !online;
+  renderSeekbar();
   element<HTMLButtonElement>('enqueue').disabled = !online;
   element<HTMLButtonElement>('leave').disabled = leaving;
   const asList = (values: string[]) => values.map((value) => Object.assign(document.createElement('li'), { textContent: value }));
@@ -503,15 +545,23 @@ element<HTMLInputElement>('guest-controls').onchange = (event) => {
   void updateRoom('settings', { guestControls: (event.target as HTMLInputElement).checked });
 };
 for (const action of ['play', 'pause', 'next'] as const) element(action).onclick = () => sendCommand(action);
-element('seek-form').onsubmit = (event) => {
-  event.preventDefault();
-  const position = element<HTMLInputElement>('seek').valueAsNumber;
-  if (Number.isFinite(position)) sendCommand('seek', { positionMs: Math.round(position * 1000) });
+seekBar.onpointerdown = () => { scrubbedEntry = playbackAnchor()?.entryId; };
+seekBar.oninput = () => renderSeekbar(true);
+seekBar.onchange = () => {
+  const active = playbackAnchor();
+  if (!active || (scrubbedEntry !== undefined && active.entryId !== scrubbedEntry)) return;
+  sendCommand('seek', { positionMs: Math.min(active.durationMs, seekBar.valueAsNumber * 1000) });
 };
+for (const event of ['pointerup', 'pointercancel']) {
+  window.addEventListener(event, () => {
+    if (scrubbedEntry !== undefined) setTimeout(() => { scrubbedEntry = undefined; }, 0);
+  });
+}
 element('enqueue-form').onsubmit = (event) => {
   event.preventDefault();
   sendCommand('enqueue', fixtures[Number(fixtureSelect.value)]);
 };
+element('play-track').onclick = () => sendCommand('playTrack', fixtures[Number(fixtureSelect.value)]);
 mode.onchange = () => {
   appPlayerStop();
   const real = mode.value === 'youtube';
@@ -549,6 +599,7 @@ element('copy-diagnostics').onclick = async () => {
   } catch { report('Could not copy diagnostics.'); }
 };
 
+setInterval(() => { if (membership) renderSeekbar(); }, 250);
 setInterval(() => {
   if (!membership) return;
   const { active, drift, duration, mismatch } = updateDiagnostics();

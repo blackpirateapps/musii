@@ -81,7 +81,7 @@ class JamInvite {
   }
 }
 
-enum JamAction { enqueue, play, pause, seek, next }
+enum JamAction { enqueue, playTrack, play, pause, seek, next }
 
 enum JamConnection { connecting, connected, reconnecting, offline }
 

@@ -41,7 +41,7 @@ export type Snapshot = {
   members: MemberView[];
 };
 export type Session = { roomId: string; memberId: string; credential: string; inviteUrl?: string; snapshot: Snapshot };
-export type Action = 'enqueue' | 'play' | 'pause' | 'seek' | 'next';
+export type Action = 'enqueue' | 'playTrack' | 'play' | 'pause' | 'seek' | 'next';
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
   data?: Track | { positionMs: number };
@@ -100,15 +100,18 @@ export function command(value: Record<string, unknown>): Command {
   const { commandId, action, expectedPlaybackRevision } = value;
   if (typeof commandId !== 'string' || !/^[\w-]{1,64}$/.test(commandId)) throw new RequestError('INVALID_COMMAND');
   if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
-  if (action !== 'play' && action !== 'pause' && action !== 'seek' && action !== 'next') {
+  if (action !== 'playTrack' && action !== 'play' && action !== 'pause' && action !== 'seek' && action !== 'next') {
     throw new RequestError('INVALID_COMMAND');
   }
   return {
     type: 'command', commandId, action,
     expectedPlaybackRevision: whole(expectedPlaybackRevision, 'INVALID_COMMAND'),
+    ...(action === 'playTrack' ? { data: track(value.data) } : {}),
     ...(action === 'seek' ? { data: { positionMs: whole(object(value.data).positionMs, 'INVALID_COMMAND') } } : {}),
   };
 }
+
+export const changesTrack = (action: Action) => action === 'next' || action === 'playTrack';
 
 export function project(anchor: Anchor, now: number): number {
   const elapsed = anchor.playing ? Math.max(0, now - anchor.effectiveAtServerMs) : 0;

@@ -598,7 +598,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     Duration initialPosition = Duration.zero,
   }) async {
     if (_jam case final jam?) {
-      jam.intent(JamAction.enqueue, track: track);
+      jam.intent(
+        jam.controlsPlayback ? JamAction.playTrack : JamAction.enqueue,
+        track: track,
+      );
       return;
     }
     if (queueItems != null) {

@@ -38,7 +38,7 @@ class _JamDelegate implements JamPlaybackDelegate {
   final actions = <JamAction>[];
 
   @override
-  bool get controlsPlayback => false;
+  bool controlsPlayback = false;
 
   @override
   bool locallySuspended = false;
@@ -547,6 +547,17 @@ void main() {
     final delegate = _JamDelegate();
     await handler.beginJam(delegate);
     expect(handler.currentSnapshot.currentTrack, isNull);
+    await handler.loadAndPlayTrack(jamTrack);
+    delegate.controlsPlayback = true;
+    handler.playLast(jamTrack);
+    await handler.loadAndPlayTrack(jamTrack);
+    expect(delegate.actions, [
+      JamAction.enqueue,
+      JamAction.enqueue,
+      JamAction.playTrack,
+    ]);
+    delegate.actions.clear();
+    delegate.controlsPlayback = false;
     var firstCurrent = true;
     final old = handler.prepareJamTrack(
       delegate,

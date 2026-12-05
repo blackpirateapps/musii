@@ -287,7 +287,8 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
 
   Widget _menu() {
     final youtube = _track.youtubeVideoId != null;
-    final inJam = ref.watch(jamControlsProvider).value?.joined == true;
+    final jam = ref.watch(jamControlsProvider).value;
+    final inJam = jam?.joined == true;
     final inAlbum = widget.trackContext == TrackActionContext.album;
     final inArtist = widget.trackContext == TrackActionContext.artist;
     final downloaded = _track.isPinnedOffline && _track.isCached;
@@ -342,9 +343,9 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
               }
             },
           ),
-        if (!_nowPlaying && !inJam)
+        if (!_nowPlaying && (!inJam || (youtube && jam?.transport == true)))
           _SheetRow(
-            title: _inQueue ? 'Play Now' : 'Play',
+            title: _inQueue || inJam ? 'Play Now' : 'Play',
             leading: const Icon(CupertinoIcons.play, size: 22),
             onPressed: _play,
           ),

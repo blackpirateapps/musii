@@ -113,7 +113,8 @@ void main() {
               } else {
                 received.add(data);
                 if (!enqueue.isCompleted) enqueue.complete();
-                if (data['action'] == 'next' && !sharedTransport.isCompleted) {
+                if (data['action'] == 'playTrack' &&
+                    !sharedTransport.isCompleted) {
                   sharedTransport.complete();
                 }
               }
@@ -133,12 +134,24 @@ void main() {
 
       final store = InMemoryCredentialStore();
       final audio = _Audio();
+      final catalog = _Catalog();
+      const selection = Track(
+        id: 'youtube_djV11Xbc914',
+        sourceId: 'source_youtube_music',
+        youtubeVideoId: 'djV11Xbc914',
+        durationMs: 0,
+        title: 'Take On Me',
+        normalizedTitle: 'take on me',
+      );
+      when(
+        () => catalog.resolveTrackDurationMs('djV11Xbc914'),
+      ).thenAnswer((_) async => 228000);
       when(() => audio.currentSnapshot).thenReturn(const PlayerStateSnapshot());
       final jam = JamController(
         transport: JamTransport(origin),
         storage: store,
         audio: audio,
-        catalog: _Catalog(),
+        catalog: catalog,
       );
       addTearDown(jam.dispose);
       when(() => audio.beginJam(jam)).thenAnswer((_) async {});
@@ -159,19 +172,11 @@ void main() {
       expect(jam.controlsPlayback, isFalse);
       jam.intent(JamAction.seek, position: const Duration(seconds: 10));
       jam.intent(JamAction.next);
-      jam.intent(
-        JamAction.enqueue,
-        track: const Track(
-          id: 'youtube_djV11Xbc914',
-          sourceId: 'source_youtube_music',
-          youtubeVideoId: 'djV11Xbc914',
-          durationMs: 228000,
-          title: 'Take On Me',
-          normalizedTitle: 'take on me',
-        ),
-      );
+      jam.intent(JamAction.playTrack, track: selection);
+      jam.intent(JamAction.enqueue, track: selection);
       await enqueue.future.timeout(const Duration(seconds: 3));
       expect(received.map((message) => message['action']), ['enqueue']);
+      expect(received.first['data']['durationMs'], 228000);
       snapshot['guestControls'] = true;
       snapshot['revision'] = 2;
       socket!.add(jsonEncode(snapshot));
@@ -183,11 +188,14 @@ void main() {
       jam.intent(JamAction.pause);
       jam.intent(JamAction.seek, position: const Duration(seconds: 10));
       jam.intent(JamAction.next);
+      jam.intent(JamAction.playTrack, track: selection);
       await sharedTransport.future.timeout(const Duration(seconds: 3));
       expect(
         received.map((message) => message['action']),
-        ['enqueue', 'play', 'pause', 'seek', 'next'],
+        ['enqueue', 'play', 'pause', 'seek', 'next', 'playTrack'],
       );
+      expect(received.last['data'], received.first['data']);
+      expect(received.last['expectedPlaybackRevision'], 0);
       expect(await store.read('musii.jam.membership.v1'), contains(credential));
       unawaited(socket!.close());
       for (var i = 0; i < 150 && ticketCount < 2; i++) {

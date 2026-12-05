@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  type Ack, type ServerMessage, RequestError, command, digest, displayName, encoder, graceMs, id, idleMs,
+  type Ack, type ServerMessage, RequestError, changesTrack, command, digest, displayName, encoder, graceMs, id, idleMs,
   maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
@@ -386,8 +386,8 @@ export class JamRoom extends DurableObject<Env> {
       let allowed = false;
       try {
         const parsed = command(data);
-        // Skips are coalesced for listeners. Keep the initiator responsive even in a long burst.
-        allowed = parsed.action === 'next' && (sender.role === 'host' || state.guestControls === true) ||
+        // Track changes are coalesced for listeners even in a long burst.
+        allowed = changesTrack(parsed.action) && (sender.role === 'host' || state.guestControls === true) ||
           takeRateSlot(sender.commandUse, now, 60);
         if (!allowed) throw new RequestError('RATE_LIMITED', 429);
         ack = commandOutcome(state, sender, parsed, now);

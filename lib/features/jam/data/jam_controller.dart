@@ -55,6 +55,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   bool _disposed = false;
   String? _followingEntry;
   int _followOperation = 0;
+  int _trackSelection = 0;
   bool _resync = false;
   bool _localStop = false;
   bool _ready = false;
@@ -397,22 +398,60 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   }
 
   @override
-  void intent(JamAction action, {Duration? position, Track? track}) {
+  void intent(JamAction action, {Duration? position, Track? track}) =>
+      unawaited(_submitIntent(action, position: position, track: track));
+
+  Future<void> _submitIntent(
+    JamAction action, {
+    Duration? position,
+    Track? track,
+  }) async {
     if (action == JamAction.play && _localStop) {
       resumeLocally();
       return;
     }
-    final room = _snapshot;
-    if (room == null || _connection != JamConnection.connected || _leaving) {
+    if (_snapshot == null ||
+        _connection != JamConnection.connected ||
+        _leaving) {
       _report('Reconnecting to the Jam.');
       return;
     }
-    if (action != JamAction.enqueue && !controlsPlayback) return;
-    final payload = JamEntry.trackPayload(track);
-    if (action == JamAction.enqueue && payload == null) {
-      _report('Choose a YouTube Music track with a known duration.');
+    final enqueue = action == JamAction.enqueue;
+    if (!enqueue && !controlsPlayback) return;
+
+    final selectsTrack = action == JamAction.playTrack;
+    if (selectsTrack || action == JamAction.next) _trackSelection++;
+    JamJson? payload;
+    if (enqueue || selectsTrack) {
+      payload = JamEntry.trackPayload(track);
+      if (track?.youtubeVideoId case final videoId?
+          when payload == null && track?.durationMs == 0) {
+        final session = _session;
+        final selection = _trackSelection;
+        try {
+          final duration = await _catalog.resolveTrackDurationMs(videoId);
+          payload = JamEntry.trackPayload(track, durationMs: duration);
+        } catch (_) {
+          // Some catalog entries are unavailable when their details are loaded.
+        }
+        if (_disposed ||
+            session != _session ||
+            _leaving ||
+            (selectsTrack && selection != _trackSelection)) {
+          return;
+        }
+      }
+      if (payload == null) {
+        _report('Choose a YouTube Music track with a known duration.');
+        return;
+      }
+    }
+    final room = _snapshot;
+    if (room == null || _connection != JamConnection.connected) {
+      _report('Reconnecting to the Jam.');
       return;
     }
+    if (!enqueue && !controlsPlayback) return;
     if (_commands.length >= 32) {
       _report('Waiting for the room to confirm earlier commands.');
       return;
@@ -422,11 +461,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       'type': 'command',
       'commandId': id,
       'action': action.name,
-      if (action != JamAction.enqueue)
-        'expectedPlaybackRevision': room.playbackRevision,
-      if (action == JamAction.enqueue) 'data': payload,
-      if (action == JamAction.seek)
-        'data': {'positionMs': position?.inMilliseconds ?? 0},
+      if (!enqueue) 'expectedPlaybackRevision': room.playbackRevision,
+      'data': ?(action == JamAction.seek
+          ? {'positionMs': position?.inMilliseconds ?? 0}
+          : payload),
     };
     _commands[id] = (payload: command, time: _now, lastAttempt: _now);
     _send(command);

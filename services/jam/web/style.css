@@ -21,7 +21,11 @@ button.primary { color: #211734; background: #cebaff; border-color: #cebaff; fon
 :focus-visible { outline: 2px solid #d3bbff; outline-offset: 3px; }
 ul, ol { padding-left: 1.5rem; min-height: 1rem; }
 li { margin: .35rem 0; overflow-wrap: anywhere; }
-#seek, #load-delay { width: 8rem; }
+#load-delay { width: 8rem; }
+.playback-progress { margin: .75rem 0; }
+#seek { display: block; width: 100%; padding: 0; border: 0; background: transparent; accent-color: #cebaff; }
+#seek:disabled { opacity: .65; }
+.playback-times { display: flex; justify-content: space-between; color: #d1cadd; font-variant-numeric: tabular-nums; }
 #player-status, #pending { color: #d1cadd; margin: .75rem 0; }
 #embed { margin: .75rem 0; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; }
 #embed iframe { display: block; border: 0; }

@@ -151,6 +151,10 @@ test('five seats, guest invitations and shared playback, and host-only moderatio
   const peer = await attach(mf, host);
   const actor = await attach(mf, guest);
   const removed = await attach(mf, secondGuest);
+  const playTrack = { type: 'command', action: 'playTrack', expectedPlaybackRevision: 1, data: fixtures[2] };
+  actor.send({ ...playTrack, commandId: 'play-denied' });
+  const denied = await actor.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'play-denied');
+  assert.equal(denied.code, 'HOST_ONLY');
   assert.equal((await post(mf, room + '/settings', { guestControls: true }, host)).status, 200);
   await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.guestControls === true);
   for (const [index, fixture] of fixtures.slice(1, 3).entries()) {
@@ -159,9 +163,12 @@ test('five seats, guest invitations and shared playback, and host-only moderatio
   await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.queue.length === 2);
   actor.send({ type: 'command', commandId: 'next-1', action: 'next', expectedPlaybackRevision: 1 });
   const first = await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[1].videoId);
-  actor.send({ type: 'command', commandId: 'next-2', action: 'next', expectedPlaybackRevision: 1 });
+  actor.send({ ...playTrack, commandId: 'play-now' });
   await actor.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[2].videoId);
-  await peer.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[2].videoId);
+  const final = await peer.until((msg): msg is Snapshot => snapshot(msg) && msg.active?.videoId === fixtures[2].videoId);
+  assert.equal(final.active?.playing, true);
+  assert.equal(final.queue.length, 1);
+  assert.notEqual(final.queue[0].entryId, final.currentTrack?.entryId);
   assert.ok(!peer.messages.filter(snapshot).some((msg) => msg.active?.transitionId === first.active?.transitionId));
   assert.equal((await post(mf, room + '/remove', { memberId: secondGuest.memberId }, host)).status, 200);
   const ended = await removed.until((msg) => msg.type === 'room_ended');
