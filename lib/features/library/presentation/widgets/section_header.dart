@@ -5,6 +5,7 @@ import '../../../../core/constants/app_constants.dart';
 class SectionHeader extends StatelessWidget {
   final String title;
   final VoidCallback? onSeeAll;
+  final String actionLabel;
   final bool showTitleChevron;
   final VoidCallback? onTitleTap;
 
@@ -12,6 +13,7 @@ class SectionHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.onSeeAll,
+    this.actionLabel = 'See All',
     this.showTitleChevron = false,
     this.onTitleTap,
   });
@@ -74,7 +76,7 @@ class SectionHeader extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'See All',
+                    actionLabel,
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,

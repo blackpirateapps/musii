@@ -429,15 +429,12 @@ void main() {
     },
   );
 
-  testWidgets('Library opens global Search with the Library scope selected', (
-    tester,
-  ) async {
+  testWidgets('Library opens the unified Search tab', (tester) async {
     await mount(tester, location: '/search');
-    await _tap(tester, find.text('YouTube Music'));
     await _tap(tester, _tab('Library'));
-    await _tap(tester, find.bySemanticsLabel('Search Library'));
+    await _tap(tester, find.bySemanticsLabel('Search Music'));
     expect(find.byType(SearchPage), findsOneWidget);
-    expect(find.text('Songs, Albums, Artists, Playlists'), findsOneWidget);
+    expect(find.byType(CupertinoSearchTextField), findsOneWidget);
   });
 
   testWidgets(

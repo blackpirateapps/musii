@@ -206,7 +206,10 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
     return CupertinoPageScaffold(
       child: CustomMultiChildLayout(
         delegate: _DockLayout(
-          reserveDock: widget.navigationShell.currentIndex == 1,
+          reserveDock: switch (widget.navigationShell.currentIndex) {
+            1 || 2 => true,
+            _ => false,
+          },
         ),
         children: [
           LayoutId(id: _ShellSlot.content, child: widget.navigationShell),
@@ -282,7 +285,7 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
 
 enum _ShellSlot { content, dock }
 
-// Library pages scroll in the space left by the measured dock. Other branches
+// Library and Search scroll in the space left by the measured dock. Other branches
 // manage their own scroll padding under the existing overlay.
 class _DockLayout extends MultiChildLayoutDelegate {
   _DockLayout({required this.reserveDock});

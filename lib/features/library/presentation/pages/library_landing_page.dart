@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
-import '../../../search/presentation/pages/search_page.dart';
 import '../../../youtube_music/domain/youtube_music_account.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../domain/entities/music_entities.dart';
@@ -111,13 +110,9 @@ class _LibraryLandingPageState extends ConsumerState<LibraryLandingPage> {
                     CupertinoButton(
                       padding: EdgeInsets.zero,
                       minimumSize: const Size.square(48),
-                      onPressed: () {
-                        ref.read(searchYouTubeSelectedProvider.notifier).state =
-                            false;
-                        context.go('/search');
-                      },
+                      onPressed: () => context.go('/search'),
                       child: Semantics(
-                        label: 'Search Library',
+                        label: 'Search Music',
                         excludeSemantics: true,
                         child: Container(
                           width: 38,

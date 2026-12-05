@@ -544,7 +544,9 @@ final searchQueryStateProvider = NotifierProvider<SearchQueryNotifier, String>(
   SearchQueryNotifier.new,
 );
 
-final searchResultsProvider = FutureProvider<SearchResults>((ref) async {
+final searchResultsProvider = FutureProvider.autoDispose<SearchResults>((
+  ref,
+) async {
   final query = ref.watch(searchQueryStateProvider);
   final repo = ref.watch(searchRepositoryProvider);
   if (query.trim().isEmpty) return const SearchResults();
