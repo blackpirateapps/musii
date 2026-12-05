@@ -101,6 +101,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     final track = ref.watch(currentTrackDetailsProvider).track;
     final jam = ref.watch(jamControlsProvider).value;
     final inJam = jam?.joined == true;
+    final emptyJam = inJam && track == null;
     final locallySuspended = jam?.suspended ?? false;
     final sharedControls = !inJam || jam!.transport;
     final isPlaying = ref.watch(
@@ -162,21 +163,23 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                 ),
               ),
               Positioned.fill(
-                child: ArtworkBackdrop(
-                  artworkPath: track?.artworkPath,
-                  artworkUrl: track?.artworkUrl,
-                  overlay: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0x40000000),
-                        Color(0x99000000),
-                        Color(0xB3000000),
-                      ],
-                    ),
-                  ),
-                ),
+                child: emptyJam
+                    ? const _EmptyJamBackdrop()
+                    : ArtworkBackdrop(
+                        artworkPath: track?.artworkPath,
+                        artworkUrl: track?.artworkUrl,
+                        overlay: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x40000000),
+                              Color(0x99000000),
+                              Color(0xB3000000),
+                            ],
+                          ),
+                        ),
+                      ),
               ),
 
               // 2. Main Content
@@ -194,9 +197,11 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                           children: [
                             // Top Bar: Down Chevron on Left, "Now Playing" Title Centered, Queue Button on Right
                             Padding(
-                              padding: const EdgeInsets.symmetric(
+                              padding: EdgeInsets.symmetric(
                                 horizontal: AppSpacing.sm,
-                                vertical: AppSpacing.xs,
+                                vertical: inJam
+                                    ? AppSpacing.xxs
+                                    : AppSpacing.xs,
                               ),
                               child: Row(
                                 mainAxisAlignment:
@@ -218,14 +223,14 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                   ),
 
                                   // Center: "Now Playing" Title
-                                  const Expanded(
+                                  Expanded(
                                     child: Text(
                                       'Now Playing',
                                       textAlign: TextAlign.center,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 17,
+                                        fontSize: inJam ? 16 : 17,
                                         fontWeight: FontWeight.w600,
                                         letterSpacing: -0.4,
                                         color: CupertinoColors.white,
@@ -239,7 +244,14 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                     minSize: 44,
                                     onPressed: () => showQueueSheet(context),
                                     child: inJam
-                                        ? const Text('Jam')
+                                        ? const Text(
+                                            'Jam',
+                                            style: TextStyle(
+                                              color: Color(0xFFFF467D),
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          )
                                         : const Icon(
                                             CupertinoIcons.text_badge_plus,
                                             semanticLabel: 'Show queue',
@@ -282,6 +294,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                 child: Hero(
                                   tag: 'current_artwork_${track?.id ?? 'none'}',
                                   child: Container(
+                                    transform: emptyJam
+                                        ? Matrix4.translationValues(
+                                            0,
+                                            -artworkSize * .06,
+                                            0,
+                                          )
+                                        : null,
                                     decoration: BoxDecoration(
                                       borderRadius: BorderRadius.circular(22),
                                       boxShadow: [
@@ -293,14 +312,16 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                         ),
                                       ],
                                     ),
-                                    child: AlbumArtwork(
-                                      artworkPath: track?.artworkPath,
-                                      artworkUrl: track?.artworkUrl,
-                                      title: track?.title,
-                                      artist: track?.artistName,
-                                      size: artworkSize,
-                                      borderRadius: 22,
-                                    ),
+                                    child: emptyJam
+                                        ? _EmptyJamArtwork(size: artworkSize)
+                                        : AlbumArtwork(
+                                            artworkPath: track?.artworkPath,
+                                            artworkUrl: track?.artworkUrl,
+                                            title: track?.title,
+                                            artist: track?.artistName,
+                                            size: artworkSize,
+                                            borderRadius: 22,
+                                          ),
                                   ),
                                 ),
                               ),
@@ -836,6 +857,56 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyJamBackdrop extends StatelessWidget {
+  const _EmptyJamBackdrop();
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(.4, -.59),
+          radius: .56,
+          colors: [Color(0xFF2E1C0D), Color(0xFF0C0709)],
+        ),
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(-.62, -.66),
+            radius: .45,
+            colors: [Color(0xC932171C), Color(0x0032171C)],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyJamArtwork extends StatelessWidget {
+  const _EmptyJamArtwork({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: const BorderRadius.all(Radius.circular(22)),
+        border: Border.all(color: const Color(0x33CB8944)),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment(1, -.3),
+          colors: [Color(0xFF943F29), Color(0xFF8A531E), Color(0xFF4E320D)],
+          stops: [0, .57, 1],
         ),
       ),
     );

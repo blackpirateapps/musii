@@ -65,6 +65,13 @@ void main() {
       final received = <JamJson>[];
       final enqueue = Completer<void>();
       final sharedTransport = Completer<void>();
+      final closingSockets = <WebSocket>{};
+
+      Future<void> disconnect(WebSocket connection) async {
+        closingSockets.add(connection);
+        await connection.close();
+      }
+
       server.listen((request) async {
         final path = request.uri.path;
         switch (path.split('/').last) {
@@ -94,10 +101,15 @@ void main() {
                 return jamProtocol;
               },
             );
-            addTearDown(() => connection.close());
+            addTearDown(() => disconnect(connection));
             socket = connection;
             connection.add(jsonEncode(snapshot));
             connection.listen((message) {
+              // Clock probes can arrive after close starts on the old socket.
+              if (closingSockets.contains(connection) ||
+                  connection.readyState != WebSocket.open) {
+                return;
+              }
               final data = jsonDecode(message as String) as JamJson;
               if (data['type'] == 'clock_ping') {
                 final now = DateTime.now().millisecondsSinceEpoch;
@@ -197,7 +209,7 @@ void main() {
       expect(received.last['data'], received.first['data']);
       expect(received.last['expectedPlaybackRevision'], 0);
       expect(await store.read('musii.jam.membership.v1'), contains(credential));
-      unawaited(socket!.close());
+      unawaited(disconnect(socket!));
       for (var i = 0; i < 150 && ticketCount < 2; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
