@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import type { Session } from '../src/protocol';
+import type { ServerMessage, Session } from '../src/protocol';
 
 async function create(page: Page): Promise<string> {
   await page.goto('/');
@@ -198,4 +198,30 @@ test('YouTube startup can retry, then report autoplay blocking and embed errors'
   await expect(page.locator('#player-status')).toContainText('Local video unavailable');
   page.once('dialog', (dialog) => dialog.accept());
   await action(page, 'Leave').click();
+});
+
+test('elapsed time follows playback until the scheduled pause at the end of a track', async ({ page }) => {
+  const endScheduled = new Promise<void>((resolve) => {
+    page.on('websocket', (socket) => socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      const message = JSON.parse(payload) as ServerMessage;
+      if (message.type === 'room_snapshot' && message.active?.playing && message.pending?.playing === false) {
+        resolve();
+      }
+    }));
+  });
+  await create(page);
+  await action(page, 'Play now').click();
+  const seekbar = page.getByRole('slider', { name: 'Playback position' });
+  await expect(seekbar).toBeEnabled();
+  await seekbar.evaluate((input: HTMLInputElement) => {
+    input.value = '269';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await endScheduled;
+  await expect(page.locator('#pending')).toBeVisible();
+  await expect(page.locator('#elapsed')).not.toHaveText('4:33');
+  await expect(page.locator('#elapsed')).toHaveText('4:33');
+  await expect(page.locator('#player-status')).toHaveText('Paused');
 });

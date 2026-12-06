@@ -364,6 +364,7 @@ function renderSeekbar(preview = false) {
       ? local.position() : null;
     const pending = snapshot?.pending;
     const scheduledSeek = pending && active && pending.entryId === active.entryId &&
+      pending.playing === active.playing &&
       pending.positionSyncId !== active.positionSyncId ? pending.positionMs : null;
     const position = scheduledSeek ?? measured ?? (active && now !== undefined ? project(active, now) : active?.positionMs ?? 0);
     seekBar.max = String(Math.ceil(duration / 1000));

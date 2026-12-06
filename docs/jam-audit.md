@@ -80,6 +80,8 @@ The README states that each member can send 60 commands per minute. In an isolat
 
 ### JAM-09 · Low · Browser elapsed time jumps to the end while the last track is still playing
 
+**Fixed.** The seekbar previews an explicit seek and keeps advancing during a scheduled end pause. The browser regression checks the elapsed time both before and after the pause takes effect.
+
 Play the default “Invincible” fixture in a local browser room, leave the queue empty, and seek to 4:29. The browser then shows 4:33 of 4:33 while the simulated player remains in Playing state. In the recorded run, the slider reached the end 1,432 ms before the scheduled pause. The Worker preannounces the natural pause at track end. The seekbar treats its new position-sync ID as a pending user seek. The elapsed time should keep following the clock until the natural pause takes effect.
 
 [Worker natural pause scheduling](../services/jam/src/reducer.ts#L92-L107) · [Browser pending position display](../services/jam/web/main.ts#L335-L355)
