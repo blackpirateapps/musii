@@ -124,8 +124,9 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
   await expect(third.getByRole('status')).toHaveText('The host ended the room.');
 });
 
-test('fake YouTube adapter reports autoplay blocking, catches up and reports embed errors', async ({ page }) => {
-  await page.route('https://www.youtube.com/iframe_api', (route) => route.fulfill({
+test('YouTube startup can retry, then report autoplay blocking and embed errors', async ({ page }) => {
+  let scriptRequests = 0;
+  await page.route('https://www.youtube.com/iframe_api', (route) => ++scriptRequests === 1 ? route.abort() : route.fulfill({
     contentType: 'application/javascript',
     body: `
       window.YT = { Player: class {
@@ -147,7 +148,13 @@ test('fake YouTube adapter reports autoplay blocking, catches up and reports emb
     `,
   }));
   await create(page);
-  await page.getByLabel('Local player').selectOption('youtube');
+  const mode = page.getByLabel('Local player');
+  await mode.selectOption('youtube');
+  await expect(page.locator('#player-status')).toContainText('Could not load the YouTube player');
+  await mode.selectOption('simulated');
+  await mode.selectOption('youtube');
+  await expect(page.locator('#player-status')).toHaveText('Ready');
+  expect(scriptRequests).toBe(2);
   await action(page, 'Add to queue').click();
   await expect(page.locator('#queue li')).toHaveCount(1);
   await action(page, 'Play').click();

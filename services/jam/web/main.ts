@@ -585,7 +585,7 @@ mode.onchange = () => {
   element('simulation').hidden = real;
   if (real && !youtubeAttached) {
     youtubeAttached = true;
-    attachYouTube(youtube);
+    attachYouTube(youtube, () => { youtubeAttached = false; });
   }
   applyTimeline(true);
 };

@@ -109,6 +109,10 @@ export class IFramePlayer implements LocalPlayer {
     this.state = 'Local video unavailable (YouTube ' + code + ')';
   }
 
+  scriptFailed() {
+    this.state = 'Could not load the YouTube player. Switch to Simulated player and back to retry.';
+  }
+
   enable() {
     this.blocked = false;
     if (this.anchor && this.readTime) this.follow(this.anchor, this.readTime, true);
@@ -171,10 +175,13 @@ type IFrameApi = {
   }) => YouTubePlayer;
 };
 
-export function attachYouTube(adapter: IFramePlayer) {
+export function attachYouTube(adapter: IFramePlayer, onScriptFailure: () => void) {
   const page = window as Window & { YT?: IFrameApi; onYouTubeIframeAPIReady?: () => void };
-  page.onYouTubeIframeAPIReady = () => {
-    if (!page.YT) return;
+  let script: HTMLScriptElement | undefined;
+  const attach = () => {
+    if (!page.YT?.Player) return;
+    delete page.onYouTubeIframeAPIReady;
+    if (script) script.onerror = null;
     new page.YT.Player('youtube-player', {
       height: '100%', width: '100%',
       playerVars: { origin: location.origin, playsinline: 1 },
@@ -186,11 +193,18 @@ export function attachYouTube(adapter: IFramePlayer) {
       },
     });
   };
-  if (page.YT?.Player) page.onYouTubeIframeAPIReady();
+  if (page.YT?.Player) attach();
   else {
-    const script = document.createElement('script');
-    script.src = 'https://www.youtube.com/iframe_api';
-    script.onerror = () => adapter.error(0);
-    document.head.append(script);
+    page.onYouTubeIframeAPIReady = attach;
+    const loader = document.createElement('script');
+    script = loader;
+    loader.src = 'https://www.youtube.com/iframe_api';
+    loader.onerror = () => {
+      loader.remove();
+      delete page.onYouTubeIframeAPIReady;
+      adapter.scriptFailed();
+      onScriptFailure();
+    };
+    document.head.append(loader);
   }
 }

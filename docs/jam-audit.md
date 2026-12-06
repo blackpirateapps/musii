@@ -48,6 +48,8 @@ Connect a browser host and guest. On the host tab, copy an invite, then click **
 
 ### JAM-05 · Medium · Browser YouTube player cannot retry a failed API script load
 
+**Fixed.** A failed script load clears the attachment attempt and tells the user how to retry. The browser regression aborts the first request, switches modes, and exercises playback with the second load.
+
 In a local Chromium room, fail the first request for `https://www.youtube.com/iframe_api` using Playwright. Select **YouTube player** and observe the YouTube 0 error. Switch to **Simulated player**, switch back, then start a fixture. The player remains on “Loading YouTube player” and Chromium records one script request across the attempts. The mode selector marks YouTube as attached before the load succeeds. Changing modes resets the displayed player state but cannot initiate another load. The player needs a retry path after a transient startup failure.
 
 [Mode selector](../services/jam/web/main.ts#L565-L575) · [API script failure callback](../services/jam/web/player.ts#L174-L194)
