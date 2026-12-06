@@ -65,6 +65,7 @@ void main() {
       final received = <JamJson>[];
       final enqueue = Completer<void>();
       final sharedTransport = Completer<void>();
+      final moveReceived = Completer<void>();
       final closingSockets = <WebSocket>{};
 
       Future<void> disconnect(WebSocket connection) async {
@@ -129,6 +130,17 @@ void main() {
                     !sharedTransport.isCompleted) {
                   sharedTransport.complete();
                 }
+                if (data['action'] == 'moveEntry') {
+                  if (!moveReceived.isCompleted) moveReceived.complete();
+                } else {
+                  connection.add(
+                    jsonEncode({
+                      'type': 'command_ack',
+                      'commandId': data['commandId'],
+                      'accepted': true,
+                    }),
+                  );
+                }
               }
             });
             return;
@@ -155,9 +167,8 @@ void main() {
         title: 'Take On Me',
         normalizedTitle: 'take on me',
       );
-      when(
-        () => catalog.resolveTrackDurationMs('djV11Xbc914'),
-      ).thenAnswer((_) async => 228000);
+      when(() => catalog.resolveTrackDurationMs('djV11Xbc914'))
+          .thenAnswer((_) async => 228000);
       when(() => audio.currentSnapshot).thenReturn(const PlayerStateSnapshot());
       final jam = JamController(
         transport: JamTransport(origin),
@@ -182,6 +193,13 @@ void main() {
       await connected();
       expect(jam.host, isFalse);
       expect(jam.controlsPlayback, isFalse);
+      expect(
+        await jam.roomCommand(
+          JamAction.removeEntry,
+          data: {'entryId': 'queued'},
+        ),
+        'HOST_ONLY',
+      );
       jam.intent(JamAction.seek, position: const Duration(seconds: 10));
       jam.intent(JamAction.next);
       jam.intent(JamAction.playTrack, track: selection);
@@ -202,19 +220,45 @@ void main() {
       jam.intent(JamAction.next);
       jam.intent(JamAction.playTrack, track: selection);
       await sharedTransport.future.timeout(const Duration(seconds: 3));
-      expect(
-        received.map((message) => message['action']),
-        ['enqueue', 'play', 'pause', 'seek', 'next', 'playTrack'],
-      );
+      expect(received.map((message) => message['action']), [
+        'enqueue',
+        'play',
+        'pause',
+        'seek',
+        'next',
+        'playTrack',
+      ]);
       expect(received.last['data'], received.first['data']);
       expect(received.last['expectedPlaybackRevision'], 0);
       expect(await store.read('musii.jam.membership.v1'), contains(credential));
+      expect(
+        await jam.roomCommand(JamAction.playNext, data: {'entryId': 'queued'}),
+        isNull,
+      );
+      expect(received.last['action'], 'playNext');
+      expect(received.last['data'], {'entryId': 'queued'});
+      expect(received.last, isNot(contains('expectedPlaybackRevision')));
+      final move = jam.roomCommand(
+        JamAction.moveEntry,
+        data: {
+          'entryId': 'queued',
+          'neighborId': 'neighbor',
+          'placement': 'before',
+        },
+      );
+      await moveReceived.future.timeout(const Duration(seconds: 3));
+      expect(await jam.roomCommand(JamAction.previous), 'COMMAND_PENDING');
       unawaited(disconnect(socket!));
+      expect(await move, 'RECONNECTING');
       for (var i = 0; i < 150 && ticketCount < 2; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
       await connected();
       expect(ticketCount, 2);
+      expect(
+        received.where((message) => message['action'] == 'moveEntry'),
+        hasLength(1),
+      );
       expect(await jam.leave(), isTrue);
       expect(await store.read('musii.jam.membership.v1'), isNull);
       verify(() => audio.endJam(jam)).called(1);

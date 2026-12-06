@@ -1,11 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  type Ack, type ServerMessage, RequestError, changesTrack, command, digest, displayName, encoder, graceMs, id, idleMs,
+  type Ack, type ServerMessage, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
   maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, advance, anchor, commandOutcome, deadline, end,
-  bumpInviteVersion, inviteVersion, isTerminal, member, removeMembers, snapshot, takeRateSlot,
+  bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, removeMembers, snapshot, takeRateSlot,
 } from './reducer';
 
 interface Env {
@@ -438,7 +438,8 @@ export class JamRoom extends DurableObject<Env> {
       try {
         const parsed = command(data);
         // Track changes are coalesced for listeners even in a long burst.
-        allowed = changesTrack(parsed.action) && (sender.role === 'host' || state.guestControls === true) ||
+        allowed = hasCommandOutcome(state, sender, parsed.commandId, now) ||
+          coalescesTrackChange(parsed.action) && (sender.role === 'host' || state.guestControls === true) ||
           takeRateSlot(sender.commandUse, now, 60);
         if (!allowed) throw new RequestError('RATE_LIMITED', 429);
         ack = commandOutcome(state, sender, parsed, now);
@@ -452,7 +453,9 @@ export class JamRoom extends DurableObject<Env> {
       if (allowed) await this.commit(state);
       if (oldRevision !== state.revision) this.publish(state);
       send(socket, ack);
-      if (ack.code === 'STALE_PLAYBACK') send(socket, snapshot(state, memberId));
+      if (ack.code === 'STALE_PLAYBACK' || ack.code === 'STALE_QUEUE' || ack.code === 'HOST_ONLY') {
+        send(socket, snapshot(state, memberId));
+      }
     });
   }
 

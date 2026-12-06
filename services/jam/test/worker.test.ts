@@ -291,3 +291,52 @@ test('oversized bodies, invalid names and public request rate are bounded', asyn
   const remaining = await Promise.all([1, 2, 3, 4, 5].map(() => post(mf, '', { displayName: 'Host' })));
   assert.ok(remaining.some((response) => response.status === 429));
 });
+
+test('queue commands enforce current permissions and reject stale targets across sockets', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
+  const guest = await (await post(mf, '/' + host.roomId + '/join', { displayName: 'Guest', invite })).json() as Session;
+  const hostPeer = await attach(mf, host);
+  const guestPeer = await attach(mf, guest);
+
+  const send = async (peer: typeof hostPeer, commandId: string, action: string, data: unknown) => {
+    peer.send({ type: 'command', commandId, action, data });
+    return await peer.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === commandId);
+  };
+
+  assert.equal((await send(guestPeer, 'enqueue-one', 'enqueue', fixtures[0])).accepted, true);
+  assert.equal((await send(guestPeer, 'enqueue-two', 'enqueue', fixtures[0])).accepted, true);
+  assert.equal((await send(guestPeer, 'enqueue-three', 'enqueue', fixtures[0])).accepted, true);
+  const queued = await guestPeer.until((msg): msg is Snapshot => snapshot(msg) && msg.queue.length === 3);
+  const [first, second, third] = queued.queue.map(({ entryId }) => entryId);
+  assert.equal((await send(guestPeer, 'unauthorized', 'removeEntry', { entryId: second })).code, 'HOST_ONLY');
+  const settings = '/' + host.roomId + '/settings';
+  assert.equal((await post(mf, settings, { guestControls: true }, host)).status, 200);
+
+  // Both clients base their requests on the same order. The move remains valid
+  // against the newest queue whichever request reaches the Worker first.
+  const move = { entryId: third, neighborId: first, placement: 'before' };
+  const [moved, removed] = await Promise.all([
+    send(guestPeer, 'move', 'moveEntry', move),
+    send(hostPeer, 'remove', 'removeEntry', { entryId: second }),
+  ]);
+  assert.ok(moved.accepted && removed.accepted);
+  for (const peer of [hostPeer, guestPeer]) {
+    await peer.until((msg): msg is Snapshot => snapshot(msg) &&
+      msg.queue.length === 2 && msg.queue[0].entryId === third && msg.queue[1].entryId === first);
+  }
+  assert.equal((await send(guestPeer, 'stale-target', 'moveEntry', { ...move, neighborId: second })).code, 'STALE_QUEUE');
+  assert.equal((await post(mf, settings, { guestControls: false }, host)).status, 200);
+  assert.equal((await send(guestPeer, 'permission-changed', 'removeEntry', { entryId: first })).code, 'HOST_ONLY');
+
+  assert.equal((await send(hostPeer, 'invalid-payload', 'moveEntry', { ...move, placement: 'beside' })).code, 'INVALID_COMMAND');
+  const currentRevision = Math.max(moved.revision, removed.revision);
+  guestPeer.socket.close();
+  const guestAgain = await attach(mf, guest);
+  const confirmed = await guestAgain.until(snapshot);
+  assert.ok(confirmed.revision > currentRevision);
+  assert.deepEqual(confirmed.queue.map(({ entryId }) => entryId), [third, first]);
+  assert.equal(confirmed.guestControls, false);
+});

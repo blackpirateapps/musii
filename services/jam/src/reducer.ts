@@ -1,6 +1,6 @@
 import {
-  type Anchor, type Command, type Entry, type Role, type Snapshot, type Ack,
-  changesTrack, encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
+  type Anchor, type Command, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
+  coalescesTrackChange, encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
 type Invite = { hash: string; expires: number; nonce?: string };
@@ -25,6 +25,7 @@ export type Room = {
   members: Member[];
   active: Anchor | null; pending: Anchor | null; natural: boolean;
   currentTrack: Entry | null; queue: Entry[];
+  history?: Entry[];
   trackChange?: {
     senderId: string; publishAt: number; firstRevision: number;
     shared: PlaybackView; privateViews: { memberId: string; view: PlaybackView }[];
@@ -34,6 +35,8 @@ export type Room = {
 export type Terminal = { reason: string; until: number };
 export type State = Room | Terminal;
 export const isTerminal = (state: State): state is Terminal => 'reason' in state;
+const maxQueueEntries = 50;
+const queueBudget = maxMessageBytes - 2000;
 
 export function inviteVersion(room: Room, sender?: Member): number {
   return sender?.inviteVersion ?? room.inviteVersion ?? 0;
@@ -53,6 +56,7 @@ export function snapshot(room: Room, memberId?: string): Snapshot {
     revision: room.revision, playbackRevision: room.playbackRevision,
     guestControls: room.guestControls ?? false,
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
+    canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
     active: view.active, pending: view === room ? room.pending : null,
     currentTrack: view.currentTrack, queue: room.queue,
     members: room.members.map(({ memberId, role, displayName, socketId }) => ({
@@ -119,6 +123,13 @@ function naturalTransition(room: Room, at: number) {
   schedule(room, head ? anchor(head, 0, at, true) : anchor(room.currentTrack!, room.active!.durationMs, at, false), true);
 }
 
+function rememberCurrent(room: Room) {
+  if (!room.currentTrack) return;
+  const history = room.history ??= [];
+  history.push(room.currentTrack);
+  if (history.length > 50) history.shift();
+}
+
 export function advance(room: Room, now: number): Room | Terminal {
   if (now >= room.createdAt + maxRoomMs) return end('ROOM_EXPIRED', now);
   if (room.members[0].deadline <= now) return end('HOST_DISCONNECTED', now);
@@ -150,7 +161,10 @@ export function advance(room: Room, now: number): Room | Terminal {
     if (room.pending && room.pending.effectiveAtServerMs <= now) {
       const next = room.pending;
       const index = room.queue.findIndex(({ entryId }) => entryId === next.entryId);
-      if (index !== -1) room.currentTrack = room.queue.splice(index, 1)[0];
+      if (index !== -1) {
+        rememberCurrent(room);
+        room.currentTrack = room.queue.splice(index, 1)[0];
+      }
       room.active = next;
       room.pending = null;
       room.natural = false;
@@ -182,6 +196,11 @@ function changeTrack(room: Room, sender: Member, next: Anchor, entry: Entry, now
   }
   change.senderId = sender.memberId;
   change.publishAt = now + trackChangeQuietMs;
+  if (room.currentTrack?.entryId !== entry.entryId) rememberCurrent(room);
+  replacePlayback(room, next, entry);
+}
+
+function replacePlayback(room: Room, next: Anchor, entry: Entry) {
   room.active = next;
   room.currentTrack = entry;
   room.pending = null;
@@ -190,25 +209,76 @@ function changeTrack(room: Room, sender: Member, next: Anchor, entry: Entry, now
   room.playbackRevision++;
 }
 
+function queueChanged(room: Room, oldHead: Entry | undefined) {
+  room.revision++;
+  const pending = room.pending;
+  const head = room.queue[0];
+  if (!pending || oldHead?.entryId === head?.entryId) return;
+  if (room.natural) {
+    naturalTransition(room, pending.effectiveAtServerMs);
+  } else if (pending.entryId === oldHead?.entryId) {
+    schedule(room, head ? anchor(head, 0, pending.effectiveAtServerMs, true) : null);
+  }
+}
+
+function previousBlocked(room: Room): string | undefined {
+  if (!room.currentTrack) return;
+  if (room.queue.length >= maxQueueEntries) return 'QUEUE_FULL';
+  // Compare the queue alone against the budget, reserving the remaining wire
+  // space for the new current track, anchors and the roster.
+  if (encoder.encode(JSON.stringify([room.currentTrack, ...room.queue])).length > queueBudget) {
+    return 'QUEUE_METADATA_LIMIT';
+  }
+}
+
+function editQueue(room: Room, cmd: Command): string | undefined {
+  const { entryId } = cmd.data as { entryId: string };
+  const index = room.queue.findIndex((entry) => entry.entryId === entryId);
+  if (index === -1) return 'STALE_QUEUE';
+  const head = room.queue[0];
+  switch (cmd.action) {
+    case 'removeEntry':
+      room.queue.splice(index, 1);
+      break;
+    case 'playNext':
+      if (index === 0) return 'STALE_QUEUE';
+      room.queue.unshift(room.queue.splice(index, 1)[0]);
+      break;
+    case 'moveEntry': {
+      const { neighborId, placement } = cmd.data as QueueMove;
+      const neighbor = room.queue.findIndex((entry) => entry.entryId === neighborId);
+      if (neighbor === -1 || neighbor === index) return 'STALE_QUEUE';
+      const target = neighbor - Number(index < neighbor) + Number(placement === 'after');
+      if (index === target) return;
+      room.queue.splice(target, 0, room.queue.splice(index, 1)[0]);
+      break;
+    }
+  }
+  queueChanged(room, head);
+}
+
 export function applyCommand(room: Room, sender: Member, cmd: Command, now: number): string | undefined {
   if (cmd.action === 'enqueue') {
-    if (room.queue.length >= 50) return 'QUEUE_FULL';
+    if (room.queue.length >= maxQueueEntries) return 'QUEUE_FULL';
+    const head = room.queue[0];
     const entry = { ...(cmd.data as Omit<Entry, 'entryId'>), entryId: id(9) };
     room.queue.push(entry);
     // Leave room for pending playback, current track metadata, and additional members.
-    if (encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length > maxMessageBytes - 2000) {
+    if (encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length > queueBudget) {
       room.queue.pop();
       return 'QUEUE_METADATA_LIMIT';
     }
-    room.revision++;
-    if (room.natural && room.pending && !room.pending.playing) {
-      naturalTransition(room, room.pending.effectiveAtServerMs);
-    }
+    queueChanged(room, head);
   } else {
     if (sender.role !== 'host' && !room.guestControls) return 'HOST_ONLY';
+    if (cmd.action === 'playNext' || cmd.action === 'removeEntry' || cmd.action === 'moveEntry') {
+      const error = editQueue(room, cmd);
+      if (!error) room.activityAt = now;
+      return error;
+    }
     const change = room.trackChange;
     const version = cmd.expectedPlaybackRevision;
-    const switching = changesTrack(cmd.action);
+    const switching = coalescesTrackChange(cmd.action);
     const rapidSwitch = switching && change && version !== undefined &&
       version >= change.firstRevision && version <= room.playbackRevision;
     if (version !== room.playbackRevision && !rapidSwitch) return 'STALE_PLAYBACK';
@@ -219,6 +289,27 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     const at = now + 750;
     const pos = active ? project(active, now) : 0;
     switch (cmd.action) {
+      case 'playNow': {
+        const { entryId } = cmd.data as { entryId: string };
+        const index = room.queue.findIndex((entry) => entry.entryId === entryId);
+        if (index === -1) return 'STALE_QUEUE';
+        const entry = room.queue.splice(index, 1)[0];
+        rememberCurrent(room);
+        delete room.trackChange;
+        replacePlayback(room, anchor(entry, 0, now, true), entry);
+        break;
+      }
+      case 'previous': {
+        const entry = room.history?.at(-1);
+        if (!entry) return 'HISTORY_EMPTY';
+        const blocked = previousBlocked(room);
+        if (blocked) return blocked;
+        if (current) room.queue.unshift(current);
+        room.history!.pop();
+        delete room.trackChange;
+        replacePlayback(room, anchor(entry, 0, now, true), entry);
+        break;
+      }
       case 'playTrack': {
         const entry = { ...(cmd.data as Omit<Entry, 'entryId'>), entryId: id(9) };
         changeTrack(room, sender, anchor(entry, 0, now, true), entry, now);
@@ -263,6 +354,11 @@ export function takeRateSlot(times: number[], now: number, limit: number): boole
   if (times.length >= limit) return false;
   times.push(now);
   return true;
+}
+
+export function hasCommandOutcome(room: Room, sender: Member, commandId: string, now: number): boolean {
+  return room.outcomes.some((item) =>
+    item.memberId === sender.memberId && item.commandId === commandId && item.expires > now);
 }
 
 export function commandOutcome(room: Room, sender: Member, cmd: Command, now: number): Ack {

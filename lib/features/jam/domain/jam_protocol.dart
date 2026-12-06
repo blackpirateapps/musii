@@ -81,7 +81,25 @@ class JamInvite {
   }
 }
 
-enum JamAction { enqueue, playTrack, play, pause, seek, next }
+enum JamAction {
+  enqueue,
+  playTrack,
+  play,
+  pause,
+  seek,
+  next,
+  previous,
+  playNow,
+  playNext,
+  removeEntry,
+  moveEntry;
+
+  bool get usesPlaybackRevision =>
+      this != enqueue &&
+      this != playNext &&
+      this != removeEntry &&
+      this != moveEntry;
+}
 
 enum JamConnection { connecting, connected, reconnecting, offline }
 
@@ -209,6 +227,7 @@ class JamSnapshot {
       playbackRevision = data['playbackRevision'] as int,
       guestControls = data['guestControls'] == true,
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
+      canGoPrevious = data['canGoPrevious'] as bool?,
       active = _optional(data['active'], JamAnchor.fromJson),
       pending = _optional(data['pending'], JamAnchor.fromJson),
       current = _optional(data['currentTrack'], JamEntry.fromJson),
@@ -226,11 +245,24 @@ class JamSnapshot {
   final int playbackRevision;
   final bool guestControls;
   final int inviteVersion;
+  final bool? canGoPrevious;
   final JamAnchor? active;
   final JamAnchor? pending;
   final JamEntry? current;
   final List<JamEntry> queue;
   final List<JamMember> members;
+
+  bool get supportsQueueEdits => canGoPrevious != null;
+  bool get playing => active?.playing ?? false;
+  bool get changingPlayState =>
+      pending?.entryId == current?.id &&
+      pending != null &&
+      pending!.positionMs < pending!.durationMs &&
+      pending!.playing != playing;
+  bool get canAdvance =>
+      queue.isNotEmpty ||
+      (active != null &&
+          (active!.playing || active!.positionMs < active!.durationMs));
 
   static T? _optional<T>(Object? value, T Function(JamJson) parse) =>
       value == null ? null : parse(value as JamJson);
@@ -333,8 +365,17 @@ String jamStatusMessage(String? code) => switch (code) {
   'QUEUE_FULL' => 'The Jam queue is full.',
   'QUEUE_METADATA_LIMIT' => 'Track titles and artists reached the queue size limit. Let a queued track start before adding more.',
   'QUEUE_EMPTY' => 'Add a YouTube Music track first.',
+  'HISTORY_EMPTY' => 'There is no previous song in this Jam.',
+  'STALE_QUEUE' => 'The queue changed. Check Up next and try again.',
   'HOST_ONLY' => 'Only the host can do that in this Jam.',
   'RATE_LIMITED' => 'Too many requests. Try again shortly.',
   'STALE_PLAYBACK' => 'Room playback changed. Try again.',
+  'RECONNECTING' =>
+    'Reconnecting to the Jam. Check the room before trying again.',
+  'COMMAND_TIMEOUT' =>
+    'The Jam did not confirm the change. Check the room after reconnecting.',
+  'COMMAND_PENDING' => 'Wait for the room to confirm the previous action.',
+  'INVALID_COMMAND' =>
+    'This action is unavailable. Try again after the Jam service is updated.',
   _ => 'The Jam request could not be completed.',
 };

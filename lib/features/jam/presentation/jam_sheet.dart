@@ -5,8 +5,12 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/constants/app_constants.dart';
+import '../../library/presentation/widgets/album_artwork.dart';
 import '../data/jam_controller.dart';
 import '../domain/jam_protocol.dart';
+
+part 'jam_queue.dart';
 
 const jamPlatform = MethodChannel('com.blackpirateapps.musii/jam');
 
@@ -15,6 +19,7 @@ const _secondary = Color(0xFFC2B7BA);
 const _accent = Color(0xFFFF5384);
 const _destructive = Color(0xFFFF4545);
 const _bodyStyle = TextStyle(
+  fontFamily: 'CupertinoSystemText',
   fontSize: 16,
   height: 1.31,
   letterSpacing: -0.35,
@@ -59,7 +64,6 @@ class _JamSheet extends StatefulWidget {
 class _JamSheetState extends State<_JamSheet> {
   final _name = TextEditingController();
   final _url = TextEditingController();
-  final _position = TextEditingController();
   late JamInvite? _invite = widget.invite;
   late bool _create = widget.create;
   String? _notice;
@@ -80,7 +84,6 @@ class _JamSheetState extends State<_JamSheet> {
   void dispose() {
     _name.dispose();
     _url.dispose();
-    _position.dispose();
     super.dispose();
   }
 
@@ -176,24 +179,6 @@ class _JamSheetState extends State<_JamSheet> {
     }
   }
 
-  Future<void> _share({bool copy = false, bool rotate = false}) async {
-    _setNotice(null);
-    final url = await jam.shareLink(rotate: rotate);
-    if (!mounted || url == null) return;
-    try {
-      if (copy) {
-        await Clipboard.setData(ClipboardData(text: url));
-        _setNotice('Invite copied.');
-      } else {
-        await jamPlatform.invokeMethod<void>('share', url);
-      }
-    } on PlatformException {
-      _setNotice('Sharing is unavailable. You can copy the invite.');
-    } on MissingPluginException {
-      _setNotice('Sharing is unavailable. You can copy the invite.');
-    }
-  }
-
   Widget _lobby() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -238,237 +223,19 @@ class _JamSheetState extends State<_JamSheet> {
     ],
   );
 
-  void _seek() {
-    final seconds = double.tryParse(_position.text);
-    if (seconds == null || !seconds.isFinite || seconds < 0 || seconds > 7200) {
-      _setNotice('Enter a position between 0 and 7200 seconds.');
-      return;
-    }
-    _setNotice(null);
-    jam.intent(
-      JamAction.seek,
-      position: Duration(milliseconds: (seconds * 1000).round()),
-    );
-  }
-
-  Widget _playbackControls() {
-    final enabled = jam.controlsPlayback;
-    return Column(
-      children: [
-        Wrap(
-          alignment: WrapAlignment.center,
-          children: [
-            CupertinoButton(
-              onPressed: enabled ? () => jam.intent(JamAction.play) : null,
-              child: const Text('Play'),
-            ),
-            CupertinoButton(
-              onPressed: enabled ? () => jam.intent(JamAction.pause) : null,
-              child: const Text('Pause'),
-            ),
-            CupertinoButton(
-              onPressed: enabled ? () => jam.intent(JamAction.next) : null,
-              child: const Text('Next'),
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: CupertinoTextField(
-                controller: _position,
-                placeholder: 'Position in seconds',
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                enabled: enabled,
-              ),
-            ),
-            CupertinoButton(
-              onPressed: enabled ? _seek : null,
-              child: const Text('Seek'),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _queue(JamSnapshot? room) {
-    final current = room?.current;
-    final next = room?.pending;
-    final entries = room?.queue ?? const <JamEntry>[];
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                CupertinoIcons.music_note_2,
-                size: 21,
-                color: Color(0xFF928487),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: const Text(
-                    'Queue',
-                    style: TextStyle(
-                      fontSize: 20,
-                      height: 1.3,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 11),
-          if (current == null && entries.isEmpty)
-            const Text(
-              'Browse YouTube Music to add a track.',
-              style: TextStyle(color: _secondary),
-            ),
-          if (current != null) _QueueTrack(entry: current, isCurrent: true),
-          if (next != null)
-            Text(
-              next.entryId == current?.id
-                  ? 'Playback change scheduled'
-                  : 'Up next: ${room?.entry(next.entryId)?.title ?? next.videoId}',
-              style: const TextStyle(color: _secondary),
-            ),
-          if (jam.playerMessage case final message?) Text(message),
-          if (jam.guestDiagnostic case final diagnostic?) Text(diagnostic),
-          if (jam.locallySuspended)
-            CupertinoButton(
-              onPressed: jam.resumeLocally,
-              child: const Text('Resume on this device'),
-            ),
-          if ((current != null || entries.isNotEmpty) &&
-              (jam.host || jam.guestControls))
-            _playbackControls(),
-          for (final entry in entries) _QueueTrack(entry: entry),
-        ],
-      ),
-    );
-  }
-
-  Widget _inviteActions() {
-    final share = _JamPill(
-      label: 'Share invite',
-      icon: CupertinoIcons.square_arrow_up,
-      primary: true,
-      onPressed: jam.busy ? null : _share,
-    );
-    final copy = _JamPill(
-      label: 'Copy invite',
-      icon: CupertinoIcons.link,
-      onPressed: jam.busy ? null : () => _share(copy: true),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-            if (constraints.maxWidth < 310 * textScale) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [share, const SizedBox(height: 8), copy],
-              );
-            }
-            return Row(
-              children: [
-                Expanded(child: share),
-                const SizedBox(width: 8),
-                Expanded(child: copy),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 11),
-        CupertinoButton(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          minimumSize: const Size(44, 44),
-          foregroundColor: jam.busy ? null : _secondary,
-          onPressed: jam.busy ? null : () => _share(rotate: true),
-          child: const Text('New invite', style: _actionStyle),
-        ),
-      ],
-    );
-  }
-
-  Widget _room() {
-    final room = jam.snapshot;
-    final members = room?.members ?? const <JamMember>[];
-    final status = switch (jam.connection) {
-      JamConnection.connecting => 'Connecting',
-      JamConnection.connected when members.length == jamMaxMembers =>
-        'Room full',
-      JamConnection.connected when jam.host && members.length == 1 =>
-        'Waiting for a guest',
-      JamConnection.connected => 'Connected',
-      JamConnection.reconnecting => 'Reconnecting',
-      JamConnection.offline => 'Offline',
-    };
-    final canManage =
-        jam.host && !jam.busy && jam.connection == JamConnection.connected;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          child: Semantics(
-            liveRegion: true,
-            child: Text(status, style: const TextStyle(color: _secondary)),
-          ),
-        ),
-        if (_invite != null && _invite!.roomId != jam.roomId)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(5, 8, 5, 0),
-            child: Text('Leave this Jam before joining the new invite.'),
-          ),
-        if (members.isNotEmpty) ...[
-          const SizedBox(height: 19),
-          _ParticipantsCard(
-            members: members,
-            isHost: jam.host,
-            guestControls: jam.guestControls,
-            onGuestControlsChanged: canManage ? jam.setGuestControls : null,
-            onRemoveGuest: canManage ? _removeGuest : null,
-          ),
-        ],
-        const SizedBox(height: 31),
-        _queue(room),
-        if ((_notice ?? jam.message) case final message?)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(5, 10, 5, 0),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(message, style: const TextStyle(color: _secondary)),
-            ),
-          ),
-        if (jam.seatFree) ...[
-          const SizedBox(height: 47),
-          _inviteActions(),
-          const SizedBox(height: 23),
-        ] else
-          const SizedBox(height: 53),
-        CupertinoButton(
-          foregroundColor: jam.busy ? null : _destructive,
-          onPressed: jam.busy ? null : _leave,
-          child: Text(jam.host ? 'End Jam' : 'Leave Jam', style: _actionStyle),
-        ),
-      ],
-    );
-  }
-
   Widget _content(BuildContext context) {
+    if (jam.joined) {
+      return _JamRoom(
+        key: ValueKey(jam.roomId),
+        jam: jam,
+        room: jam.snapshot,
+        editable:
+            jam.controlsPlayback && jam.snapshot?.supportsQueueEdits == true,
+        incomingInvite: _invite != null && _invite!.roomId != jam.roomId,
+        onLeave: _leave,
+        onRemoveGuest: _removeGuest,
+      );
+    }
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -495,11 +262,7 @@ class _JamSheetState extends State<_JamSheet> {
                     child: Semantics(
                       header: true,
                       child: Text(
-                        jam.joined
-                            ? 'Jam'
-                            : _create
-                            ? 'Start a Jam'
-                            : 'Join a Jam',
+                        _create ? 'Start a Jam' : 'Join a Jam',
                         style: const TextStyle(
                           fontSize: 30,
                           height: 1.1,
@@ -517,14 +280,10 @@ class _JamSheetState extends State<_JamSheet> {
               ),
             ),
             const SizedBox(height: 4),
-            if (jam.joined)
-              _room()
-            else ...[
-              const SizedBox(height: 12),
-              _lobby(),
-              if ((_notice ?? jam.message) case final message?)
-                Semantics(liveRegion: true, child: Text(message)),
-            ],
+            const SizedBox(height: 12),
+            _lobby(),
+            if ((_notice ?? jam.message) case final message?)
+              Semantics(liveRegion: true, child: Text(message)),
           ],
         ),
       ),
@@ -538,13 +297,11 @@ class _JamSheetState extends State<_JamSheet> {
       alignment: Alignment.bottomCenter,
       child: AnimatedPadding(
         padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-        duration: const Duration(milliseconds: 180),
+        duration: media.disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final height = math.min(
-              media.size.height * .734,
-              math.max(0.0, constraints.maxHeight - media.padding.top),
-            );
             return CupertinoTheme(
               data: const CupertinoThemeData(
                 brightness: Brightness.dark,
@@ -553,16 +310,22 @@ class _JamSheetState extends State<_JamSheet> {
               ),
               child: ListenableBuilder(
                 listenable: jam,
-                builder: (context, _) => ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: height,
-                    minHeight: jam.joined ? height : 0,
-                  ),
-                  child: SizedBox(
-                    width: math.min(560, constraints.maxWidth),
-                    child: _JamSurface(child: _content(context)),
-                  ),
-                ),
+                builder: (context, _) {
+                  final height = math.min(
+                    media.size.height * (jam.joined ? .80 : .734),
+                    math.max(0.0, constraints.maxHeight - media.padding.top),
+                  );
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: height,
+                      minHeight: jam.joined ? height : 0,
+                    ),
+                    child: SizedBox(
+                      width: math.min(560, constraints.maxWidth),
+                      child: _JamSurface(child: _content(context)),
+                    ),
+                  );
+                },
               ),
             );
           },
@@ -579,7 +342,7 @@ class _JamSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const radius = BorderRadius.all(Radius.circular(32));
+    const radius = BorderRadius.all(Radius.circular(28));
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         systemNavigationBarColor: CupertinoColors.transparent,
@@ -760,25 +523,23 @@ class _ParticipantsCard extends StatelessWidget {
 
   Widget _participantTile(int index) {
     final member = members[index];
-    final tile = Column(
+    final tile = Row(
       children: [
         _Avatar(member: member, color: _colors[index % _colors.length]),
-        const SizedBox(height: 5),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Text(
-            member.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13.5,
-              height: 1.24,
-              fontWeight: FontWeight.w500,
-            ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                member.name,
+                style: const TextStyle(fontWeight: FontWeight.w500),
+              ),
+              if (member.host || !member.connected)
+                _memberStatus(member, fontSize: 14),
+            ],
           ),
         ),
-        if (member.host || !member.connected)
-          _memberStatus(member, fontSize: 13.5),
       ],
     );
     final remove = onRemoveGuest;
@@ -787,6 +548,7 @@ class _ParticipantsCard extends StatelessWidget {
       hint: 'Remove guest',
       child: CupertinoButton(
         padding: EdgeInsets.zero,
+        minimumSize: const Size(44, 44),
         onPressed: () => remove(member),
         child: DefaultTextStyle(style: _bodyStyle, child: tile),
       ),
@@ -836,28 +598,15 @@ class _ParticipantsCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 17),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final minWidth = MediaQuery.textScalerOf(context).scale(48);
-                  final columns = (constraints.maxWidth / minWidth)
-                      .floor()
-                      .clamp(1, members.length);
-                  return SizedBox(
-                    width: double.infinity,
-                    child: Wrap(
-                      runSpacing: 12,
-                      children: [
-                        for (var i = 0; i < members.length; i++)
-                          SizedBox(
-                            width: constraints.maxWidth / columns,
-                            child: _participantTile(i),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+              const SizedBox(height: AppSpacing.xs),
+              for (var i = 0; i < members.length; i++)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 4,
+                  ),
+                  child: _participantTile(i),
+                ),
               const SizedBox(height: 4),
             ],
             if (isHost) ...[
@@ -924,31 +673,6 @@ class _Avatar extends StatelessWidget {
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _QueueTrack extends StatelessWidget {
-  const _QueueTrack({required this.entry, this.isCurrent = false});
-
-  final JamEntry entry;
-  final bool isCurrent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            entry.title,
-            style: TextStyle(fontWeight: isCurrent ? FontWeight.w600 : null),
-          ),
-          if (entry.artist case final artist?)
-            Text(artist, style: const TextStyle(color: _secondary)),
-        ],
       ),
     );
   }

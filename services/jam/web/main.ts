@@ -60,6 +60,12 @@ const socketOpen = () => socket?.readyState === WebSocket.OPEN;
 const connected = () => socketOpen() && connection === 'Connected';
 const seatFree = () => !!snapshot && snapshot.members.length < maxMembers;
 const canControl = () => ownMember()?.role === 'host' || snapshot?.guestControls === true;
+const isQueueEdit = (action: Action) =>
+  action === 'playNext' || action === 'removeEntry' || action === 'moveEntry';
+const isNewRoomAction = (action: Action) =>
+  isQueueEdit(action) || action === 'playNow' || action === 'previous';
+const roomActionPending = () =>
+  [...pendingCommands.values()].some(({ command }) => isNewRoomAction(command.action));
 
 function readStored(storage: BrowserStorage, key: string): string | null {
   try { return window[storage].getItem(key); } catch { return null; }
@@ -117,6 +123,8 @@ const messages: Record<string, string> = {
   QUEUE_FULL: 'The room queue is full.',
   QUEUE_METADATA_LIMIT: 'Track titles and artists reached the queue size limit. Let a queued track start before adding more.',
   STALE_PLAYBACK: 'Playback changed before your request. Try again.',
+  STALE_QUEUE: 'The queue changed. Check the updated order and try again.',
+  HISTORY_EMPTY: 'There is no previous song in this Jam.',
   RATE_LIMITED: 'Too many requests. Try again in a moment.',
   HOST_ONLY: 'Only the host can do that in this Jam.',
   HOST_LEFT: 'The host ended the room.',
@@ -286,7 +294,16 @@ function probe() {
 function retryCommands() {
   for (const [id, { command, sentAt }] of pendingCommands) {
     const age = performance.now() - sentAt;
-    if (age > 60_000) pendingCommands.delete(id);
+    if (isNewRoomAction(command.action)) {
+      if (!connected() || age > 8000) {
+        pendingCommands.delete(id);
+        if (connected()) {
+          connection = 'Reconnecting';
+          socket!.close();
+          report('The room did not confirm the change. Check the queue after reconnecting.');
+        }
+      }
+    } else if (age > 60_000) pendingCommands.delete(id);
     else if (age > 2000 && connected()) socket!.send(JSON.stringify(command));
   }
 }
@@ -309,12 +326,16 @@ function receive(message: ServerMessage) {
       if (!inviteUrl || message.members.length >= maxMembers) {
         showCopyFallback();
       }
-      if (connection !== 'Connected') {
+      const reconnected = connection !== 'Connected';
+      if (reconnected) {
+        for (const [id, { command }] of pendingCommands) {
+          if (isNewRoomAction(command.action)) pendingCommands.delete(id);
+        }
         connection = 'Connected';
-        retryCommands();
       }
       if (message.active?.entryId !== snapshot?.active?.entryId) guestDiagnostic = '';
       snapshot = message;
+      if (reconnected) retryCommands();
       applyTimeline();
       render();
       break;
@@ -325,6 +346,7 @@ function receive(message: ServerMessage) {
     case 'command_ack':
       pendingCommands.delete(message.commandId);
       if (!message.accepted) report(messages[message.code ?? ''] ?? 'The room rejected the command.');
+      else render();
       break;
     case 'playback_diagnostic':
       guestDiagnostic = 'Guest player duration differs by ' + Math.round(Math.abs(message.deltaMs) / 1000) + 's.';
@@ -403,9 +425,10 @@ function appPlayerStop() {
 
 function sendCommand(action: Action, data?: Command['data']) {
   if (!snapshot || !connected() || (action !== 'enqueue' && !canControl())) return;
+  if (isNewRoomAction(action) && (snapshot.canGoPrevious === undefined || roomActionPending())) return;
   const command: Command = {
     type: 'command', commandId: crypto.randomUUID(), action, data,
-    ...(action === 'enqueue' ? {} : { expectedPlaybackRevision: snapshot.playbackRevision }),
+    ...(action === 'enqueue' || isQueueEdit(action) ? {} : { expectedPlaybackRevision: snapshot.playbackRevision }),
   };
   pendingCommands.set(command.commandId, { command, sentAt: performance.now() });
   socket!.send(JSON.stringify(command));
@@ -437,7 +460,9 @@ function render() {
   renderSeekbar();
   element<HTMLButtonElement>('enqueue').disabled = !online;
   element<HTMLButtonElement>('leave').disabled = leaving;
-  const asList = (values: string[]) => values.map((value) => Object.assign(document.createElement('li'), { textContent: value }));
+  const previous = element<HTMLButtonElement>('previous');
+  previous.hidden = snapshot?.canGoPrevious === undefined;
+  previous.disabled = !online || !canControl() || !snapshot?.canGoPrevious || roomActionPending();
   element('participants').textContent = 'Participants (' + (snapshot?.members.length ?? 0) + '/' + maxMembers + ')';
   element('guest-controls-setting').hidden = !host;
   const guestControls = element<HTMLInputElement>('guest-controls');
@@ -460,8 +485,30 @@ function render() {
     }
     return item;
   }) ?? []));
-  element('queue').replaceChildren(...asList(snapshot?.queue.map((entry) =>
-    entry.title + (entry.artist ? ' · ' + entry.artist : '')) ?? []));
+  const entries = snapshot?.queue ?? [];
+  const editable = online && canControl() && !roomActionPending();
+  element('queue').replaceChildren(...entries.map((entry, index) => {
+    const item = document.createElement('li');
+    item.dataset.entryId = entry.entryId;
+    item.textContent = entry.title + (entry.artist ? ' · ' + entry.artist : '');
+    if (snapshot?.canGoPrevious === undefined) return item;
+    const add = (label: string, action: Action, data: Command['data'], enabled = true) => {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.disabled = !editable || !enabled;
+      button.onclick = () => sendCommand(action, data);
+      item.append(' ', button);
+    };
+    const data = { entryId: entry.entryId };
+    add('Play queued song', 'playNow', data);
+    add('Play next', 'playNext', data, index > 0);
+    add('Remove from queue', 'removeEntry', data);
+    if (index > 0) add('Move up', 'moveEntry', { ...data, neighborId: entries[index - 1].entryId, placement: 'before' });
+    if (index + 1 < entries.length) {
+      add('Move down', 'moveEntry', { ...data, neighborId: entries[index + 1].entryId, placement: 'after' });
+    }
+    return item;
+  }));
 }
 
 function updateDiagnostics() {
@@ -575,7 +622,7 @@ element('rotate-invite').onclick = () => void share(true);
 element<HTMLInputElement>('guest-controls').onchange = (event) => {
   void updateRoom('settings', { guestControls: (event.target as HTMLInputElement).checked });
 };
-for (const action of ['play', 'pause', 'next'] as const) element(action).onclick = () => sendCommand(action);
+for (const action of ['play', 'pause', 'next', 'previous'] as const) element(action).onclick = () => sendCommand(action);
 seekBar.onpointerdown = () => { scrubbedEntry = playbackAnchor()?.entryId; };
 seekBar.oninput = () => renderSeekbar(true);
 seekBar.onchange = () => {

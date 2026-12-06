@@ -11,6 +11,7 @@ class AlbumArtwork extends StatelessWidget {
   final String? artist;
   final double size;
   final double borderRadius;
+  final bool showPlaceholderWhileLoading;
 
   const AlbumArtwork({
     super.key,
@@ -20,6 +21,7 @@ class AlbumArtwork extends StatelessWidget {
     this.artist,
     this.size = 56.0,
     this.borderRadius = AppRadii.artwork,
+    this.showPlaceholderWhileLoading = false,
   });
 
   @override
@@ -44,6 +46,10 @@ class AlbumArtwork extends StatelessWidget {
           fit: BoxFit.cover,
           gaplessPlayback: true,
           filterQuality: FilterQuality.medium,
+          frameBuilder: showPlaceholderWhileLoading
+              ? (_, child, frame, synchronous) =>
+                    synchronous || frame != null ? child : _buildFallback()
+              : null,
           errorBuilder: (_, _, _) => _buildFallback(),
         ),
       );
