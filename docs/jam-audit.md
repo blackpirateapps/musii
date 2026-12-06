@@ -24,6 +24,8 @@ adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW \
 
 ### JAM-02 · Medium · Next can acknowledge success and leave the song playing
 
+**Fixed.** Next with an empty queue now finishes the current track during and after the publication window. Reducer tests cover both timings and confirm that peers receive the final paused state.
+
 Start a track with **Play now** in an empty room. Press **Next** within the 900 ms publication window. In the local Worker probe the reply was accepted at playback revision 1, and the same transition kept playing after 1,050 ms. Confirm the queue is still empty and press **Next** again after the quiet period. That request advances the revision to 2 and pauses at the end of the current track. The reducer skips the empty-queue action whenever a track change is pending, then falls through to a successful acknowledgement. An accepted Next should have the same empty-queue result in both timing windows, or return an explicit rejection.
 
 [Track-change window and Next branch](../services/jam/src/reducer.ts#L145-L210) · [Acknowledgement construction](../services/jam/src/reducer.ts#L240-L253)

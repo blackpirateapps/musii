@@ -82,12 +82,29 @@ test('rapid shared skips keep each listener on their track and publish the final
   assert.equal(snapshot(room, guest.memberId).active?.entryId, third.entryId);
   assert.equal(snapshot(room, observer.memberId).active?.entryId, first.entryId);
   assert.equal(commandOutcome(room, host, { ...skip, commandId: 'extra-skip' }, time + 300).accepted, true);
-  assert.equal(snapshot(room, host.memberId).active?.playing, true);
-  advance(room, time + 200 + trackChangeQuietMs - 1);
+  assert.equal(snapshot(room, host.memberId).active?.playing, false);
+  assert.equal(snapshot(room, host.memberId).active?.positionMs, fourth.durationMs);
+  advance(room, time + 300 + trackChangeQuietMs - 1);
   assert.equal(snapshot(room, observer.memberId).active?.entryId, first.entryId);
-  advance(room, time + 200 + trackChangeQuietMs);
+  advance(room, time + 300 + trackChangeQuietMs);
   for (const { memberId } of room.members) {
     assert.equal(snapshot(room, memberId).active?.entryId, fourth.entryId);
+    assert.equal(snapshot(room, memberId).active?.playing, false);
+  }
+});
+
+test('Next with an empty queue finishes a direct selection before and after publication', () => {
+  for (const delay of [1, trackChangeQuietMs]) {
+    const room = roomAt();
+    const [host] = room.members;
+    commandOutcome(room, host, command(room, 'playTrack', 'play-now', first), time);
+    advance(room, time + delay);
+    const revision = room.playbackRevision;
+    const ack = commandOutcome(room, host, command(room, 'next', 'next'), time + delay);
+    assert.equal(ack.accepted, true);
+    assert.equal(ack.playbackRevision, revision + 1);
+    assert.equal(room.active?.positionMs, first.durationMs);
+    assert.equal(room.active?.playing, false);
   }
 });
 

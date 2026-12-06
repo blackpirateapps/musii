@@ -204,7 +204,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
           room.queue.shift();
           changeTrack(room, sender, anchor(head, 0, now, true), head, now);
         } else if (current) {
-          if (!change && (active?.playing || pos < current.durationMs)) {
+          if (active?.playing || pos < current.durationMs) {
             changeTrack(room, sender, anchor(current, current.durationMs, now, false), current, now);
           }
         } else return 'QUEUE_EMPTY';
