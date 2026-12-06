@@ -6,18 +6,23 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
-import { type Ack, type ServerMessage, type Snapshot, type Session, protocol } from '../src/protocol';
+import {
+  type Ack, type ChatEvent, type ChatMessage, type ServerMessage, type Snapshot, type Session,
+  chatCleanupDelayMs, chatRateWindowMs, chatRetentionMs, chatRoomLimit, maxMessageBytes, protocol,
+} from '../src/protocol';
 import { fixtures } from '../web/fixtures';
 
-const [{ text: bundle }] = (await build({
-  entryPoints: ['src/worker.ts'], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'],
-})).outputFiles;
+const bundles = await Promise.all(['src/worker.ts', 'test/clock-worker.ts'].map(async (entry) =>
+  (await build({
+    entryPoints: [entry], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'],
+  })).outputFiles[0].text,
+));
 const testOrigin = 'http://musii.test';
 
-function worker(persist?: string) {
+function worker(persist?: string, clocked = false) {
   return new Miniflare(convertV4MiniflareOptions({
     name: 'musii-test', compatibilityDate: '2026-06-30',
-    modules: [{ type: 'ESModule', path: 'worker.mjs', contents: bundle }],
+    modules: [{ type: 'ESModule', path: 'worker.mjs', contents: bundles[clocked ? 1 : 0] }],
     durableObjects: { ROOMS: { className: 'JamRoom', useSQLite: true } },
     resourcePersistencePath: persist,
     ratelimits: {
@@ -339,4 +344,247 @@ test('queue commands enforce current permissions and reject stale targets across
   assert.ok(confirmed.revision > currentRevision);
   assert.deepEqual(confirmed.queue.map(({ entryId }) => entryId), [third, first]);
   assert.equal(confirmed.guestControls, false);
+});
+
+type Peer = Awaited<ReturnType<typeof attach>>;
+type ChatAck = Extract<ChatEvent, { type: 'chat_ack' }>;
+type ChatError = Extract<ChatEvent, { type: 'chat_error' }>;
+type ReplayComplete = Extract<ChatEvent, { complete: true }>;
+
+async function syncChat(peer: Peer, after?: number) {
+  peer.send({ type: 'chat_sync', after });
+  return peer.until((event): event is ReplayComplete => event.type === 'chat_replay' && 'complete' in event);
+}
+
+function replayed(peer: Peer): ChatMessage[] {
+  return peer.messages.flatMap((event) => event.type === 'chat_replay' && 'messages' in event ? event.messages : []);
+}
+
+function chatAck(peer: Peer, clientId: string, sequence?: number) {
+  return peer.until((event): event is ChatAck =>
+    event.type === 'chat_ack' && event.clientId === clientId && (sequence === undefined || event.sequence === sequence));
+}
+
+function chatError(peer: Peer, clientId: string | undefined, code: ChatError['code']) {
+  return peer.until((event): event is ChatError => event.type === 'chat_error' && event.clientId === clientId && event.code === code);
+}
+
+async function setClock(mf: Miniflare, session: Session, now: number, alarm = false) {
+  const ns = await mf.getDurableObjectNamespace('ROOMS');
+  const stub = ns.get(ns.idFromName(session.roomId));
+  const response = await stub.fetch('http://internal/test-clock?now=' + now + (alarm ? '&alarm=1' : ''));
+  assert.equal(response.status, 200);
+  return await response.json() as { alarm: number | null; metadata?: { sequence: number; cleanupAt: number | null }; rows: number | null };
+}
+
+async function heartbeat(peer: Peer, now: number) {
+  const probeId = 'ping-' + now;
+  peer.send({ type: 'clock_ping', probeId });
+  await peer.until((event): event is Extract<ServerMessage, { type: 'clock_pong' }> =>
+    event.type === 'clock_pong' && event.probeId === probeId);
+}
+
+const say = (peer: Peer, clientId: string, body: string) => peer.send({ type: 'chat_send', clientId, body });
+
+test('chat is opt-in, room-scoped, independent of playback, and deduplicated across socket replacement', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Alex' })).json() as Session;
+  const guest = await (await post(mf, '/' + host.roomId + '/join', {
+    displayName: 'Alex', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const other = await (await post(mf, '', { displayName: 'Elsewhere' })).json() as Session;
+  const hostPeer = await attach(mf, host);
+  const legacy = await attach(mf, guest);
+  const isolated = await attach(mf, other);
+  assert.equal((await hostPeer.until(snapshot)).chat, true);
+  await syncChat(isolated);
+  assert.equal((await syncChat(hostPeer)).highWater, 0);
+  await heartbeat(hostPeer, 0);
+  const snapshotCount = hostPeer.messages.filter(snapshot).length;
+  say(hostPeer, 'lost-ack', '  <script>𝄞</script>\r\nhello  ');
+  const first = await chatAck(hostPeer, 'lost-ack', 1);
+  assert.equal(first.sequence, 1);
+  await heartbeat(hostPeer, 1);
+  assert.equal(hostPeer.messages.filter(snapshot).length, snapshotCount);
+  await heartbeat(legacy, 1);
+  await heartbeat(isolated, 1);
+  assert.ok(!legacy.messages.some((event) => event.type.startsWith('chat_')));
+  assert.deepEqual(replayed(isolated), []);
+  assert.ok(!isolated.messages.some((event) => event.type === 'chat_message'));
+
+  const superseded = new Promise<string>((resolve) =>
+    hostPeer.socket.addEventListener('close', (event) => resolve(event.reason)));
+  const replacement = await attach(mf, host);
+  assert.equal(await superseded, 'MEMBERSHIP_REPLACED');
+  replacement.send({ type: 'chat_sync', after: -1 });
+  await chatError(replacement, undefined, 'CHAT_INVALID_CURSOR');
+  say(replacement, 'unsynced', 'hello');
+  await chatError(replacement, 'unsynced', 'CHAT_NOT_SYNCED');
+  await syncChat(replacement, 0);
+  assert.deepEqual(replayed(replacement).map(({ body, senderId }) => [body, senderId]), [
+    ['<script>𝄞</script>\nhello', host.memberId],
+  ]);
+  say(replacement, 'lost-ack', '<script>𝄞</script>\nhello');
+  await chatAck(replacement, 'lost-ack', 1);
+  say(replacement, 'lost-ack', 'other body');
+  await chatError(replacement, 'lost-ack', 'CHAT_ID_REUSED');
+  await assert.rejects(() => ticket(mf, { ...host, credential: guest.credential + 'bad' }));
+
+  const guestPeer = await attach(mf, guest);
+  // The ordered room path serializes concurrent replay and live delivery.
+  const catchup = syncChat(guestPeer);
+  say(replacement, 'host-parallel', 'hi');
+  await catchup;
+  await chatAck(replacement, 'host-parallel', 2);
+  say(replacement, 'host-also', 'hello too');
+  say(guestPeer, 'guest-parallel', 'hello');
+  await Promise.all([chatAck(replacement, 'host-also'), chatAck(guestPeer, 'guest-parallel')]);
+  await heartbeat(replacement, 2);
+  await heartbeat(guestPeer, 2);
+  for (const peer of [replacement, guestPeer]) {
+    const chatFrames = peer.messages.filter((event) => event.type === 'chat_message');
+    const all = [...replayed(peer), ...chatFrames.map((event) => event.message)];
+    assert.deepEqual(all.map((item) => item.sequence), [1, 2, 3, 4]);
+    assert.deepEqual(all.slice(0, 2).map((item) => item.senderId), [host.memberId, host.memberId]);
+    assert.deepEqual(new Set(all.slice(2).map((item) => item.senderId)), new Set([host.memberId, guest.memberId]));
+    assert.ok(all.every((item) => item.senderName === 'Alex'));
+    const latest = peer.messages.filter(snapshot).at(-1)!;
+    assert.equal(latest.playbackRevision, 0);
+    assert.equal(latest.guestControls, false);
+    assert.deepEqual(latest.queue, []);
+  }
+  assert.equal((await post(mf, '/' + host.roomId + '/remove', { memberId: guest.memberId }, host)).status, 200);
+  assert.equal((await post(mf, '/' + guest.roomId + '/socket-ticket', undefined, guest)).status, 401);
+});
+
+test('chat applies durable limits, strict replay expiry, bounded cleanup, and resets on teardown', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'musii-chat-'));
+  let mf = worker(directory, true);
+  t.after(async () => { await mf.dispose(); await rm(directory, { recursive: true, force: true }); });
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] })).json() as Session;
+  const base = Date.now() + 1000;
+  await setClock(mf, host, base);
+  let peer = await attach(mf, host);
+  await syncChat(peer);
+  for (const [clientId, body] of [
+    ['empty', '  \n '], ['control', 'hello\x00'], ['tab', 'hello\troom'], ['surrogate', '\ud800'], ['long', '😀'.repeat(501)],
+  ]) {
+    say(peer, clientId, body);
+    await chatError(peer, clientId, 'CHAT_INVALID_BODY');
+  }
+  say(peer, 'not a valid id', 'text');
+  await chatError(peer, undefined, 'CHAT_INVALID_ID');
+  const body = '😀'.repeat(500);
+  for (let index = 0; index < 5; index++) say(peer, 'first-' + index, body);
+  assert.equal((await chatAck(peer, 'first-4')).sequence, 5);
+  assert.equal((await setClock(mf, host, base)).rows, 5);
+  await mf.dispose();
+  mf = worker(directory, true);
+  await setClock(mf, host, base + 1);
+  peer = await attach(mf, host);
+  assert.equal((await syncChat(peer, 0)).highWater, 5);
+  assert.equal(replayed(peer).length, 5);
+  assert.ok(peer.messages.filter((event) => event.type === 'chat_replay').length > 2);
+  assert.ok(peer.messages.filter((event) => event.type === 'chat_replay')
+    .every((event) => Buffer.byteLength(JSON.stringify(event)) <= maxMessageBytes));
+  say(peer, 'first-0', body);
+  await chatAck(peer, 'first-0', 1);
+  say(peer, 'rate', 'limited');
+  assert.equal((await chatError(peer, 'rate', 'CHAT_RATE_LIMIT')).retryAt, base + chatRateWindowMs);
+
+  for (let batch = 1; batch < chatRoomLimit / 5; batch++) {
+    const now = base + batch * chatRateWindowMs;
+    await setClock(mf, host, now);
+    await heartbeat(peer, now);
+    for (let index = 0; index < 5; index++) say(peer, 'batch-' + batch + '-' + index, 'test');
+    await chatAck(peer, 'batch-' + batch + '-4');
+  }
+  const fullAt = base + chatRoomLimit / 5 * chatRateWindowMs;
+  await setClock(mf, host, fullAt);
+  say(peer, 'full', 'waiting for space');
+  assert.equal((await chatError(peer, 'full', 'CHAT_BUFFER_FULL')).retryAt, base + chatRetentionMs);
+
+  const expiry = base + chatRetentionMs;
+  for (let now = fullAt + 20_000; now < expiry; now += 20_000) {
+    await setClock(mf, host, now);
+    await heartbeat(peer, now);
+  }
+  await setClock(mf, host, expiry);
+  peer = await attach(mf, host);
+  assert.equal((await syncChat(peer, 2)).expiredGap, true);
+  assert.equal(replayed(peer).length, 295);
+  assert.equal(replayed(peer)[0].sequence, 6);
+  assert.equal((await setClock(mf, host, expiry)).rows, 300);
+  say(peer, 'full', 'now there is space');
+  await chatAck(peer, 'full', 301);
+
+  const cleanup = expiry + chatCleanupDelayMs;
+  await setClock(mf, host, cleanup - 1);
+  await heartbeat(peer, cleanup - 1);
+  peer.send({ type: 'command', commandId: 'play', action: 'play', expectedPlaybackRevision: 1 });
+  const pending = await peer.until((event): event is Snapshot => snapshot(event) && event.pending !== null);
+  assert.equal((await setClock(mf, host, cleanup - 1)).alarm, cleanup);
+  const cleaned = await setClock(mf, host, cleanup, true);
+  assert.equal(cleaned.rows, 281);
+  assert.equal(cleaned.alarm, pending.pending!.effectiveAtServerMs);
+  await setClock(mf, host, cleaned.alarm!, true);
+  await peer.until((event): event is Snapshot => snapshot(event) && event.active?.playing === true && event.pending === null);
+
+  const lastCleanup = expiry + chatRetentionMs + chatCleanupDelayMs;
+  for (let now = cleaned.alarm! + 20_000; now < lastCleanup; now += 20_000) {
+    await setClock(mf, host, now);
+    await heartbeat(peer, now);
+  }
+  const empty = await setClock(mf, host, lastCleanup, true);
+  assert.equal(empty.rows, 0);
+  assert.deepEqual(empty.metadata, { sequence: 301, cleanupAt: null });
+  say(peer, 'after-empty', 'still here');
+  await chatAck(peer, 'after-empty', 302);
+
+  assert.equal((await post(mf, '/' + host.roomId + '/leave', undefined, host)).status, 200);
+  const ended = await setClock(mf, host, lastCleanup + 3000);
+  assert.equal(ended.rows, null);
+  assert.equal(ended.metadata, undefined);
+  assert.equal((await post(mf, '/' + host.roomId + '/socket-ticket', undefined, host)).status, 410);
+});
+
+test('a guest returning after the membership grace period cannot replay chat', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const base = Date.now() + 1000;
+  await setClock(mf, host, base);
+  const guest = await (await post(mf, '/' + host.roomId + '/join', {
+    displayName: 'Guest', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const hostPeer = await attach(mf, host);
+  const guestPeer = await attach(mf, guest);
+  await syncChat(hostPeer);
+  await syncChat(guestPeer);
+  const closed = new Promise<void>((resolve) => guestPeer.socket.addEventListener('close', () => resolve()));
+  guestPeer.socket.close();
+  await closed;
+  await hostPeer.until((event): event is Snapshot => snapshot(event) &&
+    event.members.some((member) => member.memberId === guest.memberId && !member.connected));
+  await setClock(mf, host, base + 40_000);
+  await heartbeat(hostPeer, base + 40_000);
+  say(hostPeer, 'only-host', 'Host remains connected');
+  await chatAck(hostPeer, 'only-host', 1);
+  await setClock(mf, host, base + 60_001, true);
+  assert.equal((await post(mf, '/' + guest.roomId + '/socket-ticket', undefined, guest)).status, 401);
+  assert.equal((await setClock(mf, host, base + 60_001)).rows, 1);
+});
+
+test('oversized chat frames close the socket without storing a message', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const peer = await attach(mf, host);
+  await syncChat(peer);
+  const closed = new Promise<number>((resolve) => peer.socket.addEventListener('close', (event) => resolve(event.code)));
+  say(peer, 'over-cap', '😀'.repeat(maxMessageBytes));
+  assert.equal(await closed, 1009);
+  const replacement = await attach(mf, host);
+  assert.equal((await syncChat(replacement)).highWater, 0);
 });

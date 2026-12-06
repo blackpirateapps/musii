@@ -78,6 +78,7 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
   await action(page, 'Copy invite').click();
   await expect(page.getByRole('status')).toHaveText('Connected · Invite copied.');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(hostLink);
+  await page.locator('summary').click();
   await action(page, 'Drop connection').click();
   await expect(page.getByRole('status')).toContainText('Reconnecting');
   await expect(action(page, 'Play')).toBeDisabled();
@@ -273,6 +274,7 @@ test('queue occurrence edits and Previous converge across simulated clients', as
   await expectOrder([first]);
   await expect(page.locator('#track')).toContainText('Take On Me');
 
+  await guest.locator('summary').click();
   await action(guest, 'Drop connection').click();
   await expect(edit(guestRows.first(), 'Remove from queue')).toBeDisabled();
   await action(page, 'Previous').click();
@@ -284,4 +286,74 @@ test('queue occurrence edits and Previous converge across simulated clients', as
   await expectOrder([third]);
   await page.getByLabel('Let guests control playback').uncheck();
   await expect(edit(guestRows.first(), 'Play queued song')).toBeDisabled();
+});
+
+test('room chat works on a phone-width guest and replays after a real socket drop', async ({ browser, page }, testInfo) => {
+  const guestContext = await browser.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+  try {
+    const guest = await guestContext.newPage();
+    const invite = await create(page);
+    await action(page, 'Chat').click();
+    await expect(page.locator('#chat-status')).toHaveText('No messages yet');
+    await expect(page.locator('#chat-track')).toHaveText('Nothing playing');
+    const send = async (sender: Page, message: string) => {
+      await sender.getByRole('textbox', { name: 'Message the room' }).fill(message);
+      await action(sender, 'Send').click();
+      await expect(sender.locator('#chat-messages .own').last()).toContainText(message);
+      await expect(sender.locator('#chat-pending')).toBeHidden();
+    };
+    await send(page, 'Welcome to the room');
+    await expect(page.locator('#chat-unread')).toBeHidden();
+
+    await join(guest, invite, 'Host');
+    await action(guest, 'Chat, unread messages').click();
+    await expect(guest.locator('#chat-messages')).toContainText('Welcome to the room');
+    await expect(guest.locator('#chat-unread')).toBeHidden();
+    await expect(guest.locator('#chat-participants')).toHaveText('2 participants');
+    await expect(guest.getByLabel('Let guests control playback')).toBeHidden();
+    await send(guest, '<b>Hello</b> 🎵');
+    await expect(page.locator('#chat-messages .chat-message:not(.own)').last()).toContainText('<b>Hello</b> 🎵');
+    await expect(page.locator('#chat-messages b')).toHaveCount(0);
+
+    const draft = guest.getByRole('textbox', { name: 'Message the room' });
+    await draft.fill('still drafting');
+    await guest.locator('summary').click();
+    await action(guest, 'Drop connection').click();
+    await expect(guest.locator('#chat-status')).toHaveText('Reconnecting…');
+    await expect(action(guest, 'Send')).toBeDisabled();
+    await guest.getByRole('button', { name: 'Close chat' }).click();
+    await send(page, 'Missed while offline');
+    await expect(guest.locator('#chat-messages')).not.toContainText('Missed while offline');
+    await action(guest, 'Reconnect').click();
+    await expect(action(guest, 'Chat, unread messages')).toBeVisible();
+    await action(guest, 'Chat, unread messages').click();
+    await expect(guest.locator('#chat-messages .chat-bubble')).toHaveText([
+      'Welcome to the room', '<b>Hello</b> 🎵', 'Missed while offline',
+    ]);
+    await expect(draft).toHaveValue('still drafting');
+    await expect(guest.locator('#chat-unread')).toBeHidden();
+    await expect(guest.locator('#diagnostics')).toContainText('"lastAppliedSequence": 3');
+    await expect(guest.locator('#diagnostics')).toContainText('"replayCount": 1');
+    await expect(guest.locator('#diagnostics')).not.toContainText('Missed while offline');
+    await expect(guest.locator('#diagnostics')).not.toContainText('credential');
+    await guest.locator('summary').click();
+
+    const capture = testInfo.outputPath('room-chat-phone.png');
+    await guest.locator('#room-chat').screenshot({ path: capture });
+    await testInfo.attach('room-chat-phone', { path: capture, contentType: 'image/png' });
+    await guest.locator('#mode').selectOption('youtube');
+    await send(guest, 'Chat works with the YouTube player selected');
+    await expect(page.locator('#chat-messages')).toContainText('Chat works with the YouTube player selected');
+    await send(page, Array(15).fill('A line of room conversation').join('\n'));
+    const history = guest.locator('#chat-history');
+    await expect.poll(() => history.evaluate((log) => log.scrollTop)).toBeGreaterThan(100);
+    await history.evaluate((log) => { log.scrollTop = 0; });
+    await send(page, 'Arrived while reading');
+    await expect(action(guest, 'New messages')).toBeVisible();
+    expect(await history.evaluate((log) => log.scrollTop)).toBe(0);
+    await action(guest, 'New messages').click();
+    await expect(guest.locator('#chat-unread')).toBeHidden();
+  } finally {
+    await guestContext.close();
+  }
 });

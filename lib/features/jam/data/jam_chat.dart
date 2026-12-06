@@ -1,0 +1,335 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../domain/jam_protocol.dart';
+
+enum JamChatState { loading, ready, reconnecting, unavailable }
+
+const _retryWindowMs = 60000;
+const _bodyCodePoints = 500;
+const _bodyBytes = 2048;
+final _invalidControls = RegExp(
+  r'[\x00-\x09\x0b-\x1f\x7f-\x9f\uD800-\uDFFF]',
+  unicode: true,
+);
+
+class JamChatMessage {
+  JamChatMessage.fromJson(JamJson data)
+    : sequence = data['sequence'] as int,
+      senderId = data['senderId'] as String,
+      senderName = data['senderName'] as String,
+      body = data['body'] as String,
+      clientId = data['clientId'] as String,
+      acceptedAt = DateTime.fromMillisecondsSinceEpoch(
+        data['acceptedAt'] as int,
+      );
+
+  final int sequence;
+  final String senderId;
+  final String senderName;
+  final String body;
+  final String clientId;
+  final DateTime acceptedAt;
+}
+
+class JamChatPending {
+  JamChatPending(this.body, this._firstAttempt) : _id = jamId();
+
+  final String body;
+  final String _id;
+  int _firstAttempt;
+  int? _retryAt;
+  String? _error;
+  bool _sending = false;
+  bool get sending => _sending;
+}
+
+class JamChat extends ChangeNotifier {
+  JamChat({required bool Function(JamJson) send, required VoidCallback recover})
+    : _send = send,
+      _recover = recover;
+
+  final bool Function(JamJson) _send;
+  final VoidCallback _recover;
+  final _clock = Stopwatch()..start();
+  final _messages = <JamChatMessage>[];
+  Timer? _sendTimer;
+  Timer? _syncTimer;
+  Timer? _retryTimer;
+  JamChatState _state = JamChatState.loading;
+  String? _memberId;
+  String _draft = '';
+  int? _applied;
+  int _lastRead = 0;
+  int _lastIncoming = 0;
+  bool _expiredGap = false;
+  bool _canResync = false;
+  String? _inputError;
+  JamChatPending? _pending;
+
+  JamChatState get state => _state;
+  bool get active => _memberId != null;
+  bool get unread => _lastIncoming > _lastRead;
+  bool get expiredGap => _expiredGap;
+  bool get canResync => _canResync;
+  int get messageCount => _messages.length;
+  JamChatMessage messageAt(int index) => _messages[index];
+  bool isOwn(JamChatMessage message) => message.senderId == _memberId;
+  String get draft => _draft;
+  JamChatPending? get pending => _pending;
+  int get _now => _clock.elapsedMilliseconds;
+  bool get canSend =>
+      _state == JamChatState.ready &&
+      _pending == null &&
+      _draft.trim().isNotEmpty;
+  bool get showRetry {
+    final pending = _pending;
+    return pending != null &&
+        !pending._sending &&
+        (pending._retryAt != null ||
+            pending._error == 'CHAT_TEMPORARY' &&
+                _now - pending._firstAttempt < _retryWindowMs);
+  }
+
+  bool get canRetry =>
+      showRetry &&
+      _state == JamChatState.ready &&
+      _now >= (_pending!._retryAt ?? 0);
+  String? get feedback => _pending?._sending == true
+      ? 'Sending…'
+      : switch (_pending?._error) {
+          'CHAT_INVALID_BODY' => 'Use up to 500 characters of plain text.',
+          'CHAT_INVALID_ID' => 'This message could not be sent.',
+          'CHAT_ID_REUSED' => 'This message ID is already in use.',
+          'CHAT_RATE_LIMIT' => 'You’re sending messages too quickly.',
+          'CHAT_BUFFER_FULL' => 'The room’s recent message buffer is full.',
+          'CHAT_REQUEST_LIMIT' => 'Too many requests. Try again shortly.',
+          'CHAT_NOT_SYNCED' => 'Chat is still connecting.',
+          'CHAT_TEMPORARY' => 'Delivery could not be confirmed.',
+          'CHAT_MEMBERSHIP' => 'Your room membership is unavailable.',
+          'CHAT_ROOM_ENDED' => 'This room has ended.',
+          null => _inputError,
+          _ => 'This message could not be sent.',
+        };
+
+  void start(String memberId) {
+    _memberId = memberId;
+    notifyListeners();
+  }
+
+  void connect({required bool supported}) {
+    _state = supported ? JamChatState.loading : JamChatState.unavailable;
+    _canResync = false;
+    if (supported) {
+      if (!_send({
+        'type': 'chat_sync',
+        if (_applied != null) 'after': _applied,
+      })) {
+        disconnect();
+        return;
+      }
+      _syncTimer = Timer(const Duration(seconds: 7), _syncFailed);
+    }
+    notifyListeners();
+  }
+
+  void disconnect() {
+    _syncTimer?.cancel();
+    _sendTimer?.cancel();
+    _state = JamChatState.reconnecting;
+    _canResync = false;
+    if (_pending case final pending? when pending._sending) {
+      pending._sending = false;
+      pending._error = 'CHAT_TEMPORARY';
+      _scheduleRetryUpdate(pending._firstAttempt + _retryWindowMs);
+    }
+    notifyListeners();
+  }
+
+  void reset() {
+    _cancelTimers();
+    _memberId = null;
+    _state = JamChatState.loading;
+    _messages.clear();
+    _draft = '';
+    _applied = null;
+    _lastRead = _lastIncoming = 0;
+    _pending = null;
+    _inputError = null;
+    _expiredGap = _canResync = false;
+    notifyListeners();
+  }
+
+  void _cancelTimers() {
+    _sendTimer?.cancel();
+    _syncTimer?.cancel();
+    _retryTimer?.cancel();
+  }
+
+  void reconnect() => _recover();
+
+  void receive(JamJson data) {
+    if (!active) return;
+    try {
+      switch (data['type']) {
+        case 'chat_replay' when _state == JamChatState.loading:
+          if (data['complete'] == true) {
+            _syncTimer?.cancel();
+            _applied = math.max(_applied ?? 0, data['highWater'] as int);
+            _expiredGap = data['expiredGap'] == true;
+            _state = JamChatState.ready;
+          } else {
+            final page = (data['messages'] as List)
+                .cast<JamJson>()
+                .map(JamChatMessage.fromJson)
+                .toList();
+            for (final message in page) {
+              _add(message);
+            }
+          }
+        case 'chat_message' when _state == JamChatState.ready:
+          final message = JamChatMessage.fromJson(data['message'] as JamJson);
+          if (message.sequence > (_applied ?? 0) + 1) {
+            _recover();
+            return;
+          }
+          _add(message);
+        case 'chat_ack'
+            when _pending != null && data['clientId'] == _pending!._id:
+          if ((data['sequence'] as int) > (_applied ?? 0)) {
+            _recover();
+            return;
+          }
+          _clearPending();
+        case 'chat_error':
+          if (data['clientId'] == null && _state == JamChatState.loading) {
+            _syncFailed();
+            return;
+          }
+          if (_pending case final pending?
+              when data['clientId'] == pending._id) {
+            _sendTimer?.cancel();
+            pending._sending = false;
+            pending._error = data['code'] as String;
+            final delay = data['retryAfterMs'] as int?;
+            pending._retryAt = delay == null ? null : _now + delay;
+            _scheduleRetryUpdate(
+              pending._retryAt ?? pending._firstAttempt + _retryWindowMs,
+            );
+          }
+      }
+    } on TypeError {
+      _syncFailed();
+      return;
+    }
+    notifyListeners();
+  }
+
+  void _syncFailed() {
+    _syncTimer?.cancel();
+    _state = JamChatState.unavailable;
+    _canResync = true;
+    notifyListeners();
+  }
+
+  void _add(JamChatMessage message) {
+    final own = isOwn(message);
+    if (own && _pending?._id == message.clientId) _clearPending();
+    if (message.sequence <= (_applied ?? 0)) return;
+    _messages.add(message);
+    _applied = message.sequence;
+    if (!own) _lastIncoming = message.sequence;
+  }
+
+  void markRead() {
+    if (_state != JamChatState.ready || _lastRead == _applied) return;
+    final wasUnread = unread;
+    _lastRead = _applied ?? 0;
+    if (wasUnread) notifyListeners();
+  }
+
+  void setDraft(String value) {
+    if (!active) return;
+    _draft = value;
+    _inputError = null;
+    notifyListeners();
+  }
+
+  bool submit() {
+    if (!canSend) return false;
+    final text = _draft.replaceAll(RegExp(r'\r\n?'), '\n');
+    final body = text.trim();
+    if (_invalidControls.hasMatch(text) ||
+        body.runes.length > _bodyCodePoints ||
+        utf8.encode(body).length > _bodyBytes) {
+      _inputError = 'Use up to 500 characters of plain text.';
+      notifyListeners();
+      return false;
+    }
+    _draft = '';
+    _pending = JamChatPending(body, _now);
+    _sendPending(_pending!);
+    return true;
+  }
+
+  void retry() {
+    if (canRetry) _sendPending(_pending!);
+  }
+
+  void _sendPending(JamChatPending pending) {
+    _retryTimer?.cancel();
+    if (pending._retryAt != null) pending._firstAttempt = _now;
+    pending._retryAt = null;
+    pending._error = null;
+    pending._sending = _send({
+      'type': 'chat_send',
+      'clientId': pending._id,
+      'body': pending.body,
+    });
+    if (pending._sending) {
+      _sendTimer = Timer(
+        const Duration(seconds: 5),
+        () => _unconfirmed(pending),
+      );
+    } else {
+      _unconfirmed(pending);
+      return;
+    }
+    notifyListeners();
+  }
+
+  void _unconfirmed(JamChatPending pending) {
+    pending._sending = false;
+    pending._error = 'CHAT_TEMPORARY';
+    _scheduleRetryUpdate(pending._firstAttempt + _retryWindowMs);
+    notifyListeners();
+  }
+
+  void _scheduleRetryUpdate(int time) {
+    _retryTimer?.cancel();
+    if (time > _now) {
+      _retryTimer = Timer(Duration(milliseconds: time - _now), notifyListeners);
+    }
+  }
+
+  void dismiss() {
+    if (_pending?._sending != false) return;
+    _clearPending();
+    notifyListeners();
+  }
+
+  void _clearPending() {
+    _sendTimer?.cancel();
+    _retryTimer?.cancel();
+    _pending = null;
+  }
+
+  @override
+  void dispose() {
+    _cancelTimers();
+    super.dispose();
+  }
+}

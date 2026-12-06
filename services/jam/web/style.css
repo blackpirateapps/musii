@@ -34,3 +34,25 @@ summary { cursor: pointer; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 @media (max-width: 44rem) { .columns { grid-template-columns: 1fr; gap: 1rem; } }
+
+#members { display: flex; align-items: center; gap: .5rem; overflow-x: auto; padding: .25rem; list-style: none; }
+#members li { flex: 0 0 auto; display: flex; align-items: center; gap: .4rem; max-width: 16rem; padding: .25rem .5rem; border: 1px solid #3e3b50; border-radius: .65rem; }
+#members .member-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#members button { flex: none; }
+#chat-unread { display: inline-block; width: .55rem; height: .55rem; margin-inline-start: .25rem; border-radius: 50%; background: #ff5384; }
+#room-chat { margin-block: 0 1.5rem; background: #271e26; padding: clamp(.7rem, 3vw, 1.25rem); }
+#room-chat .room-heading { margin-bottom: .4rem; }
+#chat-participants, #chat-track, #chat-status, #chat-feedback { color: #e0cdd4; }
+#chat-track { border-bottom: 1px solid #56414b; padding-bottom: .6rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#chat-history { block-size: clamp(8rem, 38dvh, 23rem); overflow-y: auto; overscroll-behavior: contain; padding: .3rem .2rem; }
+.chat-message, #chat-pending { display: flex; flex-direction: column; align-items: flex-start; margin: .5rem 0; }
+.chat-message.own, #chat-pending { align-items: flex-end; }
+.chat-meta { font-size: .85rem; color: #e0cdd4; overflow-wrap: anywhere; }
+.chat-bubble { max-width: min(85%, 38rem); margin: 0; padding: .4rem .75rem; background: #433740; border-radius: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.own .chat-bubble, #chat-pending .chat-bubble { background: #782443; }
+#chat-pending { opacity: .75; }
+#chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: end; margin-top: .65rem; }
+#chat-draft { font: inherit; color: inherit; field-sizing: content; resize: none; max-height: 7rem; min-height: 2.75rem; padding: .55rem .75rem; border: 1px solid #79616e; border-radius: .9rem; background: #382b35; }
+#room-chat button, #chat-toggle { min-height: 44px; min-width: 44px; }
+#chat-form button { background: #c52958; color: white; border-color: #c52958; font-size: 1.25rem; }
+#chat-new, #chat-send-status { margin-top: .5rem; }

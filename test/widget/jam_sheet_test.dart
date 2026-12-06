@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/features/jam/data/jam_chat.dart';
 import 'package:musii/features/jam/data/jam_controller.dart';
 import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/jam/presentation/jam_providers.dart';
@@ -26,6 +27,10 @@ const _names = ['Sudip', 'Riya', 'Arjun', 'Mira', 'Kabir'];
 
 class _Room {
   _Room() {
+    chat.start('member-0');
+    chat.connect(supported: true);
+    chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
+    when(() => jam.chat).thenReturn(chat);
     when(() => jam.addListener(any())).thenAnswer(
       (call) =>
           _updates.addListener(call.positionalArguments.single as VoidCallback),
@@ -95,6 +100,14 @@ class _Room {
   }
 
   final jam = _Jam();
+  final chatFrames = <JamJson>[];
+  late final chat = JamChat(
+    send: (frame) {
+      chatFrames.add(frame);
+      return true;
+    },
+    recover: () {},
+  );
   final _updates = ValueNotifier(0);
   final _members = [0];
   bool guestControls = false;
@@ -104,6 +117,20 @@ class _Room {
   final queue = <JamJson>[];
 
   void changed() => _updates.value++;
+
+  void receiveChat(int sequence, String body, {JamJson? sent}) {
+    chat.receive({
+      'type': 'chat_message',
+      'message': {
+        'sequence': sequence,
+        'senderId': sent == null ? 'member-1' : 'member-0',
+        'senderName': 'Sudip',
+        'body': body,
+        'clientId': sent?['clientId'] ?? 'message-$sequence',
+        'acceptedAt': 1700000000000 + sequence,
+      },
+    });
+  }
 
   void addTracks() {
     current = _song('current', 'Current song');
@@ -159,6 +186,7 @@ Future<void> _openJam(
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(room._updates.dispose);
+  addTearDown(room.chat.dispose);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -215,12 +243,25 @@ void main() {
     room.fill();
     await tester.pumpAndSettle();
     expect(find.text('Room full'), findsOneWidget);
-    expect(find.text('5 of 5'), findsOneWidget);
-    final participantYs = _names.map(
-      (name) => tester.getCenter(find.text(name)).dy,
+    expect(find.text('5 of 5 participants'), findsOneWidget);
+    final participantYs = List.generate(
+      _names.length,
+      (index) => tester.getCenter(find.byKey(ValueKey('member-$index'))).dy,
     );
-    expect(participantYs.toSet(), hasLength(_names.length));
-    expect(find.text('Invite'), findsNothing);
+    expect(participantYs.toSet(), hasLength(1));
+    expect(_button(tester, find.text('Invite')).onPressed, isNull);
+    expect(find.text('Chat').hitTestable(), findsOneWidget);
+    await tester.drag(
+      find.byKey(const PageStorageKey('jam-participants')),
+      const Offset(-570, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kabir').hitTestable(), findsOneWidget);
+    await tester.drag(
+      find.byKey(const PageStorageKey('jam-participants')),
+      const Offset(570, 0),
+    );
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Riya'));
     await tester.pumpAndSettle();
@@ -254,12 +295,125 @@ void main() {
               of: find.byType(CustomScrollView),
               matching: find.byType(Scrollable),
             )
-            .last,
+            .first,
       );
       await tester.pumpAndSettle();
       await tester.tap(endJam);
       await tester.pumpAndSettle();
       expect(find.text('End Jam?'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Room chat preserves queue, read position and draft across sheets',
+    (tester) async {
+      final room = _Room()..fill();
+      room.queue.addAll([
+        for (var i = 1; i <= 16; i++) _song('entry-$i', 'Queue song $i'),
+      ]);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _openJam(tester, room, size: const Size(360, 690), textScale: 1.6);
+      final queueScroll = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Queue song 8'),
+        180,
+        scrollable: queueScroll,
+      );
+      final queuePosition = tester.state<ScrollableState>(queueScroll).position;
+      final queueOffset = queuePosition.pixels;
+      final invite = find.ancestor(
+        of: find.text('Invite'),
+        matching: find.byType(CupertinoButton),
+      );
+      final chat = find.ancestor(
+        of: find.text('Chat'),
+        matching: find.byType(CupertinoButton),
+      );
+      expect(tester.getSize(invite).width, tester.getSize(chat).width);
+      expect(tester.getCenter(invite).dy, tester.getCenter(chat).dy);
+      for (var i = 1; i <= 18; i++) {
+        room.receiveChat(i, 'A message from Sudip number $i');
+      }
+      await tester.pump();
+      expect(find.bySemanticsLabel('Chat, unread messages'), findsOneWidget);
+      await tester.tap(chat);
+      await tester.pumpAndSettle();
+      expect(find.text('Room chat'), findsOneWidget);
+      expect(find.text('5 participants'), findsOneWidget);
+      expect(
+        find.text('A message from Sudip number 18').hitTestable(),
+        findsOneWidget,
+      );
+      expect(room.chat.unread, isFalse);
+      final history = find.byWidgetPredicate(
+        (widget) => widget is CustomScrollView && widget.anchor == 1,
+      );
+      await tester.drag(history, const Offset(0, 280));
+      await tester.pumpAndSettle();
+      final scroll = tester.widget<CustomScrollView>(history).controller!;
+      final position = scroll.offset;
+      expect(position, lessThan(-36));
+      room.receiveChat(19, '<b>Another message</b>');
+      await tester.pumpAndSettle();
+      expect(scroll.offset, position);
+      await tester.tap(find.text('New messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('<b>Another message</b>').hitTestable(), findsOneWidget);
+      expect(room.chat.unread, isFalse);
+
+      final composer = find.byType(CupertinoTextField);
+      await tester.enterText(composer, '   ');
+      expect(_button(tester, find.bySemanticsLabel('Send')).onPressed, isNull);
+      await tester.enterText(composer, 'my unsent draft');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Close chat').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsLabel('Send').hitTestable(), findsOneWidget);
+      expect(history.hitTestable(), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Close chat'));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.text('Room chat'), findsNothing);
+      expect(queuePosition.pixels, queueOffset);
+      expect(_button(tester, find.text('Chat')).focusNode?.hasFocus, isTrue);
+      await tester.tap(chat);
+      await tester.pumpAndSettle();
+      expect(find.text('my unsent draft'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Send'));
+      await tester.pumpAndSettle();
+      expect(room.chat.pending?.sending, isTrue);
+      expect(find.text('Sending…'), findsOneWidget);
+      final sent = room.chatFrames.last;
+      room.chat.disconnect();
+      await tester.pumpAndSettle();
+      expect(find.text('Reconnecting…'), findsOneWidget);
+      expect(_button(tester, find.text('Retry send')).onPressed, isNull);
+      room.chat.connect(supported: true);
+      expect(room.chatFrames.last, {'type': 'chat_sync', 'after': 19});
+      room.chat.receive({
+        'type': 'chat_replay',
+        'complete': true,
+        'highWater': 19,
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry send'));
+      await tester.pumpAndSettle();
+      expect(room.chatFrames.last, sent);
+      room.receiveChat(20, sent['body'] as String, sent: sent);
+      await tester.pumpAndSettle();
+      expect(find.text('my unsent draft'), findsOneWidget);
+      expect(find.text('Sending…'), findsNothing);
+      expect(room.chat.unread, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      verifyNever(() => room.jam.leave());
     },
   );
   testWidgets(
@@ -388,6 +542,7 @@ void main() {
       final drag = await tester.startGesture(start);
       await drag.moveBy(const Offset(0, -20));
       await tester.pump();
+      room.receiveChat(1, 'A message during a queue drag');
       for (var y = start.dy - 30; y > first.dy - 22; y -= 12) {
         await drag.moveTo(Offset(start.dx, y));
         await tester.pump(const Duration(milliseconds: 80));
@@ -539,7 +694,7 @@ void main() {
           of: find.byType(CustomScrollView),
           matching: find.byType(Scrollable),
         )
-        .last;
+        .first;
     await tester.scrollUntilVisible(
       find.text(title),
       140,

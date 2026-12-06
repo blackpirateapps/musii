@@ -1,6 +1,14 @@
 export const protocol = 'musii-jam.v1';
 export const maxMessageBytes = 8192;
 export const maxMembers = 5;
+export const chatRetentionMs = 15 * 60_000;
+export const chatCleanupDelayMs = 30_000;
+export const chatRateWindowMs = 10_000;
+export const chatMemberLimit = 5;
+export const chatRoomLimit = 300;
+export const chatBodyCodePoints = 500;
+export const chatBodyBytes = 2048;
+export const chatRetryMs = 60_000;
 export const trackChangeQuietMs = 900;
 export const playbackDriftMs = 5000;
 export const graceMs = 60_000;
@@ -35,6 +43,7 @@ export type Snapshot = {
   guestControls?: boolean;
   inviteVersion?: number;
   canGoPrevious?: boolean;
+  chat?: boolean;
   active: Anchor | null;
   pending: Anchor | null;
   currentTrack: Entry | null;
@@ -56,7 +65,19 @@ export type Ack = {
 export type Pong = {
   type: 'clock_pong'; probeId: string; clockEpoch: string; serverReceivedAtMs: number; serverSentAtMs: number;
 };
-export type ServerMessage = Snapshot | Ack | Pong
+export type ChatMessage = {
+  sequence: number; senderId: string; senderName: string; body: string; clientId: string; acceptedAt: number;
+};
+export type ChatErrorCode = 'CHAT_INVALID_ID' | 'CHAT_INVALID_BODY' | 'CHAT_ID_REUSED' | 'CHAT_INVALID_CURSOR'
+  | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_REQUEST_LIMIT' | 'CHAT_NOT_SYNCED'
+  | 'CHAT_MEMBERSHIP' | 'CHAT_ROOM_ENDED' | 'CHAT_TEMPORARY';
+export type ChatEvent =
+  | { type: 'chat_replay'; messages: ChatMessage[] }
+  | { type: 'chat_replay'; complete: true; highWater: number; expiredGap: boolean }
+  | { type: 'chat_message'; message: ChatMessage }
+  | { type: 'chat_ack'; clientId: string; sequence: number }
+  | { type: 'chat_error'; code: ChatErrorCode; clientId?: string; retryAt?: number; retryAfterMs?: number };
+export type ServerMessage = Snapshot | Ack | Pong | ChatEvent
   | { type: 'room_ended'; reason: string }
   | { type: 'playback_diagnostic'; entryId: string; deltaMs: number };
 
@@ -83,6 +104,21 @@ function cleanText(value: unknown, points: number, bytes: number, code: string):
 
 export function displayName(value: unknown): string {
   return cleanText(value, 24, 96, 'INVALID_NAME');
+}
+
+export function chatClientId(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
+}
+
+export function chatBody(value: unknown): string {
+  if (typeof value !== 'string') throw new RequestError('CHAT_INVALID_BODY');
+  const text = value.replace(/\r\n?/g, '\n');
+  if (/[\x00-\x09\x0b-\x1f\x7f-\x9f\p{Cs}]/u.test(text)) throw new RequestError('CHAT_INVALID_BODY');
+  const trimmed = text.trim();
+  if (!trimmed || [...trimmed].length > chatBodyCodePoints || encoder.encode(trimmed).length > chatBodyBytes) {
+    throw new RequestError('CHAT_INVALID_BODY');
+  }
+  return trimmed;
 }
 
 export function track(value: unknown): Track {

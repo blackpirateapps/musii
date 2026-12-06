@@ -2,6 +2,7 @@ import {
   type Action, type Anchor, type Command, type ServerMessage, type Session, type Snapshot,
   maxMembers, opaque, playbackDriftMs, project, protocol, roomPattern,
 } from '../src/protocol';
+import { WebRoomChat } from './chat';
 import { RoomClock } from './clock';
 import { fixtures } from './fixtures';
 import { attachYouTube, IFramePlayer, type LocalPlayer, SimulatedPlayer } from './player';
@@ -58,6 +59,15 @@ const serverNow = () => clock.serverTime(performance.now());
 const ownMember = () => snapshot?.members.find((member) => member.memberId === membership?.memberId);
 const socketOpen = () => socket?.readyState === WebSocket.OPEN;
 const connected = () => socketOpen() && connection === 'Connected';
+const chat = new WebRoomChat((frame) => {
+  if (!connected() || leaving) return false;
+  try {
+    socket!.send(JSON.stringify(frame));
+    return true;
+  } catch {
+    return false;
+  }
+}, () => void connect());
 const seatFree = () => !!snapshot && snapshot.members.length < maxMembers;
 const canControl = () => ownMember()?.role === 'host' || snapshot?.guestControls === true;
 const isQueueEdit = (action: Action) =>
@@ -156,6 +166,7 @@ function describe(error: unknown): string {
 
 function setMembership(session: Session) {
   membership = { roomId: session.roomId, memberId: session.memberId, credential: session.credential };
+  chat.start();
   writeStored('sessionStorage', sessionKey, JSON.stringify(membership));
   inviteUrl = session.inviteUrl;
   inviteExpires = performance.now() + 29 * 60_000;
@@ -208,6 +219,7 @@ function clearRoom(message: string) {
   membership = undefined;
   writeStored('sessionStorage', sessionKey);
   snapshot = undefined;
+  chat.reset();
   inviteUrl = undefined;
   inviteVersion = 0;
   showCopyFallback();
@@ -226,6 +238,7 @@ async function connect() {
   clearTimeout(reconnectTimer);
   const currentAttempt = ++attempt;
   socket?.close();
+  if (connection !== 'Offline') chat.disconnect();
   connection = snapshot ? 'Reconnecting' : 'Connecting';
   render();
   try {
@@ -262,6 +275,7 @@ async function connect() {
 function retryConnection(currentAttempt: number) {
   if (attempt !== currentAttempt || !membership || manuallyDropped || leaving) return;
   connection = 'Reconnecting';
+  chat.disconnect();
   render();
   clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(() => void connect(), reconnectDelay);
@@ -335,7 +349,10 @@ function receive(message: ServerMessage) {
       }
       if (message.active?.entryId !== snapshot?.active?.entryId) guestDiagnostic = '';
       snapshot = message;
-      if (reconnected) retryCommands();
+      if (reconnected) {
+        if (membership) chat.connect(message, membership.memberId);
+        retryCommands();
+      }
       applyTimeline();
       render();
       break;
@@ -353,6 +370,12 @@ function receive(message: ServerMessage) {
       break;
     case 'room_ended':
       if (!leaving) clearRoom(messages[message.reason] ?? messages.ROOM_ENDED);
+      break;
+    case 'chat_ack':
+    case 'chat_error':
+    case 'chat_message':
+    case 'chat_replay':
+      chat.receive(message);
   }
 }
 
@@ -448,6 +471,7 @@ function render() {
     ? [roomStatus, pageMessage].filter(Boolean).join(' · ')
     : pageMessage || 'Ready to create or join a room.';
   const track = snapshot?.currentTrack;
+  chat.updateRoom(snapshot);
   element('track').textContent = track ? track.title + (track.artist ? ' · ' + track.artist : '') : 'No track cued';
   element('pending').hidden = !snapshot?.pending;
   const nextEntry = snapshot?.queue.find((entry) => entry.entryId === snapshot?.pending?.entryId);
@@ -468,9 +492,13 @@ function render() {
   const guestControls = element<HTMLInputElement>('guest-controls');
   if (!updatingRoom) guestControls.checked = snapshot?.guestControls === true;
   guestControls.disabled = !online || updatingRoom;
-  element('members').replaceChildren(...(snapshot?.members.map((m) => {
+  element('members').replaceChildren(...(snapshot?.members.slice().sort((a, b) => Number(b.role === 'host') - Number(a.role === 'host')).map((m) => {
     const item = document.createElement('li');
-    item.textContent = m.displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting');
+    const name = document.createElement('span');
+    name.className = 'member-name';
+    name.textContent = m.displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting');
+    name.title = name.textContent;
+    item.append(name);
     if (host && m.role === 'guest') {
       const remove = document.createElement('button');
       remove.textContent = 'Remove';
@@ -532,7 +560,7 @@ function updateDiagnostics() {
     entryId: active?.entryId, revision: snapshot?.revision, playbackRevision: snapshot?.playbackRevision,
     active: snapshot?.active, pending: snapshot?.pending, rttMs: clock.rtt,
     offsetMs: clock.offset, projectedMs: projected, measuredMs: measured, measuredDurationMs: duration,
-    driftMs: drift, lastCorrection: correction,
+    driftMs: drift, lastCorrection: correction, chat: chat.diagnostics,
   }, null, 2);
   return { active, drift, duration, mismatch };
 }
@@ -665,13 +693,17 @@ element('buffer').onclick = () => {
 element('drop').onclick = () => {
   manuallyDropped = true;
   attempt++;
+  clearTimeout(reconnectTimer);
   socket?.close();
+  socket = undefined;
+  chat.disconnect();
   connection = 'Reconnecting · simulation paused the connection';
   render();
 };
 element('reconnect').onclick = () => { manuallyDropped = false; void connect(); };
 element('copy-diagnostics').onclick = async () => {
   try {
+    updateDiagnostics();
     await navigator.clipboard.writeText(element('diagnostics').textContent ?? '');
     report('Diagnostics copied.');
   } catch { report('Could not copy diagnostics.'); }
@@ -709,6 +741,7 @@ try {
   const stored = JSON.parse(readStored('sessionStorage', sessionKey) ?? 'null') as Membership | null;
   if (stored && roomPattern.test(stored.roomId) && opaque.test(stored.credential)) {
     membership = stored;
+    chat.start();
     if (inviteFromFragment && inviteFromFragment.roomId !== stored.roomId) {
       pageMessage = 'Leave the current room before joining the new invite.';
     }

@@ -57,6 +57,7 @@ export function snapshot(room: Room, memberId?: string): Snapshot {
     guestControls: room.guestControls ?? false,
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
     canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
+    chat: true,
     active: view.active, pending: view === room ? room.pending : null,
     currentTrack: view.currentTrack, queue: room.queue,
     members: room.members.map(({ memberId, role, displayName, socketId }) => ({

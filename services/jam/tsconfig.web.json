@@ -4,5 +4,6 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node", "vite/client"]
   },
-  "include": ["web", "test", "browser-test", "playwright.config.ts"]
+  "include": ["web", "test", "browser-test", "playwright.config.ts"],
+  "exclude": ["test/clock-worker.ts"]
 }

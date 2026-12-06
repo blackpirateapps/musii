@@ -24,9 +24,32 @@
   <section id="room" hidden aria-label="Listening room">
     <div class="room-heading">
       <div><h2 id="track">Queue is empty</h2><p id="pending" hidden></p></div>
-      <div class="row"><button id="copy-invite">Copy invite</button><button id="rotate-invite">New invite</button><button id="leave">Leave</button></div>
+      <div class="row"><button id="copy-invite">Copy invite</button><button id="rotate-invite">New invite</button><button id="chat-toggle" aria-controls="room-chat" aria-expanded="false">Chat <span id="chat-unread" aria-hidden="true" hidden></span></button><button id="leave">Leave</button></div>
     </div>
     <input id="copy-fallback" type="text" aria-label="Invite link to copy" readonly hidden>
+    <section id="room-chat" aria-labelledby="chat-title" hidden>
+      <div class="room-heading">
+        <div><h2 id="chat-title" tabindex="-1">Room chat</h2><p id="chat-participants"></p></div>
+        <button id="chat-close" type="button" aria-label="Close chat">Close</button>
+      </div>
+      <p id="chat-track"></p>
+      <p id="chat-status" role="status"></p>
+      <button id="chat-sync-retry" type="button" hidden>Retry chat</button>
+      <div id="chat-history" role="log" aria-label="Room messages" tabindex="0">
+        <div id="chat-messages"></div>
+        <div id="chat-pending" hidden><p id="chat-pending-body" class="chat-bubble"></p></div>
+      </div>
+      <button id="chat-new" type="button" hidden>New messages</button>
+      <div class="row" id="chat-send-status" hidden>
+        <span id="chat-feedback" role="status"></span>
+        <button id="chat-retry" type="button" hidden>Retry send</button>
+        <button id="chat-dismiss" type="button" hidden>Dismiss</button>
+      </div>
+      <form id="chat-form">
+        <textarea id="chat-draft" rows="1" autocomplete="off" aria-label="Message the room" placeholder="Message the room…"></textarea>
+        <button id="chat-send" type="submit" aria-label="Send" class="primary">↑</button>
+      </form>
+    </section>
     <div class="columns">
       <div>
         <h3>Playback</h3>
@@ -47,13 +70,13 @@
         <div id="simulation">
           <label>Simulated load delay (ms) <input id="load-delay" type="number" min="0" max="30000" step="100" value="0"></label>
           <div class="row">
-            <button id="buffer">Add simulated buffer delay</button><button id="drop">Drop connection</button><button id="reconnect">Reconnect</button>
+            <button id="buffer">Add simulated buffer delay</button>
           </div>
         </div>
         <p id="player-status"></p>
       </div>
       <div>
-        <h3 id="participants">Participants</h3><ul id="members"></ul>
+        <h3 id="participants">Participants</h3><ul id="members" tabindex="0" aria-labelledby="participants"></ul>
         <label id="guest-controls-setting" hidden><input id="guest-controls" type="checkbox"> Let guests control playback</label>
         <h3>Queue</h3><ol id="queue"></ol>
         <form id="enqueue-form">
@@ -62,7 +85,7 @@
         </form>
       </div>
     </div>
-    <details><summary>Diagnostics</summary><pre id="diagnostics"></pre><button id="copy-diagnostics">Copy diagnostics</button></details>
+    <details><summary>Diagnostics</summary><div class="row"><button id="drop">Drop connection</button><button id="reconnect">Reconnect</button></div><pre id="diagnostics"></pre><button id="copy-diagnostics">Copy diagnostics</button></details>
   </section>
 </main>
 <script type="module" src="/main.ts"></script>

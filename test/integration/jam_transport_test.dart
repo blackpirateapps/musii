@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/core/storage/secure_credential_store.dart';
+import 'package:musii/features/jam/data/jam_chat.dart';
 import 'package:musii/features/jam/data/jam_controller.dart';
 import 'package:musii/features/jam/data/jam_transport.dart';
 import 'package:musii/features/jam/domain/jam_protocol.dart';
@@ -41,6 +42,7 @@ void main() {
         'clockEpoch': 'clock',
         'revision': 1,
         'playbackRevision': 0,
+        'chat': true,
         'active': null,
         'pending': null,
         'currentTrack': null,
@@ -66,6 +68,8 @@ void main() {
       final enqueue = Completer<void>();
       final sharedTransport = Completer<void>();
       final moveReceived = Completer<void>();
+      final chatSent = Completer<JamJson>();
+      final chatCursors = <Object?>[];
       final closingSockets = <WebSocket>{};
 
       Future<void> disconnect(WebSocket connection) async {
@@ -123,6 +127,57 @@ void main() {
                     'serverSentAtMs': now,
                   }),
                 );
+              } else if (data['type'] == 'chat_sync') {
+                chatCursors.add(data['after']);
+                final resumed = chatSent.isCompleted;
+                if (resumed) {
+                  unawaited(
+                    chatSent.future.then((sent) {
+                      final time = DateTime.now().millisecondsSinceEpoch;
+                      connection.add(
+                        jsonEncode({
+                          'type': 'chat_replay',
+                          'messages': [
+                            {
+                              'sequence': 1,
+                              'senderId': guest,
+                              'senderName': 'Guest',
+                              'body': sent['body'],
+                              'clientId': sent['clientId'],
+                              'acceptedAt': time,
+                            },
+                            {
+                              'sequence': 2,
+                              'senderId': host,
+                              'senderName': 'Host',
+                              'body': 'While you were offline',
+                              'clientId': 'peer',
+                              'acceptedAt': time,
+                            },
+                          ],
+                        }),
+                      );
+                      connection.add(
+                        jsonEncode({
+                          'type': 'chat_replay',
+                          'complete': true,
+                          'highWater': 2,
+                        }),
+                      );
+                    }),
+                  );
+                } else {
+                  connection.add(
+                    jsonEncode({
+                      'type': 'chat_replay',
+                      'complete': true,
+                      'highWater': 0,
+                    }),
+                  );
+                }
+              } else if (data['type'] == 'chat_send') {
+                // The service commits this frame. The client misses the broadcast and ACK.
+                chatSent.complete(data);
               } else {
                 received.add(data);
                 if (!enqueue.isCompleted) enqueue.complete();
@@ -189,10 +244,25 @@ void main() {
         fail('Timed out waiting for a Jam snapshot');
       }
 
+      Future<void> chatReady() async {
+        for (var i = 0; i < 150; i++) {
+          if (jam.chat.state == JamChatState.ready) return;
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        fail('Timed out waiting for chat replay');
+      }
+
       expect(await jam.join('Guest', JamInvite(roomId, invite)), isTrue);
       await connected();
       expect(jam.host, isFalse);
       expect(jam.controlsPlayback, isFalse);
+      await chatReady();
+      jam.chat.setDraft('  <b>hello</b> 🎵  ');
+      expect(jam.chat.submit(), isTrue);
+      expect(
+        (await chatSent.future.timeout(const Duration(seconds: 3)))['body'],
+        '<b>hello</b> 🎵',
+      );
       expect(
         await jam.roomCommand(
           JamAction.removeEntry,
@@ -254,12 +324,20 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
       await connected();
+      await chatReady();
       expect(ticketCount, 2);
+      expect(chatCursors, [null, 0]);
+      expect(jam.chat.pending, isNull);
+      expect(jam.chat.messageCount, 2);
+      expect(jam.chat.isOwn(jam.chat.messageAt(0)), isTrue);
+      expect(jam.chat.unread, isTrue);
       expect(
         received.where((message) => message['action'] == 'moveEntry'),
         hasLength(1),
       );
       expect(await jam.leave(), isTrue);
+      expect(jam.chat.messageCount, 0);
+      expect(jam.chat.unread, isFalse);
       expect(await store.read('musii.jam.membership.v1'), isNull);
       verify(() => audio.endJam(jam)).called(1);
     },

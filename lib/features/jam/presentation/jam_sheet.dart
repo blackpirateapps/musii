@@ -7,10 +7,12 @@ import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
+import '../data/jam_chat.dart';
 import '../data/jam_controller.dart';
 import '../domain/jam_protocol.dart';
 
 part 'jam_queue.dart';
+part 'jam_chat_sheet.dart';
 
 const jamPlatform = MethodChannel('com.blackpirateapps.musii/jam');
 
@@ -391,12 +393,16 @@ class _JamPill extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.primary = false,
+    this.unread = false,
+    this.focusNode,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
   final bool primary;
+  final bool unread;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -405,6 +411,7 @@ class _JamPill extends StatelessWidget {
     return CupertinoButton(
       padding: EdgeInsets.zero,
       minimumSize: const Size(44, 44),
+      focusNode: focusNode,
       onPressed: onPressed,
       child: Opacity(
         opacity: onPressed == null ? .45 : 1,
@@ -443,10 +450,12 @@ class _JamPill extends StatelessWidget {
               Flexible(
                 child: Text(
                   label,
+                  semanticsLabel: unread ? '$label, unread messages' : label,
                   textAlign: TextAlign.center,
                   style: _actionStyle.copyWith(color: foreground),
                 ),
               ),
+              if (unread) ...[const SizedBox(width: 5), const _ChatDot()],
             ],
           ),
         ),
@@ -478,69 +487,40 @@ class _ParticipantsCard extends StatelessWidget {
     Color(0xFF6A5678),
   ];
 
-  Widget _singleParticipant(JamMember member) {
-    return Row(
-      children: [
-        _Avatar(member: member, color: _colors.first),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                member.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 17, height: 1.24),
-              ),
-              _memberStatus(member, fontSize: 14),
-            ],
+  Widget _participantTile(JamMember member, Color color) {
+    final role = member.host ? 'Host' : 'Guest';
+    final presence = member.connected ? '' : ', reconnecting';
+    final tile = Semantics(
+      label: '${member.name}, $role$presence',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          _Avatar(name: member.name, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  member.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
+                if (member.host || !member.connected)
+                  Text(
+                    member.connected
+                        ? role
+                        : '${member.host ? 'Host · ' : ''}Reconnecting',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: _secondary),
+                  ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        const Expanded(
-          child: Text(
-            '1 of $jamMaxMembers participants',
-            textAlign: TextAlign.end,
-            style: TextStyle(fontSize: 14, color: _secondary),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _memberStatus(JamMember member, {required double fontSize}) {
-    return Text(
-      [
-        if (member.host) 'Host',
-        if (!member.connected) 'Reconnecting',
-      ].join(' · '),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: fontSize, height: 1.24, color: _secondary),
-    );
-  }
-
-  Widget _participantTile(int index) {
-    final member = members[index];
-    final tile = Row(
-      children: [
-        _Avatar(member: member, color: _colors[index % _colors.length]),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                member.name,
-                style: const TextStyle(fontWeight: FontWeight.w500),
-              ),
-              if (member.host || !member.connected)
-                _memberStatus(member, fontSize: 14),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
     );
     final remove = onRemoveGuest;
     if (member.host || remove == null) return tile;
@@ -557,6 +537,14 @@ class _ParticipantsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sorted = [
+      ...members.where((member) => member.host),
+      ...members.where((member) => !member.host),
+    ];
+    final tileWidth = math.min(
+      210.0,
+      105 + MediaQuery.textScalerOf(context).scale(16) * 2,
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         color: const Color(0x0BFFF3F4),
@@ -566,49 +554,30 @@ class _ParticipantsCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(11, 11, 9, 9),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (members.length == 1)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: _singleParticipant(members.single),
-              )
-            else ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: const Text(
-                          'Participants',
-                          style: TextStyle(
-                            fontSize: 17,
-                            height: 1.24,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+            Text(
+              '${members.length} of $jamMaxMembers participants',
+              style: const TextStyle(fontSize: 14, color: _secondary),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            SingleChildScrollView(
+              key: const PageStorageKey('jam-participants'),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (index, member) in sorted.indexed)
+                    SizedBox(
+                      key: ValueKey(member.id),
+                      width: tileWidth,
+                      child: _participantTile(
+                        member,
+                        _colors[index % _colors.length],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${members.length} of $jamMaxMembers',
-                      style: const TextStyle(fontSize: 14.5, color: _secondary),
-                    ),
-                  ],
-                ),
+                ],
               ),
-              const SizedBox(height: AppSpacing.xs),
-              for (var i = 0; i < members.length; i++)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 4,
-                  ),
-                  child: _participantTile(i),
-                ),
-              const SizedBox(height: 4),
-            ],
+            ),
             if (isHost) ...[
               const Padding(
                 padding: EdgeInsets.fromLTRB(6, 11, 5, 7),
@@ -647,20 +616,21 @@ class _ParticipantsCard extends StatelessWidget {
 }
 
 class _Avatar extends StatelessWidget {
-  const _Avatar({required this.member, required this.color});
+  const _Avatar({required this.name, required this.color, this.size = 40});
 
-  final JamMember member;
+  final String name;
   final Color color;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
-    final name = member.name.trim();
+    final trimmed = name.trim();
     return ExcludeSemantics(
       child: Container(
-        width: 40,
-        height: 40,
+        width: size,
+        height: size,
         alignment: Alignment.center,
-        padding: const EdgeInsets.all(8),
+        padding: EdgeInsets.all(size * .20),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: color,
@@ -669,8 +639,8 @@ class _Avatar extends StatelessWidget {
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
-            name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
+            trimmed.isEmpty ? '?' : trimmed.characters.first.toUpperCase(),
+            style: TextStyle(fontSize: size * .45, fontWeight: FontWeight.w500),
           ),
         ),
       ),

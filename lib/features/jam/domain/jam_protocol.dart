@@ -228,6 +228,7 @@ class JamSnapshot {
       guestControls = data['guestControls'] == true,
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       canGoPrevious = data['canGoPrevious'] as bool?,
+      supportsChat = data['chat'] == true,
       active = _optional(data['active'], JamAnchor.fromJson),
       pending = _optional(data['pending'], JamAnchor.fromJson),
       current = _optional(data['currentTrack'], JamEntry.fromJson),
@@ -246,6 +247,7 @@ class JamSnapshot {
   final bool guestControls;
   final int inviteVersion;
   final bool? canGoPrevious;
+  final bool supportsChat;
   final JamAnchor? active;
   final JamAnchor? pending;
   final JamEntry? current;

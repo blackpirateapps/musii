@@ -11,6 +11,7 @@ import '../../playback/data/repositories/playback_repository_impl.dart';
 import '../../youtube_music/data/youtube_music_client.dart';
 import '../../youtube_music/data/youtube_music_repository.dart';
 import '../domain/jam_protocol.dart';
+import 'jam_chat.dart';
 import 'jam_transport.dart';
 
 class JamController extends ChangeNotifier implements JamPlaybackDelegate {
@@ -26,6 +27,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   static const _credentialKey = 'musii.jam.membership.v1';
   static const _nameKey = 'musii.jam.displayName';
   final JamTransport transport;
+  late final chat = JamChat(
+    send: _sendChat,
+    recover: () => _disconnected(_attempt),
+  );
   final SecureCredentialStore _storage;
   final MusiiAudioHandler _audio;
   final YouTubeMusicRepository _catalog;
@@ -219,6 +224,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _snapshot = room;
     _clock.reset(room?.clockEpoch);
     _connection = JamConnection.connecting;
+    chat.start(membership.memberId);
     try {
       await _audio.beginJam(this);
     } catch (_) {
@@ -278,6 +284,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     unawaited(_messages?.cancel());
     _messages = null;
     _connection = JamConnection.reconnecting;
+    chat.disconnect();
     _completeSheetCommands('RECONNECTING');
     _audio.updateJamControls();
     _changed();
@@ -372,6 +379,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           _snapshot = room;
           if (hadControls != controlsPlayback) _audio.updateJamControls();
           if (reconnected) {
+            chat.connect(supported: room.supportsChat);
             _resync = true;
             _retryCommands();
           }
@@ -403,9 +411,27 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           if (!_leaving) {
             unawaited(_finish(jamStatusMessage(json['reason'] as String?)));
           }
+        case 'chat_replay' || 'chat_message' || 'chat_ack' || 'chat_error':
+          chat.receive(json);
       }
     } catch (_) {
       _report('The Jam service sent an invalid message.');
+    }
+  }
+
+  bool _sendChat(JamJson frame) {
+    final socket = _socket;
+    if (socket?.readyState != WebSocket.open ||
+        _connection != JamConnection.connected ||
+        _leaving) {
+      return false;
+    }
+    try {
+      socket!.add(jsonEncode(frame));
+      return true;
+    } catch (_) {
+      _disconnected(_attempt);
+      return false;
     }
   }
 
@@ -633,6 +659,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     final wasLeaving = _leaving;
     _leaving = true;
     _cancelTimersAndSocket();
+    chat.reset();
     _snapshot = null;
     _commands.clear();
     _completeSheetCommands('ROOM_ENDED');
@@ -897,6 +924,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _disposed = true;
     _cancelTimersAndSocket();
     _completeSheetCommands('ROOM_ENDED');
+    chat.dispose();
     transport.dispose();
     super.dispose();
   }

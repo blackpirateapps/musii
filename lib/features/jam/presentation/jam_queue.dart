@@ -27,6 +27,7 @@ class _JamRoom extends StatefulWidget {
 class _JamRoomState extends State<_JamRoom> {
   final _listKey = GlobalKey<SliverReorderableListState>();
   final _scrollKey = GlobalKey();
+  final _chatFocus = FocusNode(debugLabel: 'Jam Chat');
   List<JamEntry>? _dragOrder;
   int? _dragIndex;
   String? _swiped;
@@ -57,7 +58,13 @@ class _JamRoomState extends State<_JamRoom> {
   @override
   void dispose() {
     _noticeTimer?.cancel();
+    _chatFocus.dispose();
     super.dispose();
+  }
+
+  Future<void> _openChat() async {
+    await _showRoomChat(context, jam);
+    if (mounted && jam.chat.active) _chatFocus.requestFocus();
   }
 
   void _showNotice(String? message, {bool brief = false}) {
@@ -567,18 +574,39 @@ class _JamRoomState extends State<_JamRoom> {
                 child: Text(message, style: const TextStyle(color: _secondary)),
               ),
             ),
-          if (jam.seatFree)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.xs),
-              child: _JamPill(
-                label: 'Invite',
-                icon: CupertinoIcons.person_badge_plus,
-                primary: true,
-                onPressed: jam.busy || jam.connection != JamConnection.connected
-                    ? null
-                    : _showInvite,
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _JamPill(
+                    label: 'Invite',
+                    icon: CupertinoIcons.person_badge_plus,
+                    primary: true,
+                    onPressed:
+                        !jam.seatFree ||
+                            jam.busy ||
+                            jam.connection != JamConnection.connected
+                        ? null
+                        : _showInvite,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: ListenableBuilder(
+                    listenable: jam.chat,
+                    builder: (context, _) => _JamPill(
+                      label: 'Chat',
+                      icon: CupertinoIcons.chat_bubble,
+                      focusNode: _chatFocus,
+                      unread: jam.chat.unread,
+                      onPressed: jam.chat.active ? _openChat : null,
+                    ),
+                  ),
+                ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -651,14 +679,20 @@ class _JamIconButton extends StatelessWidget {
 }
 
 class _JamTrackDetails extends StatelessWidget {
-  const _JamTrackDetails({required this.entry, this.current = false});
+  const _JamTrackDetails({
+    required this.entry,
+    this.current = false,
+    this.compact = false,
+  });
 
   final JamEntry entry;
   final bool current;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final titleLines = MediaQuery.textScalerOf(context).scale(16) > 20 ? 2 : 1;
+    final titleLines =
+        !compact && MediaQuery.textScalerOf(context).scale(16) > 20 ? 2 : 1;
     return Row(
       children: [
         ExcludeSemantics(

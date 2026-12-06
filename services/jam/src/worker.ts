@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
+import { RoomChat } from './chat';
 import {
   type Ack, type ServerMessage, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ChatErrorCode, chatBody, chatClientId, maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, advance, anchor, commandOutcome, deadline, end,
@@ -24,7 +25,7 @@ const releaseAppLinks = {
 };
 
 type SocketAttachment = {
-  memberId: string; socketId: string; reportedEntry?: string;
+  memberId: string; socketId: string; reportedEntry?: string; chat?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -61,8 +62,12 @@ async function body(request: Request) {
 
 function send(socket: WebSocket, payload: ServerMessage) {
   if (socket.readyState === WebSocket.OPEN) {
-    try { socket.send(JSON.stringify(payload)); } catch { /* close or liveness handles disconnect */ }
+    try {
+      socket.send(JSON.stringify(payload));
+      return true;
+    } catch { /* close or liveness handles disconnect */ }
   }
+  return false;
 }
 
 function close(socket: WebSocket, reason: string) {
@@ -114,6 +119,9 @@ export default {
 
 export class JamRoom extends DurableObject<Env> {
   private serial = Promise.resolve();
+  private chat = new RoomChat(this.ctx.storage);
+
+  protected now() { return Date.now(); }
 
   private ordered<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.serial.then(operation);
@@ -121,12 +129,13 @@ export class JamRoom extends DurableObject<Env> {
     return result;
   }
 
-  private async commit(state: State) {
+  private async commit(state: State, now?: number) {
     // Store the next alarm and its source state in the same storage transaction.
-    const next = deadline(state);
     await this.ctx.storage.transaction(async (tx) => {
+      if (isTerminal(state)) this.chat.clear();
+      else if (now !== undefined) this.chat.clean(now);
       await tx.put('room', state);
-      await tx.setAlarm(next);
+      await tx.setAlarm(Math.min(deadline(state), this.chat.deadline));
     });
   }
 
@@ -149,7 +158,12 @@ export class JamRoom extends DurableObject<Env> {
     const stored = await this.ctx.storage.get<State>('room');
     if (!stored) return;
     if (deadline(stored) > now) {
-      if (alarm) await this.ctx.storage.setAlarm(deadline(stored));
+      if (this.chat.deadline <= now || alarm) {
+        await this.ctx.storage.transaction(async (tx) => {
+          this.chat.clean(now);
+          await tx.setAlarm(Math.min(deadline(stored), this.chat.deadline));
+        });
+      }
       return stored;
     }
     if (isTerminal(stored)) {
@@ -159,13 +173,13 @@ export class JamRoom extends DurableObject<Env> {
     }
     const previousRevision = stored.revision;
     const next = advance(stored, now);
-    await this.commit(next);
+    await this.commit(next, now);
     if (isTerminal(next) || next.revision !== previousRevision) this.publish(next);
     return next;
   }
 
   alarm(): Promise<void> {
-    return this.ordered(async () => { await this.reconcile(Date.now(), true); });
+    return this.ordered(async () => { await this.reconcile(this.now(), true); });
   }
 
   private async create(request: Request, roomId: string, now: number) {
@@ -305,7 +319,7 @@ export class JamRoom extends DurableObject<Env> {
     return this.ordered(async () => {
       try {
         const [, , , , roomId, operation] = new URL(request.url).pathname.split('/');
-        const now = Date.now();
+        const now = this.now();
         const state = await this.reconcile(now);
         if (operation === 'create' && !state) return await this.create(request, roomId, now);
         if (!state) throw new RequestError('ROOM_ENDED', 410);
@@ -375,25 +389,99 @@ export class JamRoom extends DurableObject<Env> {
     });
   }
 
+  private async handleChat(socket: WebSocket, state: Room, sender: Member, attachment: SocketAttachment,
+                           data: Record<string, unknown>, now: number) {
+    const clientId = chatClientId(data.clientId) ? data.clientId : undefined;
+    const reject = (code: ChatErrorCode, retryAt?: number) =>
+      send(socket, {
+        type: 'chat_error', code, clientId,
+        ...(retryAt === undefined ? {} : { retryAt, retryAfterMs: Math.max(0, retryAt - now) }),
+      });
+    const invalid = async (code: ChatErrorCode) => {
+      if (!takeRateSlot(sender.commandUse, now, 60)) {
+        reject('CHAT_REQUEST_LIMIT', sender.commandUse[0] + 60_000);
+        return;
+      }
+      await this.commit(state);
+      reject(code);
+    };
+    try {
+      if (data.type === 'chat_sync') {
+        const after = data.after;
+        if (after !== undefined && (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0)) {
+          return await invalid('CHAT_INVALID_CURSOR');
+        }
+        if (attachment.chat) return;
+        // The ordered path keeps acceptance and broadcasts behind the entire replay.
+        let delivered = true;
+        this.chat.replay(now, after, (event) => { delivered = delivered && send(socket, event); });
+        if (!delivered) return close(socket, 'CHAT_REPLAY_INTERRUPTED');
+        socket.serializeAttachment({ ...attachment, chat: true });
+        return;
+      }
+      if (!attachment.chat) return await invalid('CHAT_NOT_SYNCED');
+      if (!clientId) return await invalid('CHAT_INVALID_ID');
+      let body: string;
+      try { body = chatBody(data.body); } catch { return await invalid('CHAT_INVALID_BODY'); }
+      const result = await this.chat.accept(sender, clientId, body, now, deadline(state));
+      if ('error' in result) {
+        if (result.error === 'CHAT_ID_REUSED') return await invalid(result.error);
+        reject(result.error, result.retryAt);
+        return;
+      }
+      if (!result.duplicate) {
+        const activeSockets = new Map(state.members.map((item) => [item.memberId, item.socketId]));
+        for (const peer of this.ctx.getWebSockets()) {
+          const current = peer.deserializeAttachment() as SocketAttachment;
+          if (current.chat && activeSockets.get(current.memberId) === current.socketId &&
+              !send(peer, { type: 'chat_message', message: result.message })) {
+            close(peer, 'CHAT_DELIVERY_INTERRUPTED');
+          }
+        }
+      }
+      send(socket, { type: 'chat_ack', clientId, sequence: result.message.sequence });
+    } catch {
+      reject('CHAT_TEMPORARY');
+    }
+  }
+
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
-    const received = Date.now();
+    const received = this.now();
     return this.ordered(async () => {
       if (typeof message !== 'string' || encoder.encode(message).length > maxMessageBytes) {
         socket.close(1009, 'MESSAGE_TOO_LARGE');
         return;
       }
-      const state = await this.reconcile(Date.now());
+      let data: Record<string, unknown>;
+      try { data = object(JSON.parse(message)); } catch { return; }
+      const chatting = data.type === 'chat_sync' || data.type === 'chat_send';
+      const chatRejection = (code: ChatErrorCode) => {
+        if (chatting) send(socket, {
+          type: 'chat_error', code, clientId: chatClientId(data.clientId) ? data.clientId : undefined,
+        });
+      };
+      let state: State | undefined;
+      try {
+        state = await this.reconcile(this.now());
+      } catch (error) {
+        if (!chatting) throw error;
+        chatRejection('CHAT_TEMPORARY');
+        return;
+      }
       if (!state || isTerminal(state)) {
+        chatRejection('CHAT_ROOM_ENDED');
         close(socket, 'ROOM_ENDED');
         return;
       }
       const attachment = socket.deserializeAttachment() as SocketAttachment;
       const { memberId, socketId } = attachment;
       const sender = state.members.find((m) => m.memberId === memberId && m.socketId === socketId);
-      if (!sender) return;
-      let data: Record<string, unknown>;
-      try { data = object(JSON.parse(message)); } catch { return; }
-      const now = Date.now();
+      if (!sender) {
+        chatRejection('CHAT_MEMBERSHIP');
+        return;
+      }
+      const now = this.now();
+      if (chatting) return this.handleChat(socket, state, sender, attachment, data, now);
       if (data.type === 'clock_ping' && typeof data.probeId === 'string' && /^[\w-]{1,64}$/.test(data.probeId)) {
         const active = snapshot(state, memberId).active;
         const position = data.positionMs;
@@ -410,7 +498,7 @@ export class JamRoom extends DurableObject<Env> {
         }
         send(socket, {
           type: 'clock_pong', probeId: data.probeId, clockEpoch: state.clockEpoch,
-          serverReceivedAtMs: received, serverSentAtMs: Date.now(),
+          serverReceivedAtMs: received, serverSentAtMs: this.now(),
         });
         return;
       }
@@ -465,7 +553,7 @@ export class JamRoom extends DurableObject<Env> {
 
   private disconnect(socket: WebSocket) {
     return this.ordered(async () => {
-      const now = Date.now();
+      const now = this.now();
       const state = await this.reconcile(now);
       if (!state || isTerminal(state)) return;
       const { memberId, socketId } = socket.deserializeAttachment() as SocketAttachment;

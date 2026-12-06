@@ -29,3 +29,23 @@ jobs:
 
       - name: Run automated test suite
         run: flutter test --coverage test tool/audit
+
+  jam:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/jam
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: services/jam/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
