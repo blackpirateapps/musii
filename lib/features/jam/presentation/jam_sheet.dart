@@ -4,15 +4,21 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
+import '../../youtube_music/domain/youtube_music_collection.dart';
+import '../../youtube_music/presentation/youtube_music_search_provider.dart';
 import '../data/jam_chat.dart';
 import '../data/jam_controller.dart';
 import '../domain/jam_protocol.dart';
 
 part 'jam_queue.dart';
 part 'jam_chat_sheet.dart';
+part 'jam_song_turn.dart';
 
 const jamPlatform = MethodChannel('com.blackpirateapps.musii/jam');
 
@@ -471,6 +477,8 @@ class _ParticipantsCard extends StatelessWidget {
     required this.guestControls,
     required this.onGuestControlsChanged,
     required this.onRemoveGuest,
+    required this.turnHolder,
+    required this.songTurnAction,
   });
 
   final List<JamMember> members;
@@ -478,6 +486,8 @@ class _ParticipantsCard extends StatelessWidget {
   final bool guestControls;
   final ValueChanged<bool>? onGuestControlsChanged;
   final ValueChanged<JamMember>? onRemoveGuest;
+  final String? turnHolder;
+  final Widget? songTurnAction;
 
   static const _colors = [
     Color(0xFF6B4056),
@@ -490,12 +500,38 @@ class _ParticipantsCard extends StatelessWidget {
   Widget _participantTile(JamMember member, Color color) {
     final role = member.host ? 'Host' : 'Guest';
     final presence = member.connected ? '' : ', reconnecting';
+    final holdsTurn = member.id == turnHolder;
     final tile = Semantics(
-      label: '${member.name}, $role$presence',
+      label:
+          '${member.name}, $role$presence${holdsTurn ? ', turn to pick' : ''}',
       excludeSemantics: true,
       child: Row(
         children: [
-          _Avatar(name: member.name, color: color),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              _Avatar(name: member.name, color: color),
+              if (holdsTurn)
+                const Positioned(
+                  top: -3,
+                  right: -3,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Color(0xFFD02C62),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.all(3),
+                      child: Icon(
+                        CupertinoIcons.headphones,
+                        size: 12,
+                        color: _foreground,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -556,9 +592,16 @@ class _ParticipantsCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '${members.length} of $jamMaxMembers participants',
-              style: const TextStyle(fontSize: 14, color: _secondary),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${members.length} of $jamMaxMembers participants',
+                    style: const TextStyle(fontSize: 14, color: _secondary),
+                  ),
+                ),
+                ?songTurnAction,
+              ],
             ),
             const SizedBox(height: AppSpacing.xs),
             SingleChildScrollView(

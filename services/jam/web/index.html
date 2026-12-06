@@ -76,8 +76,17 @@
         <p id="player-status"></p>
       </div>
       <div>
-        <h3 id="participants">Participants</h3><ul id="members" tabindex="0" aria-labelledby="participants"></ul>
+        <div class="row participant-heading">
+          <h3 id="participants">Participants</h3>
+          <button id="song-turn" hidden>Song Turn</button>
+        </div>
+        <ul id="members" tabindex="0" aria-labelledby="participants"></ul>
         <label id="guest-controls-setting" hidden><input id="guest-controls" type="checkbox"> Let guests control playback</label>
+        <div id="turn-reminder" class="row" hidden>
+          <span aria-hidden="true">🎧</span><span id="turn-status" aria-live="polite"></span>
+          <button id="turn-choose" hidden>Choose a song</button><button id="turn-pass" hidden>Pass my turn</button>
+        </div>
+        <p id="turn-confirmation" aria-live="polite" hidden></p>
         <h3>Queue</h3><ol id="queue"></ol>
         <form id="enqueue-form">
           <label>Add a test track <select id="fixture"></select></label>
@@ -87,6 +96,16 @@
     </div>
     <details><summary>Diagnostics</summary><div class="row"><button id="drop">Drop connection</button><button id="reconnect">Reconnect</button></div><pre id="diagnostics"></pre><button id="copy-diagnostics">Copy diagnostics</button></details>
   </section>
+  <dialog id="turn-dialog" aria-labelledby="turn-title">
+    <div class="room-heading">
+      <h2 id="turn-title"></h2>
+      <button id="turn-close" type="button" aria-label="Close Song Turn dialog">Close</button>
+    </div>
+    <p id="turn-detail"></p>
+    <input id="turn-search" type="search" aria-label="Search test songs" placeholder="Search test songs" hidden>
+    <p id="turn-feedback" role="status" hidden></p>
+    <div id="turn-actions"></div>
+  </dialog>
 </main>
 <script type="module" src="/main.ts"></script>
 </body>

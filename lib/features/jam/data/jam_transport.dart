@@ -57,6 +57,7 @@ class JamTransport {
     final reply = await post(
       '/${membership.roomId}/socket-ticket',
       credential: membership,
+      data: {'songTurn': true},
     );
     final uri = _url('/${membership.roomId}/ws')
         .replace(scheme: baseUrl.scheme == 'https' ? 'wss' : 'ws');

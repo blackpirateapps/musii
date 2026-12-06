@@ -13,6 +13,7 @@ import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/jam/presentation/jam_providers.dart';
 import 'package:musii/features/jam/presentation/jam_sheet.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
+import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
 
@@ -42,6 +43,14 @@ class _Room {
     );
     when(() => jam.joined).thenReturn(true);
     when(() => jam.host).thenAnswer((_) => host);
+    when(() => jam.memberId).thenAnswer((_) => host ? 'member-0' : 'member-1');
+    when(() => jam.myTurn).thenAnswer((_) {
+      final turn = jam.snapshot?.songTurn;
+      return turn?.memberId == jam.memberId ? turn : null;
+    });
+    when(() => jam.claimTurnPrompt(any())).thenAnswer(
+      (call) => presentedTurns.add(call.positionalArguments.single as String),
+    );
     when(() => jam.busy).thenReturn(false);
     when(() => jam.connection).thenReturn(JamConnection.connected);
     when(() => jam.previousName()).thenAnswer((_) async => 'Sudip');
@@ -54,6 +63,8 @@ class _Room {
         'queue': queue,
         'currentTrack': current,
         'canGoPrevious': canGoPrevious,
+        'guestControls': guestControls,
+        if (supportsSongTurn) 'songTurn': songTurn,
         'active': current == null
             ? null
             : {
@@ -72,6 +83,7 @@ class _Room {
               'displayName': _names[i],
               'role': i == 0 ? 'host' : 'guest',
               'connected': true,
+              if (supportsSongTurn) 'songTurn': true,
             },
         ],
       }),
@@ -113,6 +125,9 @@ class _Room {
   bool guestControls = false;
   bool host = true;
   bool canGoPrevious = false;
+  bool supportsSongTurn = false;
+  JamJson? songTurn;
+  final presentedTurns = <String>{};
   JamJson? current;
   final queue = <JamJson>[];
 
@@ -196,6 +211,15 @@ Future<void> _openJam(
         ),
         lastScrobbledTrackProvider.overrideWith((_) => Stream.value(null)),
         inlineLyricsEnabledProvider.overrideWith(_NoInlineLyrics.new),
+        playbackHistoryProvider.overrideWith(
+          (_) => Stream.value([
+            (
+              track: JamEntry.fromJson(_song('history', 'My recent song'))
+                  .toTrack(),
+              resumePosition: null,
+            ),
+          ]),
+        ),
       ],
       child: CupertinoApp(
         builder: (context, child) => MediaQuery(
@@ -218,7 +242,103 @@ void main() {
   setUpAll(() {
     registerFallbackValue(() {});
     registerFallbackValue(JamAction.play);
+    registerFallbackValue(
+      JamEntry.fromJson(_song('fallback', 'Fallback')).toTrack(),
+    );
   });
+
+  testWidgets(
+    'Song Turn prompts only on Jam, defers, and invalidates an open picker',
+    (tester) async {
+      final room = _Room()
+        ..supportsSongTurn = true
+        ..host = false
+        ..guestControls = true
+        ..fill();
+      when(
+        () => room.jam.songTurnCommand(
+          JamAction.pickTurn,
+          assignmentId: 'first-turn',
+          track: any<Track>(named: 'track'),
+        ),
+      ).thenAnswer((_) async => 'TURN_TRANSITION');
+      await _openJam(tester, room);
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      room.songTurn = {'assignmentId': 'first-turn', 'memberId': 'member-1'};
+      room.changed();
+      await tester.pumpAndSettle();
+      expect(find.text('You’re up!'), findsNothing);
+      expect(room.presentedTurns, isEmpty);
+      await tester.tap(find.bySemanticsLabel('Close chat'));
+      await tester.pumpAndSettle();
+      expect(find.text('You’re up!'), findsOneWidget);
+      await tester.tap(find.text('Not now'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your turn to pick'), findsOneWidget);
+      expect(find.text('Pass my turn'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Done'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Jam'));
+      await tester.pumpAndSettle();
+      expect(find.text('You’re up!'), findsNothing);
+      await tester.tap(find.text('Choose a song'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recently played'), findsOneWidget);
+      await tester.tap(find.text('My recent song'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Playback is changing. Try again in a moment.'),
+        findsOneWidget,
+      );
+      expect(find.text('My recent song'), findsOneWidget);
+      room.guestControls = false;
+      room.songTurn = null;
+      room.changed();
+      await tester.pumpAndSettle();
+      expect(find.text('Recently played'), findsNothing);
+      expect(find.text('Your turn to pick'), findsNothing);
+      expect(find.text('You’re up!'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'host gates Song Turn with the existing setting and sees queue credits',
+    (tester) async {
+      final room = _Room()
+        ..supportsSongTurn = true
+        ..fill();
+      room.queue.add({
+        ..._song('credited', 'A credited song'),
+        'addedBy': {'memberId': 'member-2', 'displayName': 'Arjun'},
+        'pickedBy': {'memberId': 'member-3', 'displayName': 'Mira'},
+      });
+      await _openJam(tester, room, textScale: 1.35);
+      await tester.tap(find.text('Song Turn'));
+      await tester.pumpAndSettle();
+      expect(find.text('Turn on guest playback control?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      verifyNever(() => room.jam.setGuestControls(true));
+      await tester.tap(find.text('Song Turn'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Turn on'));
+      await tester.pumpAndSettle();
+      verify(() => room.jam.setGuestControls(true)).called(1);
+      expect(find.text('Who should pick the next song?'), findsOneWidget);
+      final panel = find.byWidgetPredicate(
+        (widget) =>
+            widget is CupertinoButton &&
+            widget.key == const ValueKey('member-0'),
+      );
+      expect(panel, findsNothing);
+      await tester.tap(find.bySemanticsLabel('Close Give a turn'));
+      await tester.pumpAndSettle();
+      expect(find.text('Added by Arjun'), findsOneWidget);
+      expect(find.text('Picked by Mira'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Jam updates from the waiting layout to a full room', (
     tester,

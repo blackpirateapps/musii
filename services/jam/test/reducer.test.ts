@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type Command, RequestError, displayName, graceMs, idleMs, project, track, trackChangeQuietMs } from '../src/protocol';
+import { type Command, RequestError, displayName, entryCredits, graceMs, idleMs, project, track, trackChangeQuietMs } from '../src/protocol';
 import { type Room, advance, anchor, commandOutcome, deadline, isTerminal, member, snapshot } from '../src/reducer';
 import { fixtures } from '../web/fixtures';
 import { RoomClock } from '../web/clock';
@@ -24,6 +24,113 @@ function roomAt(now = time): Room {
 function command(room: Room, action: Command['action'], id: string, data?: Command['data']): Command {
   return { type: 'command', commandId: id, action, expectedPlaybackRevision: room.playbackRevision, data };
 }
+
+function turnRoom() {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  host.displayName = 'Host';
+  guest.displayName = 'Guest';
+  for (const actor of room.members) {
+    actor.socketId = actor.memberId;
+    actor.songTurn = true;
+  }
+  room.guestControls = true;
+  const give = () => {
+    const result = commandOutcome(room, host, command(room, 'giveTurn', 'give', {
+      assignmentId: null, expectedTurnRevision: room.songTurnRevision ?? 0, targetId: guest.memberId,
+    }), time);
+    assert.equal(result.accepted, true);
+    return room.songTurn!.assignmentId;
+  };
+  return { room, host, guest, give };
+}
+
+test('Song Turn promotes the first matching occurrence with separate immutable credits', () => {
+  const { room, host, guest, give } = turnRoom();
+  const add = (actor: typeof host, id: string, song: typeof first) =>
+    commandOutcome(room, actor, command(room, 'enqueue', id, song), time);
+  add(host, 'head', { ...first, videoId: fixtures[1].videoId });
+  add(host, 'first-match', first);
+  add(guest, 'duplicate', first);
+  const [head, original, duplicate] = room.queue;
+  host.displayName = 'Renamed';
+  const active = room.active;
+  const playback = room.playbackRevision;
+  const id = give();
+  const picker = command(room, 'pickTurn', 'pick', { assignmentId: id, track: first });
+  const ack = commandOutcome(room, guest, picker, time);
+  assert.ok(ack.accepted);
+  assert.equal(commandOutcome(room, guest, picker, time + 1), ack);
+  assert.equal(room.songTurn, null);
+  assert.equal(room.active, active);
+  assert.equal(room.currentTrack, first);
+  assert.equal(room.playbackRevision, playback);
+  assert.deepEqual(room.queue.map((entry) => entry.entryId), [original.entryId, head.entryId, duplicate.entryId]);
+  assert.deepEqual(entryCredits(room.queue[0]), ['Added by Host', 'Picked by Guest']);
+  assert.deepEqual(entryCredits(duplicate), ['Added by Guest']);
+  assert.deepEqual(entryCredits({ ...first, pickedBy: room.queue[0].pickedBy }), ['Added by unknown', 'Picked by Guest']);
+  assert.deepEqual(entryCredits({ ...first, addedBy: 'system' }), ['Added automatically']);
+  assert.equal(snapshot(room, guest.memberId).queue[0].addedBy, undefined);
+  assert.deepEqual(snapshot(room, guest.memberId, true).queue[0].pickedBy, room.queue[0].pickedBy);
+});
+
+test('Song Turn preserves current playback, queue capacity and assignment on rejected picks', () => {
+  const { room, guest, give } = turnRoom();
+  const id = give();
+  const pick = (commandId: string, now: number) => commandOutcome(room, guest, command(room, 'pickTurn', commandId, {
+    assignmentId: id, track: fixtures[1],
+  }), now);
+  room.queue = Array.from({ length: 50 }, (_, i) => ({ ...first, entryId: 'entry-' + i }));
+  assert.equal(pick('full', time).code, 'QUEUE_FULL');
+  assert.equal(room.songTurn?.assignmentId, id);
+  room.queue = [second];
+  advance(room, time + 3500);
+  const pending = room.pending;
+  assert.ok(pending);
+  assert.equal(pick('locked', time + 4800).code, 'TURN_TRANSITION');
+  assert.equal(room.pending, pending);
+  assert.equal(room.songTurn?.assignmentId, id);
+  advance(room, time + 5000);
+  const active = room.active;
+  assert.ok(pick('after-boundary', time + 5001).accepted);
+  assert.equal(room.active, active);
+  assert.equal(room.queue[0].videoId, fixtures[1].videoId);
+  assert.deepEqual(entryCredits(room.queue[0]), ['Added by Guest']);
+
+  const paused = turnRoom();
+  paused.room.active = anchor(first, 1500, time, false);
+  const before = paused.room.active;
+  const pausedId = paused.give();
+  assert.ok(commandOutcome(paused.room, paused.guest, command(paused.room, 'pickTurn', 'paused', {
+    assignmentId: pausedId, track: first,
+  }), time).accepted);
+  assert.equal(paused.room.active, before);
+  assert.equal(paused.room.currentTrack, first);
+  assert.notEqual(paused.room.queue[0].entryId, first.entryId);
+  assert.equal(paused.room.pending, null);
+
+  const mutable = turnRoom();
+  const mutableId = mutable.give();
+  advance(mutable.room, time + 3500);
+  assert.ok(commandOutcome(mutable.room, mutable.guest, command(mutable.room, 'pickTurn', 'mutable', {
+    assignmentId: mutableId, track: fixtures[1],
+  }), time + 3600).accepted);
+  assert.equal(mutable.room.pending?.entryId, mutable.room.queue[0].entryId);
+  assert.equal(mutable.room.pending?.effectiveAtServerMs, time + 5000);
+  assert.equal(mutable.room.currentTrack, first);
+});
+
+test('a turn survives a disconnect only while the seat remains valid', () => {
+  const { room, guest, give } = turnRoom();
+  const id = give();
+  guest.socketId = null;
+  room.members[0].deadline += graceMs;
+  advance(room, time + graceMs - 1);
+  assert.equal(room.songTurn?.assignmentId, id);
+  advance(room, time + graceMs);
+  assert.equal(room.songTurn, null);
+  assert.equal(room.guestControls, true);
+});
 
 test('validates exact video IDs, durations, and Unicode names', () => {
   assert.equal(displayName('  Jose\u0301  '), 'José');

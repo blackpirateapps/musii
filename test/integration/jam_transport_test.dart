@@ -31,6 +31,7 @@ void main() {
       final credential = List.filled(43, 'A').join();
       final invite = List.filled(43, 'B').join();
       final token = List.filled(43, 'C').join();
+      final assignmentId = jamId();
       final membership = <String, dynamic>{
         'roomId': roomId,
         'memberId': guest,
@@ -43,6 +44,7 @@ void main() {
         'revision': 1,
         'playbackRevision': 0,
         'chat': true,
+        'songTurn': null,
         'active': null,
         'pending': null,
         'currentTrack': null,
@@ -68,6 +70,7 @@ void main() {
       final enqueue = Completer<void>();
       final sharedTransport = Completer<void>();
       final moveReceived = Completer<void>();
+      final pickReceived = Completer<JamJson>();
       final chatSent = Completer<JamJson>();
       final chatCursors = <Object?>[];
       final closingSockets = <WebSocket>{};
@@ -88,6 +91,9 @@ void main() {
               jsonEncode({...membership, 'snapshot': snapshot}),
             );
           case 'socket-ticket':
+            expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+              'songTurn': true,
+            });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),
               'Bearer $credential',
@@ -185,7 +191,20 @@ void main() {
                     !sharedTransport.isCompleted) {
                   sharedTransport.complete();
                 }
-                if (data['action'] == 'moveEntry') {
+                if (data['action'] == 'pickTurn' && !pickReceived.isCompleted) {
+                  final track = data['data']['track'] as JamJson;
+                  snapshot['revision'] = 3;
+                  snapshot['songTurn'] = null;
+                  snapshot['queue'] = [
+                    {
+                      ...track,
+                      'entryId': 'picked-entry',
+                      'addedBy': {'memberId': guest, 'displayName': 'Guest'},
+                    },
+                  ];
+                  // Persist the pick, then drop the connection before its update and ACK.
+                  pickReceived.complete(data);
+                } else if (data['action'] == 'moveEntry') {
                   if (!moveReceived.isCompleted) moveReceived.complete();
                 } else {
                   connection.add(
@@ -235,6 +254,16 @@ void main() {
       when(() => audio.beginJam(jam)).thenAnswer((_) async {});
       when(() => audio.endJam(jam)).thenAnswer((_) async {});
       when(() => audio.updateJamControls()).thenReturn(null);
+      when(() => audio.prefetchJamTrack('djV11Xbc914')).thenAnswer(
+        (_) async => (
+          uri: Uri.parse('https://example.test/song'),
+          format: null,
+          bitrate: null,
+          sampleRate: null,
+          channels: null,
+          fileSize: null,
+        ),
+      );
 
       Future<void> connected() async {
         for (var i = 0; i < 150; i++) {
@@ -279,11 +308,14 @@ void main() {
       expect(received.first['data']['durationMs'], 228000);
       snapshot['guestControls'] = true;
       snapshot['revision'] = 2;
+      snapshot['songTurn'] = {'assignmentId': assignmentId, 'memberId': guest};
       socket!.add(jsonEncode(snapshot));
       for (var i = 0; i < 150 && !jam.controlsPlayback; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
       expect(jam.controlsPlayback, isTrue);
+      expect(jam.claimTurnPrompt(assignmentId), isTrue);
+      expect(jam.claimTurnPrompt(assignmentId), isFalse);
       jam.intent(JamAction.play);
       jam.intent(JamAction.pause);
       jam.intent(JamAction.seek, position: const Duration(seconds: 10));
@@ -302,6 +334,12 @@ void main() {
       expect(received.last['expectedPlaybackRevision'], 0);
       expect(await store.read('musii.jam.membership.v1'), contains(credential));
       expect(
+        jsonDecode(
+          (await store.read('musii.jam.membership.v1'))!,
+        )['presentedSongTurn'],
+        assignmentId,
+      );
+      expect(
         await jam.roomCommand(JamAction.playNext, data: {'entryId': 'queued'}),
         isNull,
       );
@@ -318,6 +356,17 @@ void main() {
       );
       await moveReceived.future.timeout(const Duration(seconds: 3));
       expect(await jam.roomCommand(JamAction.previous), 'COMMAND_PENDING');
+      final pick = jam.songTurnCommand(
+        JamAction.pickTurn,
+        assignmentId: assignmentId,
+        track: selection,
+      );
+      final firstAttempt = await pickReceived.future.timeout(
+        const Duration(seconds: 3),
+      );
+      expect(firstAttempt, isNot(contains('expectedPlaybackRevision')));
+      expect(firstAttempt['data']['assignmentId'], assignmentId);
+      expect(firstAttempt['data']['track'], received.first['data']);
       unawaited(disconnect(socket!));
       expect(await move, 'RECONNECTING');
       for (var i = 0; i < 150 && ticketCount < 2; i++) {
@@ -331,6 +380,13 @@ void main() {
       expect(jam.chat.messageCount, 2);
       expect(jam.chat.isOwn(jam.chat.messageAt(0)), isTrue);
       expect(jam.chat.unread, isTrue);
+      expect(jam.myTurn, isNull);
+      expect(jam.snapshot?.queue.single.credits, ['Added by Guest']);
+      expect(await pick.timeout(const Duration(seconds: 8)), isNull);
+      expect(received.where((message) => message['action'] == 'pickTurn'), [
+        firstAttempt,
+        firstAttempt,
+      ]);
       expect(
         received.where((message) => message['action'] == 'moveEntry'),
         hasLength(1),

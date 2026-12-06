@@ -2,11 +2,11 @@ import { DurableObject } from 'cloudflare:workers';
 import { RoomChat } from './chat';
 import {
   type Ack, type ServerMessage, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ChatErrorCode, chatBody, chatClientId, maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ChatErrorCode, chatBody, chatClientId, isTurnAction, maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, advance, anchor, commandOutcome, deadline, end,
-  bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, removeMembers, snapshot, takeRateSlot,
+  attributedEntry, bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, removeMembers, setSongTurn, snapshot, takeRateSlot,
 } from './reducer';
 
 interface Env {
@@ -145,11 +145,14 @@ export class JamRoom extends DurableObject<Env> {
       if (isTerminal(state)) {
         send(socket, { type: 'room_ended', reason: state.reason });
         close(socket, state.reason);
-      } else if (state.members.some((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId)) {
-        send(socket, snapshot(state, attachment.memberId));
       } else {
-        if (attachment.memberId === removedId) send(socket, { type: 'room_ended', reason: 'REMOVED' });
-        close(socket, 'MEMBERSHIP_REPLACED');
+        const member = state.members.find((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId);
+        if (member) {
+          send(socket, snapshot(state, attachment.memberId, member.songTurn));
+        } else {
+          if (attachment.memberId === removedId) send(socket, { type: 'room_ended', reason: 'REMOVED' });
+          close(socket, 'MEMBERSHIP_REPLACED');
+        }
       }
     }
   }
@@ -185,14 +188,14 @@ export class JamRoom extends DurableObject<Env> {
   private async create(request: Request, roomId: string, now: number) {
     const data = await body(request);
     const name = displayName(data.displayName);
-    const initial = data.initialTrack == null ? null : { ...track(data.initialTrack), entryId: id(9) };
     const position = data.positionMs === undefined ? 0 : whole(data.positionMs);
     const credential = id(32);
     const host = member('host', name, await digest(credential), now);
+    const initial = data.initialTrack == null ? null : attributedEntry(track(data.initialTrack), host);
     const room: Room = {
       roomId, clockEpoch: id(), revision: 1, playbackRevision: initial ? 1 : 0,
       createdAt: now, activityAt: now,
-      invite: null,
+      invite: null, songTurn: null,
       members: [host], active: initial ? anchor(initial, position, now, false) : null,
       currentTrack: initial, pending: null, natural: false, queue: [], outcomes: [],
     };
@@ -298,14 +301,17 @@ export class JamRoom extends DurableObject<Env> {
     if (offered.length !== 2 || offered[0] !== protocol || !ticket) throw new RequestError('INVALID_TICKET', 401);
     const hashed = await digest(ticket);
     const found = room.members.find((m) => m.tickets.some((t) => t.expires > now && sameHash(t.hash, hashed)));
-    if (!found) throw new RequestError('INVALID_TICKET', 401);
+    const authorization = found?.tickets.find((t) => t.expires > now && sameHash(t.hash, hashed));
+    if (!found || !authorization) throw new RequestError('INVALID_TICKET', 401);
 
     const { 0: client, 1: server } = new WebSocketPair();
-    const connected = found.socketId !== null;
+    const supportsTurns = authorization.songTurn === true;
+    const presenceChanged = found.socketId === null || (found.songTurn === true) !== supportsTurns;
     found.tickets = found.tickets.filter((t) => !sameHash(t.hash, hashed) && t.expires > now);
     found.socketId = id();
+    found.songTurn = supportsTurns;
     found.deadline = now + graceMs;
-    if (!connected) room.revision++;
+    if (presenceChanged) room.revision++;
     await this.commit(room);
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ memberId: found.memberId, socketId: found.socketId } satisfies SocketAttachment);
@@ -335,13 +341,14 @@ export class JamRoom extends DurableObject<Env> {
           const { guestControls } = await body(request);
           if (typeof guestControls !== 'boolean') throw new RequestError('INVALID_REQUEST');
           if (guestControls !== (state.guestControls ?? false)) {
+            setSongTurn(state, null);
             state.guestControls = guestControls;
             state.revision++;
             state.activityAt = now;
             await this.commit(state);
-            this.publish(state);
           }
-          return json({ guestControls });
+          this.publish(state);
+          return json({ guestControls, revision: state.revision });
         }
         if (operation === 'remove') {
           if (sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
@@ -362,10 +369,12 @@ export class JamRoom extends DurableObject<Env> {
           return json({ removed: true });
         }
         if (operation === 'socket-ticket') {
+          const contentType = request.headers.get('Content-Type')?.split(';')[0];
+          const capabilities = contentType === 'application/json' ? await body(request) : {};
           if (!takeRateSlot(sender.ticketUse, now, 10)) throw new RequestError('RATE_LIMITED', 429);
           const ticket = id(32);
           sender.tickets = sender.tickets.filter((item) => item.expires > now);
-          sender.tickets.push({ hash: await digest(ticket), expires: now + 30_000 });
+          sender.tickets.push({ hash: await digest(ticket), expires: now + 30_000, songTurn: capabilities.songTurn === true });
           await this.commit(state);
           return json({ ticket });
         }
@@ -541,8 +550,9 @@ export class JamRoom extends DurableObject<Env> {
       if (allowed) await this.commit(state);
       if (oldRevision !== state.revision) this.publish(state);
       send(socket, ack);
-      if (ack.code === 'STALE_PLAYBACK' || ack.code === 'STALE_QUEUE' || ack.code === 'HOST_ONLY') {
-        send(socket, snapshot(state, memberId));
+      if (ack.code === 'STALE_PLAYBACK' || ack.code === 'STALE_QUEUE' || ack.code === 'HOST_ONLY' ||
+          (isTurnAction(data.action) && !ack.accepted)) {
+        send(socket, snapshot(state, memberId, sender.songTurn));
       }
     });
   }

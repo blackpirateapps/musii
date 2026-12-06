@@ -8,6 +8,7 @@ import '../../library/domain/entities/music_entities.dart';
 
 const jamProtocol = 'musii-jam.v1';
 const jamMessageBytes = 8192;
+const jamSnapshotBytes = 32768;
 const jamMaxMembers = 5;
 const jamDriftToleranceMs = 5000;
 final _roomId = RegExp(r'^[A-Za-z0-9_-]{22}$');
@@ -92,9 +93,19 @@ enum JamAction {
   playNow,
   playNext,
   removeEntry,
-  moveEntry;
+  moveEntry,
+  giveTurn,
+  endTurn,
+  passTurn,
+  pickTurn;
+
+  bool get isSongTurn => switch (this) {
+    giveTurn || endTurn || passTurn || pickTurn => true,
+    _ => false,
+  };
 
   bool get usesPlaybackRevision =>
+      !isSongTurn &&
       this != enqueue &&
       this != playNext &&
       this != removeEntry &&
@@ -112,6 +123,9 @@ abstract interface class JamPlaybackDelegate {
   void playbackBuffering();
 }
 
+typedef JamCredit = ({String memberId, String name});
+typedef JamSongTurn = ({String id, String memberId});
+
 class JamEntry {
   const JamEntry({
     required this.id,
@@ -119,6 +133,9 @@ class JamEntry {
     required this.title,
     required this.durationMs,
     this.artist,
+    this.addedBy,
+    this.pickedBy,
+    this.automatic = false,
   });
 
   factory JamEntry.fromJson(JamJson data) => JamEntry(
@@ -127,6 +144,9 @@ class JamEntry {
     title: data['title'] as String,
     durationMs: data['durationMs'] as int,
     artist: data['artist'] as String?,
+    addedBy: _credit(data['addedBy']),
+    pickedBy: _credit(data['pickedBy']),
+    automatic: data['addedBy'] == 'system',
   );
 
   final String id;
@@ -134,6 +154,30 @@ class JamEntry {
   final String title;
   final int durationMs;
   final String? artist;
+  final JamCredit? addedBy;
+  final JamCredit? pickedBy;
+  final bool automatic;
+
+  static JamCredit? _credit(Object? value) => value is JamJson
+      ? (
+          memberId: value['memberId'] as String,
+          name: value['displayName'] as String,
+        )
+      : null;
+
+  List<String> get credits => [
+    automatic
+        ? 'Added automatically'
+        : 'Added by ${addedBy?.name ?? 'unknown'}',
+    if (pickedBy case final picker? when picker.memberId != addedBy?.memberId)
+      'Picked by ${picker.name}',
+  ];
+
+  static bool canPick(Track track) =>
+      _videoId.hasMatch(track.youtubeVideoId ?? '') &&
+      track.title.trim().isNotEmpty &&
+      track.durationMs >= 0 &&
+      track.durationMs <= 7200000;
 
   Track toTrack() => Track(
     id: 'youtube_$videoId',
@@ -212,12 +256,14 @@ class JamMember {
     : id = data['memberId'] as String,
       name = data['displayName'] as String,
       host = data['role'] == 'host',
-      connected = data['connected'] as bool;
+      connected = data['connected'] as bool,
+      supportsSongTurn = data['songTurn'] == true;
 
   final String id;
   final String name;
   final bool host;
   final bool connected;
+  final bool supportsSongTurn;
 }
 
 class JamSnapshot {
@@ -229,6 +275,15 @@ class JamSnapshot {
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       canGoPrevious = data['canGoPrevious'] as bool?,
       supportsChat = data['chat'] == true,
+      supportsSongTurn = data.containsKey('songTurn'),
+      songTurnRevision = (data['songTurnRevision'] as int?) ?? 0,
+      songTurn = _optional(
+        data['songTurn'],
+        (turn) => (
+          id: turn['assignmentId'] as String,
+          memberId: turn['memberId'] as String,
+        ),
+      ),
       active = _optional(data['active'], JamAnchor.fromJson),
       pending = _optional(data['pending'], JamAnchor.fromJson),
       current = _optional(data['currentTrack'], JamEntry.fromJson),
@@ -248,6 +303,9 @@ class JamSnapshot {
   final int inviteVersion;
   final bool? canGoPrevious;
   final bool supportsChat;
+  final bool supportsSongTurn;
+  final int songTurnRevision;
+  final JamSongTurn? songTurn;
   final JamAnchor? active;
   final JamAnchor? pending;
   final JamEntry? current;
@@ -364,6 +422,12 @@ String jamStatusMessage(String? code) => switch (code) {
   'GUEST_NOT_FOUND' => 'That guest has already left the Jam.',
   'INVALID_NAME' => 'Enter 1–24 characters without control characters.',
   'INVALID_TRACK' => 'This track is unavailable for Jam.',
+  'TURN_INVALID_TRACK' =>
+    'This song is unavailable for Jam. Choose another song.',
+  'TURN_DISABLED' => 'The host turned off guest playback control.',
+  'TURN_STALE' => 'The Song Turn changed.',
+  'TURN_UNAVAILABLE' => 'That participant is no longer available.',
+  'TURN_TRANSITION' => 'Playback is changing. Try again in a moment.',
   'QUEUE_FULL' => 'The Jam queue is full.',
   'QUEUE_METADATA_LIMIT' => 'Track titles and artists reached the queue size limit. Let a queued track start before adding more.',
   'QUEUE_EMPTY' => 'Add a YouTube Music track first.',

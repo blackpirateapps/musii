@@ -1,5 +1,6 @@
 import {
-  type Anchor, type Command, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
+  type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
+  type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
   coalescesTrackChange, encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
@@ -9,7 +10,8 @@ type PlaybackView = Pick<Room, 'active' | 'currentTrack'>;
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
   socketId: string | null; deadline: number;
-  tickets: { hash: string; expires: number }[];
+  tickets: { hash: string; expires: number; songTurn?: boolean }[];
+  songTurn?: boolean;
   ticketUse: number[];
   commandUse: number[];
   invite?: Invite;
@@ -22,6 +24,8 @@ export type Room = {
   invite: Invite | null;
   inviteVersion?: number;
   guestControls?: boolean;
+  songTurn?: SongTurn | null;
+  songTurnRevision?: number;
   members: Member[];
   active: Anchor | null; pending: Anchor | null; natural: boolean;
   currentTrack: Entry | null; queue: Entry[];
@@ -46,7 +50,7 @@ export function bumpInviteVersion(room: Room, sender: Member) {
   sender.inviteVersion = inviteVersion(room, sender) + 1;
 }
 
-export function snapshot(room: Room, memberId?: string): Snapshot {
+export function snapshot(room: Room, memberId?: string, supportsTurns = false): Snapshot {
   const change = room.trackChange;
   const view = change && change.senderId !== memberId
     ? change.privateViews.find((item) => item.memberId === memberId)?.view ?? change.shared
@@ -58,12 +62,37 @@ export function snapshot(room: Room, memberId?: string): Snapshot {
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
     canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
     chat: true,
+    ...(supportsTurns ? {
+      songTurn: room.guestControls ? room.songTurn ?? null : null, songTurnRevision: room.songTurnRevision ?? 0,
+    } : {}),
     active: view.active, pending: view === room ? room.pending : null,
-    currentTrack: view.currentTrack, queue: room.queue,
-    members: room.members.map(({ memberId, role, displayName, socketId }) => ({
+    currentTrack: supportsTurns || !view.currentTrack ? view.currentTrack : legacyEntry(view.currentTrack),
+    queue: supportsTurns ? room.queue : room.queue.map(legacyEntry),
+    members: room.members.map(({ memberId, role, displayName, socketId, songTurn }) => ({
       memberId, role, displayName, connected: socketId !== null,
+      ...(supportsTurns ? { songTurn: songTurn === true } : {}),
     })),
   };
+}
+
+function legacyEntry(entry: Entry): Entry {
+  if (!entry.addedBy && !entry.pickedBy) return entry;
+  const { addedBy, pickedBy, ...track } = entry;
+  return track;
+}
+
+function credit({ memberId, displayName }: Member): Credit { return { memberId, displayName }; }
+
+export function attributedEntry(track: Track, sender: Member): Entry {
+  return {
+    videoId: track.videoId, title: track.title, artist: track.artist, durationMs: track.durationMs,
+    entryId: id(9), addedBy: credit(sender),
+  };
+}
+
+export function setSongTurn(room: Room, songTurn: SongTurn | null) {
+  room.songTurn = songTurn;
+  room.songTurnRevision = (room.songTurnRevision ?? 0) + 1;
 }
 
 export function member(role: Role, displayName: string, hash: string, now: number): Member {
@@ -87,6 +116,7 @@ export function removeMembers(room: Room, members: Member[]) {
   if (!members.length) return;
   const ids = new Set(members.map(({ memberId }) => memberId));
   room.members = room.members.filter((item) => !ids.has(item.memberId));
+  if (room.songTurn && ids.has(room.songTurn.memberId)) setSongTurn(room, null);
   room.outcomes = room.outcomes.filter((item) => !ids.has(item.memberId));
   if (room.trackChange) {
     room.trackChange.privateViews = room.trackChange.privateViews.filter((item) => !ids.has(item.memberId));
@@ -227,7 +257,7 @@ function previousBlocked(room: Room): string | undefined {
   if (room.queue.length >= maxQueueEntries) return 'QUEUE_FULL';
   // Compare the queue alone against the budget, reserving the remaining wire
   // space for the new current track, anchors and the roster.
-  if (encoder.encode(JSON.stringify([room.currentTrack, ...room.queue])).length > queueBudget) {
+  if (encoder.encode(JSON.stringify([room.currentTrack, ...room.queue].map(legacyEntry))).length > queueBudget) {
     return 'QUEUE_METADATA_LIMIT';
   }
 }
@@ -258,11 +288,65 @@ function editQueue(room: Room, cmd: Command): string | undefined {
   queueChanged(room, head);
 }
 
+function applyTurn(room: Room, sender: Member, action: TurnAction, data: TurnData, now: number): string | undefined {
+  if (!room.guestControls) return 'TURN_DISABLED';
+  if (!sender.socketId || !sender.songTurn) return 'TURN_UNAVAILABLE';
+  const active = room.songTurn;
+  if (action === 'giveTurn' || action === 'endTurn') {
+    if (sender.role !== 'host') return 'HOST_ONLY';
+  } else if (active?.memberId !== sender.memberId) {
+    return 'TURN_STALE';
+  }
+  if (data.assignmentId !== (active?.assignmentId ?? null)) return 'TURN_STALE';
+  if (!active && data.expectedTurnRevision !== (room.songTurnRevision ?? 0)) return 'TURN_STALE';
+
+  if (action === 'pickTurn') {
+    const error = pickTurn(room, sender, data.track!, now);
+    if (error) return error;
+    setSongTurn(room, null);
+  } else if (action === 'endTurn') {
+    setSongTurn(room, null);
+    room.revision++;
+  } else {
+    if (action === 'giveTurn' && active?.memberId === data.targetId) return;
+    const target = room.members.find((item) => item.memberId === data.targetId);
+    if (!target?.socketId || !target.songTurn || target.memberId === sender.memberId) return 'TURN_UNAVAILABLE';
+    setSongTurn(room, { assignmentId: id(), memberId: target.memberId });
+    room.revision++;
+  }
+  room.activityAt = now;
+}
+
+function pickTurn(room: Room, sender: Member, track: Track, now: number): string | undefined {
+  const index = room.queue.findIndex((entry) => entry.videoId === track.videoId);
+  if (index === -1 && room.queue.length >= maxQueueEntries) return 'QUEUE_FULL';
+  const head = room.queue[0];
+  const existing = room.queue[index];
+  const pending = room.pending;
+  // Leave time for clients to receive a replacement before their scheduled boundary.
+  const changesPending = pending && pending.entryId !== existing?.entryId &&
+    (room.natural || pending.entryId !== room.currentTrack?.entryId);
+  if (room.trackChange || (changesPending &&
+      (pending.effectiveAtServerMs - now <= 250 || (!room.natural && pending.entryId !== head?.entryId)))) {
+    return 'TURN_TRANSITION';
+  }
+  const entry = existing ? { ...existing, pickedBy: credit(sender) } : attributedEntry(track, sender);
+  const queue = room.queue.slice();
+  if (existing) queue.splice(index, 1);
+  queue.unshift(entry);
+  if (!existing && encoder.encode(JSON.stringify(snapshot({ ...room, queue }))).length > queueBudget) {
+    return 'QUEUE_METADATA_LIMIT';
+  }
+  room.queue = queue;
+  queueChanged(room, head);
+}
+
 export function applyCommand(room: Room, sender: Member, cmd: Command, now: number): string | undefined {
+  if (isTurnAction(cmd.action)) return applyTurn(room, sender, cmd.action, cmd.data as TurnData, now);
   if (cmd.action === 'enqueue') {
     if (room.queue.length >= maxQueueEntries) return 'QUEUE_FULL';
     const head = room.queue[0];
-    const entry = { ...(cmd.data as Omit<Entry, 'entryId'>), entryId: id(9) };
+    const entry = attributedEntry(cmd.data as Track, sender);
     room.queue.push(entry);
     // Leave room for pending playback, current track metadata, and additional members.
     if (encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length > queueBudget) {
@@ -312,7 +396,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
         break;
       }
       case 'playTrack': {
-        const entry = { ...(cmd.data as Omit<Entry, 'entryId'>), entryId: id(9) };
+        const entry = attributedEntry(cmd.data as Track, sender);
         changeTrack(room, sender, anchor(entry, 0, now, true), entry, now);
         break;
       }

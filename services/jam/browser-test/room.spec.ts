@@ -357,3 +357,136 @@ test('room chat works on a phone-width guest and replays after a real socket dro
     await guestContext.close();
   }
 });
+
+test('Song Turn crosses independent room clients and preserves queue credits', async ({ browser, page }, testInfo) => {
+  const guestContext = await browser.newContext();
+  const thirdContext = await browser.newContext();
+  try {
+    const invite = await create(page);
+    const guest = await guestContext.newPage();
+    const third = await thirdContext.newPage();
+    await join(guest, invite, 'Guest');
+    await expect(guest.locator('#status')).toHaveText('Connected');
+    const newInvite = guest.waitForResponse((response) => response.url().endsWith('/rotate-invite'));
+    await action(guest, 'New invite').click();
+    const thirdInvite = ((await (await newInvite).json()) as { inviteUrl: string }).inviteUrl;
+    await expect(action(guest, 'Song Turn')).toBeHidden();
+
+    const dialog = (client: Page) => client.locator('#turn-dialog');
+    const choose = (client: Page, name: string) => dialog(client).getByRole('button', { name, exact: true });
+    const capture = async (client: Page, name: string) => {
+      const path = testInfo.outputPath(name + '.png');
+      await client.screenshot({ path });
+      await testInfo.attach(name, { path, contentType: 'image/png' });
+    };
+    await page.bringToFront();
+    await action(page, 'Song Turn').click();
+    await expect(dialog(page)).toContainText('Turn on guest playback control?');
+    await choose(page, 'Cancel').click();
+    await expect(page.getByLabel('Let guests control playback')).not.toBeChecked();
+    await action(page, 'Song Turn').click();
+    await choose(page, 'Turn on').click();
+    await expect(page.getByLabel('Let guests control playback')).toBeChecked();
+    await expect(dialog(page)).toContainText('Who should pick the next song?');
+    await expect(choose(page, 'Host · Host')).toHaveCount(0);
+    await capture(page, 'give-a-turn');
+    await choose(page, 'Guest').click();
+    await expect(page.locator('#turn-reminder')).toContainText('Guest’s turn to pick');
+
+    await guest.bringToFront();
+    await expect(dialog(guest).getByRole('heading', { name: 'You’re up!' })).toBeVisible();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.locator('#turn-reminder')).toContainText('Guest’s turn to pick');
+    await expect(page.locator('.turn-badge')).toHaveCount(1);
+    await capture(guest, 'recipient-prompt');
+    await choose(guest, 'Not now').click();
+    await expect(guest.locator('#turn-reminder')).toContainText('Your turn to pick');
+    await capture(guest, 'deferred-reminder');
+    await guest.locator('summary').click();
+    await action(guest, 'Drop connection').click();
+    await expect(guest.locator('#status')).toContainText('Reconnecting');
+    await action(guest, 'Reconnect').click();
+    await expect(guest.locator('#status')).toContainText('Connected');
+    await expect(dialog(guest)).toBeHidden();
+    await action(guest, 'Pass my turn').click();
+    await expect(dialog(guest).locator('#turn-actions button')).toHaveCount(1);
+    await expect(dialog(guest).locator('#turn-actions button').first()).toHaveAccessibleName('Host · Host');
+    await guest.keyboard.press('Escape');
+    await expect(guest.locator('#turn-reminder')).toContainText('Your turn to pick');
+    await action(guest, 'Pass my turn').click();
+    await choose(guest, 'Host · Host').click();
+    await expect(guest.locator('#turn-reminder')).toContainText('Host’s turn to pick');
+
+    await page.bringToFront();
+    await expect(dialog(page)).toContainText('You’re up!');
+    await join(third, thirdInvite, 'Third');
+    await expect(third.locator('#status')).toHaveText('Connected');
+    await expect(page.locator('#members')).toContainText('Third');
+    await choose(page, 'Pass my turn').click();
+    await choose(page, 'Third').click();
+    await expect(page.locator('#turn-reminder')).toContainText('Third’s turn to pick');
+
+    await third.bringToFront();
+    await expect(dialog(third)).toContainText('You’re up!');
+    await choose(third, 'Not now').click();
+    await guest.locator('#fixture').selectOption('1');
+    await action(guest, 'Add to queue').click();
+    await expect(third.locator('#queue li').first()).toContainText('Added by Guest');
+    await action(page, 'Add to queue').click();
+    await expect(third.locator('#queue li').nth(1)).toContainText('Added by Host');
+    await action(page, 'Play').click();
+    await expect(third.locator('#player-status')).toHaveText('Playing');
+    await expect(third.locator('#track')).toContainText('Take On Me');
+    await expect(third.locator('#queue li')).toHaveCount(1);
+    await action(guest, 'Add to queue').click();
+    await expect(third.locator('#queue li')).toHaveCount(2);
+    await action(third, 'Choose a song').click();
+    await expect(dialog(third)).toContainText('Recently played');
+    await dialog(third).getByRole('searchbox').fill('invincible');
+    await expect(choose(third, 'Take On Me · a-ha')).toHaveCount(0);
+    await capture(third, 'search-picker');
+    await choose(third, 'Invincible · DEAF KEV').click();
+    await expect(third.locator('#turn-confirmation')).toHaveText('Invincible will play next');
+    await capture(third, 'pick-confirmation');
+    for (const client of [third, page, guest]) {
+      await expect(client.locator('#turn-reminder')).toBeHidden();
+      await expect(client.locator('.turn-badge')).toHaveCount(0);
+      await expect(client.locator('#track')).toContainText('Take On Me');
+      await expect(client.locator('#queue li').first()).toContainText('Added by Host');
+      await expect(client.locator('#queue li').first()).toContainText('Picked by Third');
+    }
+
+    await page.bringToFront();
+    await action(page, 'Song Turn').click();
+    await choose(page, 'Third').click();
+    await third.bringToFront();
+    await choose(third, 'Choose a song').click();
+    await page.getByLabel('Let guests control playback').uncheck();
+    await expect(dialog(third)).toBeHidden();
+    await expect(third.locator('#turn-reminder')).toBeHidden();
+    await page.getByLabel('Let guests control playback').check();
+    await expect(third.locator('#turn-reminder')).toBeHidden();
+    await page.bringToFront();
+    await action(page, 'Song Turn').click();
+    await choose(page, 'Guest').click();
+    await expect(guest.locator('#turn-reminder')).toContainText('Your turn to pick');
+    await action(page, 'Song Turn').click();
+    await choose(page, 'Give to someone else').click();
+    await choose(page, 'Third').click();
+    await expect(dialog(page)).toContainText('Replace the current turn?');
+    await choose(page, 'Give a turn').click();
+    await expect(guest.locator('#turn-reminder')).toContainText('Third’s turn to pick');
+    await action(page, 'Song Turn').click();
+    await choose(page, 'End turn').click();
+    await expect(dialog(page)).toContainText('End turn?');
+    await choose(page, 'Cancel').click();
+    await expect(guest.locator('#turn-reminder')).toContainText('Third’s turn to pick');
+    await action(page, 'Song Turn').click();
+    await choose(page, 'End turn').click();
+    await choose(page, 'End turn').click();
+    await expect(guest.locator('#turn-reminder')).toBeHidden();
+  } finally {
+    await guestContext.close();
+    await thirdContext.close();
+  }
+});

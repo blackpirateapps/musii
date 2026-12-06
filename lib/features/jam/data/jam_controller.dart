@@ -38,6 +38,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   final _clock = JamClock();
   final _commands = <String, ({JamJson payload, int time, int lastAttempt})>{};
   final _sheetCommands = <String, Completer<String?>>{};
+  final _turnCommands = <String, Completer<String?>>{};
+  String? _presentedTurn;
+  Future<void>? _saveTurnPresentation;
   JamMembership? _membership;
   JamSnapshot? _snapshot;
   WebSocket? _socket;
@@ -96,6 +99,44 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       !_localStop &&
       !_leaving;
   JamSnapshot? get snapshot => _snapshot;
+  String? get memberId => _membership?.memberId;
+  JamSongTurn? get myTurn {
+    final turn = _snapshot?.songTurn;
+    return turn != null && turn.memberId == memberId ? turn : null;
+  }
+
+  bool claimTurnPrompt(String id) {
+    final membership = _membership;
+    if (membership == null || myTurn?.id != id || _presentedTurn == id) {
+      return false;
+    }
+    _presentedTurn = id;
+    final previousWrite = _saveTurnPresentation;
+    _saveTurnPresentation = _persistTurnPresentation(
+      membership,
+      id,
+      previousWrite,
+    );
+    return true;
+  }
+
+  Future<void> _persistTurnPresentation(
+    JamMembership membership,
+    String id,
+    Future<void>? previousWrite,
+  ) async {
+    await previousWrite;
+    if (_membership != membership || _leaving) return;
+    try {
+      await _storage.write(
+        _credentialKey,
+        jsonEncode({...membership.toJson(), 'presentedSongTurn': id}),
+      );
+    } catch (_) {
+      // A storage failure still leaves the prompt dismissed in this app session.
+    }
+  }
+
   JamConnection get connection => _connection;
   String? get message => _message;
   String? get playerMessage => _playerMessage;
@@ -131,7 +172,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     try {
       final stored = await _storage.read(_credentialKey);
       if (stored == null || _disposed) return;
-      final membership = JamMembership.fromJson(jsonDecode(stored) as JamJson);
+      final data = jsonDecode(stored) as JamJson;
+      final membership = JamMembership.fromJson(data);
+      if (data['presentedSongTurn'] case final String id) _presentedTurn = id;
       await _enter(membership, null);
     } on FormatException {
       await _storage.delete(_credentialKey);
@@ -347,13 +390,14 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   }
 
   void _receive(dynamic data) {
-    if (data is! String ||
-        data.length > jamMessageBytes ||
-        utf8.encode(data).length > jamMessageBytes) {
-      return;
-    }
+    if (data is! String || data.length > jamSnapshotBytes) return;
+    final byteLength = utf8.encode(data).length;
+    if (byteLength > jamSnapshotBytes) return;
     try {
       final json = jsonDecode(data) as JamJson;
+      if (json['type'] != 'room_snapshot' && byteLength > jamMessageBytes) {
+        return;
+      }
       switch (json['type']) {
         case 'room_snapshot':
           final room = JamSnapshot.fromJson(json);
@@ -396,7 +440,13 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           final error = json['accepted'] == true
               ? null
               : (json['code'] as String?) ?? 'INTERNAL_ERROR';
+          final turnCommand = _turnCommands.remove(id);
           final sheetCommand = _sheetCommands.remove(id);
+          if (turnCommand != null) {
+            _commands.remove(id);
+            turnCommand.complete(error);
+            break;
+          }
           if (sheetCommand != null) {
             sheetCommand.complete(error);
           } else if (_commands.remove(id) != null && error != null) {
@@ -476,6 +526,74 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _sheetCommands.clear();
   }
 
+  Future<String?> songTurnCommand(
+    JamAction action, {
+    required String? assignmentId,
+    int? expectedTurnRevision,
+    String? targetId,
+    Track? track,
+  }) async {
+    if (_connection != JamConnection.connected || _leaving) {
+      return 'RECONNECTING';
+    }
+    if (!guestControls) return 'TURN_DISABLED';
+    if (_turnCommands.isNotEmpty || _commands.length >= 32) {
+      return 'COMMAND_PENDING';
+    }
+    final session = _session;
+    JamJson? song;
+    if (track != null) {
+      song = JamEntry.trackPayload(track);
+      if (song == null && track.durationMs == 0 && JamEntry.canPick(track)) {
+        try {
+          final duration = await _catalog.resolveTrackDurationMs(
+            track.youtubeVideoId!,
+          );
+          song = JamEntry.trackPayload(track, durationMs: duration);
+        } catch (_) {
+          return 'TURN_INVALID_TRACK';
+        }
+      }
+      if (song == null) return 'TURN_INVALID_TRACK';
+      final stream = await _audio.prefetchJamTrack(track.youtubeVideoId!);
+      if (stream == null) return 'TURN_INVALID_TRACK';
+    }
+    if (session != _session || _leaving) return 'ROOM_ENDED';
+    if (_connection != JamConnection.connected) return 'RECONNECTING';
+    if (!guestControls) return 'TURN_DISABLED';
+    if (_snapshot?.songTurn?.id != assignmentId) return 'TURN_STALE';
+    if (assignmentId == null &&
+        _snapshot?.songTurnRevision != expectedTurnRevision) {
+      return 'TURN_STALE';
+    }
+    if (_turnCommands.isNotEmpty || _commands.length >= 32) {
+      return 'COMMAND_PENDING';
+    }
+    final id = jamId();
+    final confirmation = _turnCommands[id] = Completer<String?>();
+    final command = <String, dynamic>{
+      'type': 'command',
+      'commandId': id,
+      'action': action.name,
+      'data': {
+        'assignmentId': assignmentId,
+        'expectedTurnRevision': ?expectedTurnRevision,
+        'targetId': ?targetId,
+        'track': ?song,
+      },
+    };
+    _commands[id] = (payload: command, time: _now, lastAttempt: _now);
+    _send(command);
+    return confirmation.future;
+  }
+
+  void _completeTurnCommands() {
+    for (final command in _turnCommands.values) {
+      command.complete('ROOM_ENDED');
+    }
+    _turnCommands.clear();
+  }
+
   Future<void> _submitIntent(
     JamAction action, {
     Duration? position,
@@ -548,7 +666,11 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
 
   void _retryCommands() {
     final now = _now;
-    _commands.removeWhere((_, value) => now - value.time >= 60_000);
+    _commands.removeWhere((id, value) {
+      if (now - value.time < 60_000) return false;
+      _turnCommands.remove(id)?.complete('COMMAND_TIMEOUT');
+      return true;
+    });
     if (_connection != JamConnection.connected) return;
     for (final MapEntry(:key, :value) in _commands.entries.toList()) {
       if (now - value.lastAttempt < 4000) continue;
@@ -607,18 +729,58 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _updatingRoom = true;
     _report(null);
     try {
-      await transport.post(
+      final response = await transport.post(
         '/${membership.roomId}/$operation',
         data: data,
         credential: membership,
       );
+      final revision = response['revision'];
+      if (operation == 'settings' && revision is int) {
+        await _waitForRoom(membership, minimumRevision: revision);
+      }
     } catch (error) {
       if (_membership == membership) {
         _report(jamStatusMessage(error is JamApiError ? error.code : null));
+        if (operation == 'settings' &&
+            (error is! JamApiError || error.code == 'INTERNAL_ERROR')) {
+          _disconnected(_attempt);
+          try {
+            await _waitForRoom(membership);
+            if (_membership == membership &&
+                guestControls == data['guestControls']) {
+              _report(null);
+            }
+          } on TimeoutException {
+            // The controls stay disabled until a fresh snapshot arrives.
+          }
+        }
       }
     } finally {
       _updatingRoom = false;
       _changed();
+    }
+  }
+
+  Future<void> _waitForRoom(
+    JamMembership membership, {
+    int minimumRevision = 0,
+  }) async {
+    final ready = Completer<void>();
+    void inspect() {
+      if (!ready.isCompleted &&
+          (_membership != membership ||
+              (connection == JamConnection.connected &&
+                  (_snapshot?.revision ?? -1) >= minimumRevision))) {
+        ready.complete();
+      }
+    }
+
+    addListener(inspect);
+    try {
+      inspect();
+      await ready.future.timeout(const Duration(seconds: 8));
+    } finally {
+      if (!_disposed) removeListener(inspect);
     }
   }
 
@@ -663,6 +825,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _snapshot = null;
     _commands.clear();
     _completeSheetCommands('ROOM_ENDED');
+    _completeTurnCommands();
+    _presentedTurn = null;
     _inviteUrl = null;
     _inviteVersion = 0;
     _prefetch = null;
@@ -679,6 +843,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       _playerMessage = 'Could not restore the local player.';
     }
     try {
+      await _saveTurnPresentation;
+      _saveTurnPresentation = null;
       await _storage.delete(_credentialKey);
     } catch (_) {
       message = 'The room closed. The saved credential could not be removed.';
@@ -924,6 +1090,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _disposed = true;
     _cancelTimersAndSocket();
     _completeSheetCommands('ROOM_ENDED');
+    _completeTurnCommands();
     chat.dispose();
     transport.dispose();
     super.dispose();

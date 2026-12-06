@@ -36,13 +36,16 @@ function worker(persist?: string, clocked = false) {
 function post(mf: Miniflare, path: string, body?: unknown, session?: Session) {
   return mf.dispatchFetch(testOrigin + '/api/v1/rooms' + path, {
     method: 'POST',
-    headers: session ? { Authorization: 'Bearer ' + session.credential } : { 'Content-Type': 'application/json' },
+    headers: {
+      ...(session ? { Authorization: 'Bearer ' + session.credential } : {}),
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
 }
 
-async function ticket(mf: Miniflare, session: Session): Promise<string> {
-  const response = await post(mf, '/' + session.roomId + '/socket-ticket', undefined, session);
+async function ticket(mf: Miniflare, session: Session, songTurn = false): Promise<string> {
+  const response = await post(mf, '/' + session.roomId + '/socket-ticket', songTurn ? { songTurn } : undefined, session);
   assert.equal(response.status, 200);
   return (await response.json() as { ticket: string }).ticket;
 }
@@ -587,4 +590,104 @@ test('oversized chat frames close the socket without storing a message', async (
   assert.equal(await closed, 1009);
   const replacement = await attach(mf, host);
   assert.equal((await syncChat(replacement)).highWater, 0);
+});
+
+test('Song Turn gates legacy sockets, orders assignments and preserves a committed pick across restart', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'musii-turn-'));
+  let mf = worker(directory);
+  t.after(async () => { await mf.dispose(); await rm(directory, { recursive: true, force: true }); });
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] })).json() as Session;
+  const room = '/' + host.roomId;
+  const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
+  const guest = await (await post(mf, room + '/join', { displayName: 'Guest', invite })).json() as Session;
+  const capable = async (session: Session) => attach(mf, session, await ticket(mf, session, true));
+  const actor = await capable(host);
+  const legacy = await attach(mf, guest);
+  await legacy.until(snapshot);
+  const ack = (peer: Awaited<ReturnType<typeof attach>>, commandId: string) =>
+    peer.until((event): event is Ack => event.type === 'command_ack' && event.commandId === commandId);
+  const send = (peer: Awaited<ReturnType<typeof attach>>, commandId: string, action: string, data: unknown) =>
+    peer.send({ type: 'command', commandId, action, data });
+  const wait = (peer: Awaited<ReturnType<typeof attach>>, match: (state: Snapshot) => boolean) =>
+    peer.until((event): event is Snapshot => snapshot(event) && match(event));
+  const empty = { assignmentId: null, targetId: guest.memberId, expectedTurnRevision: 0 };
+  assert.equal((await actor.until(snapshot)).songTurn, null);
+  assert.equal((await legacy.until(snapshot)).songTurn, undefined);
+  send(actor, 'off', 'giveTurn', empty);
+  assert.equal((await ack(actor, 'off')).code, 'TURN_DISABLED');
+  assert.equal((await post(mf, room + '/settings', { guestControls: true }, guest)).status, 403);
+  await post(mf, room + '/settings', { guestControls: true }, host);
+  const enabled = await wait(actor, (state) => state.guestControls === true);
+  const original = { ...empty, expectedTurnRevision: enabled.songTurnRevision! };
+  send(actor, 'legacy', 'giveTurn', original);
+  assert.equal((await ack(actor, 'legacy')).code, 'TURN_UNAVAILABLE');
+  send(legacy, 'queue', 'enqueue', { ...fixtures[1], addedBy: { memberId: host.memberId, displayName: 'Forged' } });
+  assert.ok((await ack(legacy, 'queue')).accepted);
+  const queued = await wait(actor, (state) => state.queue.length === 1);
+  assert.deepEqual(queued.queue[0].addedBy, { memberId: guest.memberId, displayName: 'Guest' });
+
+  let peer = await capable(guest);
+  await wait(actor, (state) => state.members.some((member) => member.memberId === guest.memberId && member.songTurn === true));
+  send(actor, 'give', 'giveTurn', original);
+  const given = await wait(peer, (state) => state.songTurn?.memberId === guest.memberId);
+  const first = given.songTurn!.assignmentId;
+  send(actor, 'occupied', 'giveTurn', original);
+  assert.equal((await ack(actor, 'occupied')).code, 'TURN_STALE');
+  send(actor, 'same', 'giveTurn', { ...original, assignmentId: first });
+  assert.equal((await ack(actor, 'same')).revision, given.revision);
+  peer.socket.close();
+  await wait(actor, (state) => state.songTurn?.assignmentId === first &&
+    state.members.some((member) => member.memberId === guest.memberId && !member.connected));
+  peer = await capable(guest);
+  assert.equal((await wait(peer, (state) => state.songTurn?.assignmentId === first)).songTurn?.memberId, guest.memberId);
+  send(peer, 'pass', 'passTurn', { assignmentId: first, targetId: host.memberId });
+  send(peer, 'racing-pick', 'pickTurn', { assignmentId: first, track: fixtures[2] });
+  const passed = await wait(actor, (state) => state.songTurn?.memberId === host.memberId);
+  assert.equal((await ack(peer, 'racing-pick')).code, 'TURN_STALE');
+  assert.notEqual(passed.songTurn!.assignmentId, first);
+  assert.equal(passed.playbackRevision, given.playbackRevision);
+  send(actor, 'invalid', 'pickTurn', { assignmentId: passed.songTurn!.assignmentId, track: { ...fixtures[1], durationMs: 0 } });
+  assert.equal((await ack(actor, 'invalid')).code, 'TURN_INVALID_TRACK');
+
+  const forged = { memberId: guest.memberId, displayName: 'Forged picker' };
+  const pick = {
+    assignmentId: passed.songTurn!.assignmentId,
+    track: { ...fixtures[1], addedBy: forged, pickedBy: forged },
+    pickedBy: forged,
+  };
+  send(actor, 'pick', 'pickTurn', pick);
+  const picked = await wait(peer, (state) => state.songTurn === null && state.queue[0].pickedBy !== undefined);
+  const accepted = await ack(actor, 'pick');
+  assert.ok(accepted.accepted);
+  assert.equal(picked.queue[0].entryId, queued.queue[0].entryId);
+  assert.deepEqual(picked.queue[0].pickedBy, { memberId: host.memberId, displayName: 'Host' });
+  assert.equal(picked.active?.transitionId, given.active?.transitionId);
+  assert.equal(picked.playbackRevision, given.playbackRevision);
+
+  await mf.dispose();
+  mf = worker(directory);
+  const restored = await capable(host);
+  assert.deepEqual((await restored.until(snapshot)).queue, picked.queue);
+  send(restored, 'pick', 'pickTurn', pick);
+  assert.deepEqual(await ack(restored, 'pick'), accepted);
+  peer = await capable(guest);
+  const afterRestart = await restored.until(snapshot);
+  send(restored, 'old-empty-slot', 'giveTurn', original);
+  assert.equal((await ack(restored, 'old-empty-slot')).code, 'TURN_STALE');
+  send(restored, 'give-again', 'giveTurn', { ...empty, expectedTurnRevision: afterRestart.songTurnRevision });
+  const another = await wait(peer, (state) => state.songTurn?.memberId === guest.memberId);
+  await post(mf, room + '/settings', { guestControls: false }, host);
+  const disabled = await wait(peer, (state) => state.revision > another.revision && state.guestControls === false);
+  assert.equal(disabled.songTurn, null);
+  assert.deepEqual(disabled.queue, picked.queue);
+  await post(mf, room + '/settings', { guestControls: true }, host);
+  send(peer, 'stale-pick', 'pickTurn', { assignmentId: another.songTurn!.assignmentId, track: fixtures[0] });
+  assert.equal((await ack(peer, 'stale-pick')).code, 'TURN_STALE');
+  const reenabled = await wait(restored, (state) => state.revision > disabled.revision && state.guestControls === true);
+  send(restored, 'give-before-leave', 'giveTurn', { ...empty, expectedTurnRevision: reenabled.songTurnRevision });
+  const departing = await wait(restored, (state) => state.revision > disabled.revision && state.songTurn?.memberId === guest.memberId);
+  await post(mf, room + '/leave', undefined, guest);
+  const departed = await wait(restored, (state) => state.revision > departing.revision && state.members.length === 1);
+  assert.equal(departed.songTurn, null);
+  assert.deepEqual(departed.queue, picked.queue);
 });

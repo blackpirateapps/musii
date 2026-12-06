@@ -22,7 +22,9 @@ export const encoder = new TextEncoder();
 
 export type Role = 'host' | 'guest';
 export type Track = { videoId: string; title: string; artist?: string; durationMs: number };
-export type Entry = Track & { entryId: string };
+export type Credit = { memberId: string; displayName: string };
+export type Entry = Track & { entryId: string; addedBy?: Credit | 'system'; pickedBy?: Credit };
+export type SongTurn = { assignmentId: string; memberId: string };
 export type Anchor = {
   transitionId: string;
   positionSyncId?: string;
@@ -33,7 +35,7 @@ export type Anchor = {
   playing: boolean;
   durationMs: number;
 };
-export type MemberView = { memberId: string; displayName: string; role: Role; connected: boolean };
+export type MemberView = { memberId: string; displayName: string; role: Role; connected: boolean; songTurn?: boolean };
 export type Snapshot = {
   type: 'room_snapshot';
   roomId: string;
@@ -44,6 +46,8 @@ export type Snapshot = {
   inviteVersion?: number;
   canGoPrevious?: boolean;
   chat?: boolean;
+  songTurn?: SongTurn | null;
+  songTurnRevision?: number;
   active: Anchor | null;
   pending: Anchor | null;
   currentTrack: Entry | null;
@@ -52,11 +56,17 @@ export type Snapshot = {
 };
 export type Session = { roomId: string; memberId: string; credential: string; inviteUrl?: string; snapshot: Snapshot };
 export type QueueMove = { entryId: string; neighborId: string; placement: 'before' | 'after' };
+export type TurnAction = 'giveTurn' | 'endTurn' | 'passTurn' | 'pickTurn';
+export type TurnData = {
+  assignmentId: string | null; expectedTurnRevision?: number; targetId?: string; track?: Track;
+};
+export const isTurnAction = (action: unknown): action is TurnAction =>
+  action === 'giveTurn' || action === 'endTurn' || action === 'passTurn' || action === 'pickTurn';
 export type Action = 'enqueue' | 'playTrack' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
-  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry';
+  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | TurnAction;
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
-  data?: Track | { positionMs: number } | { entryId: string } | QueueMove;
+  data?: Track | { positionMs: number } | { entryId: string } | QueueMove | TurnData;
 };
 export type Ack = {
   type: 'command_ack'; commandId: string; accepted: boolean; code?: string;
@@ -138,6 +148,25 @@ export function track(value: unknown): Track {
 export function command(value: Record<string, unknown>): Command {
   const { commandId, action, expectedPlaybackRevision } = value;
   if (typeof commandId !== 'string' || !/^[\w-]{1,64}$/.test(commandId)) throw new RequestError('INVALID_COMMAND');
+  if (isTurnAction(action)) {
+    const data = object(value.data);
+    const parsed: TurnData = {
+      assignmentId: action === 'giveTurn' && data.assignmentId === null ? null : turnId(data.assignmentId),
+    };
+    if (parsed.assignmentId === null) {
+      parsed.expectedTurnRevision = whole(data.expectedTurnRevision, 'INVALID_COMMAND');
+      if (parsed.expectedTurnRevision < 0) throw new RequestError('INVALID_COMMAND');
+    }
+    if (action === 'giveTurn' || action === 'passTurn') parsed.targetId = turnId(data.targetId);
+    if (action === 'pickTurn') {
+      try { parsed.track = track(data.track); }
+      catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        throw new RequestError('TURN_INVALID_TRACK');
+      }
+    }
+    return { type: 'command', commandId, action, data: parsed };
+  }
   if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
   if (action === 'playNext' || action === 'removeEntry' || action === 'playNow' || action === 'moveEntry') {
     const data = object(value.data);
@@ -169,6 +198,20 @@ export function command(value: Record<string, unknown>): Command {
 function queueEntryId(value: unknown): string {
   if (typeof value !== 'string' || !/^[\w-]{12}$/.test(value)) throw new RequestError('INVALID_COMMAND');
   return value;
+}
+
+function turnId(value: unknown): string {
+  if (typeof value !== 'string' || !roomPattern.test(value)) throw new RequestError('INVALID_COMMAND');
+  return value;
+}
+
+export function entryCredits(entry: Entry): string[] {
+  const adder = entry.addedBy;
+  const lines = [adder === 'system' ? 'Added automatically' : 'Added by ' + (adder?.displayName ?? 'unknown')];
+  if (entry.pickedBy && (adder === 'system' || adder?.memberId !== entry.pickedBy.memberId)) {
+    lines.push('Picked by ' + entry.pickedBy.displayName);
+  }
+  return lines;
 }
 
 export const coalescesTrackChange = (action: Action) => action === 'next' || action === 'playTrack';

@@ -24,7 +24,8 @@ class _JamRoom extends StatefulWidget {
   State<_JamRoom> createState() => _JamRoomState();
 }
 
-class _JamRoomState extends State<_JamRoom> {
+class _JamRoomState extends State<_JamRoom>
+    with WidgetsBindingObserver, _JamSongTurnFlow {
   final _listKey = GlobalKey<SliverReorderableListState>();
   final _scrollKey = GlobalKey();
   final _chatFocus = FocusNode(debugLabel: 'Jam Chat');
@@ -36,12 +37,14 @@ class _JamRoomState extends State<_JamRoom> {
   bool _pending = false;
   bool _popupOpen = false;
 
+  @override
   JamController get jam => widget.jam;
   List<JamEntry> get _queue => widget.room?.queue ?? const [];
 
   @override
   void didUpdateWidget(_JamRoom oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _scheduleTurnUi();
     if (!widget.editable || !_queue.any((entry) => entry.id == _swiped)) {
       _swiped = null;
     }
@@ -67,6 +70,7 @@ class _JamRoomState extends State<_JamRoom> {
     if (mounted && jam.chat.active) _chatFocus.requestFocus();
   }
 
+  @override
   void _showNotice(String? message, {bool brief = false}) {
     _noticeTimer?.cancel();
     setState(() => _notice = message);
@@ -329,6 +333,21 @@ class _JamRoomState extends State<_JamRoom> {
             guestControls: jam.guestControls,
             onGuestControlsChanged: canManage ? jam.setGuestControls : null,
             onRemoveGuest: canManage ? widget.onRemoveGuest : null,
+            turnHolder: widget.room?.songTurn?.memberId,
+            songTurnAction: jam.host && widget.room?.supportsSongTurn == true
+                ? CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    onPressed: canManage ? _openHostTurn : null,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(CupertinoIcons.headphones, size: 18),
+                        SizedBox(width: 5),
+                        Text('Song Turn', style: TextStyle(fontSize: 14)),
+                      ],
+                    ),
+                  )
+                : null,
           ),
       ],
     );
@@ -549,6 +568,8 @@ class _JamRoomState extends State<_JamRoom> {
                 SliverToBoxAdapter(
                   child: _header(widget.room?.members ?? const []),
                 ),
+                if (widget.room?.songTurn != null)
+                  SliverToBoxAdapter(child: _turnReminder()),
                 SliverToBoxAdapter(child: _queueHeader()),
                 _entries(),
                 SliverToBoxAdapter(
@@ -726,6 +747,12 @@ class _JamTrackDetails extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 14, color: _secondary),
               ),
+              if (!compact)
+                for (final credit in entry.credits)
+                  Text(
+                    credit,
+                    style: const TextStyle(fontSize: 13, color: _secondary),
+                  ),
             ],
           ),
         ),

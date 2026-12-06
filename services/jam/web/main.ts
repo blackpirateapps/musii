@@ -1,11 +1,13 @@
 import {
   type Action, type Anchor, type Command, type ServerMessage, type Session, type Snapshot,
+  type TurnAction, type TurnData, entryCredits,
   maxMembers, opaque, playbackDriftMs, project, protocol, roomPattern,
 } from '../src/protocol';
 import { WebRoomChat } from './chat';
 import { RoomClock } from './clock';
 import { fixtures } from './fixtures';
 import { attachYouTube, IFramePlayer, type LocalPlayer, SimulatedPlayer } from './player';
+import { memberAvatar, WebSongTurn } from './song-turn';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -23,6 +25,8 @@ const simulated = new SimulatedPlayer();
 const youtube = new IFramePlayer();
 const clock = new RoomClock();
 const pendingCommands = new Map<string, { command: Command; sentAt: number }>();
+const turnOutcomes = new Map<string, (code?: string) => void>();
+const roomWaiters = new Set<() => void>();
 const sessionKey = 'musii.jam.session';
 const nameKey = 'musii.jam.name';
 type BrowserStorage = 'localStorage' | 'sessionStorage';
@@ -109,7 +113,6 @@ function readInviteFragment() {
   }
 }
 
-readInviteFragment();
 window.addEventListener('hashchange', readInviteFragment);
 nameInput.value = readStored('localStorage', nameKey) ?? '';
 for (const [index, fixture] of fixtures.entries()) {
@@ -137,11 +140,25 @@ const messages: Record<string, string> = {
   HISTORY_EMPTY: 'There is no previous song in this Jam.',
   RATE_LIMITED: 'Too many requests. Try again in a moment.',
   HOST_ONLY: 'Only the host can do that in this Jam.',
+  TURN_DISABLED: 'The host turned off guest playback control.',
+  TURN_STALE: 'The Song Turn changed.',
+  TURN_UNAVAILABLE: 'That participant is no longer available.',
+  TURN_INVALID_TRACK: 'This song is unavailable for Jam. Choose another song.',
+  TURN_TRANSITION: 'Playback is changing. Try again in a moment.',
+  TURN_TIMEOUT: 'The room could not confirm the change. Check the room before trying again.',
+  RECONNECTING: 'Reconnecting to the Jam.',
   HOST_LEFT: 'The host ended the room.',
   HOST_DISCONNECTED: 'The host could not reconnect. The room ended.',
   ROOM_EXPIRED: 'The room reached its six-hour limit.',
   ROOM_IDLE: 'The room expired after inactivity.',
 };
+
+const songTurn = new WebSongTurn(
+  sendTurnCommand,
+  () => updateRoom('settings', { guestControls: true }),
+  (code) => messages[code] ?? 'The room rejected the command.',
+  report,
+);
 
 class ApiError extends Error {}
 
@@ -224,6 +241,9 @@ function clearRoom(message: string) {
   inviteVersion = 0;
   showCopyFallback();
   pendingCommands.clear();
+  for (const resolve of turnOutcomes.values()) resolve('ROOM_ENDED');
+  turnOutcomes.clear();
+  for (const inspect of roomWaiters) inspect();
   guestDiagnostic = '';
   reportedEntry = undefined;
   appPlayerStop();
@@ -242,7 +262,7 @@ async function connect() {
   connection = snapshot ? 'Reconnecting' : 'Connecting';
   render();
   try {
-    const { ticket } = await post<{ ticket: string }>('/' + membership.roomId + '/socket-ticket', undefined, membership);
+    const { ticket } = await post<{ ticket: string }>('/' + membership.roomId + '/socket-ticket', { songTurn: true }, membership);
     if (attempt !== currentAttempt || !membership) return;
     const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
     address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -317,7 +337,11 @@ function retryCommands() {
           report('The room did not confirm the change. Check the queue after reconnecting.');
         }
       }
-    } else if (age > 60_000) pendingCommands.delete(id);
+    } else if (age > 60_000) {
+      pendingCommands.delete(id);
+      turnOutcomes.get(id)?.('TURN_TIMEOUT');
+      turnOutcomes.delete(id);
+    }
     else if (age > 2000 && connected()) socket!.send(JSON.stringify(command));
   }
 }
@@ -355,16 +379,24 @@ function receive(message: ServerMessage) {
       }
       applyTimeline();
       render();
+      for (const inspect of roomWaiters) inspect();
       break;
     case 'clock_pong':
       clock.accept(message, performance.now());
       applyTimeline();
       break;
-    case 'command_ack':
+    case 'command_ack': {
       pendingCommands.delete(message.commandId);
+      const turn = turnOutcomes.get(message.commandId);
+      if (turn) {
+        turnOutcomes.delete(message.commandId);
+        turn(message.accepted ? undefined : message.code ?? 'INTERNAL_ERROR');
+        break;
+      }
       if (!message.accepted) report(messages[message.code ?? ''] ?? 'The room rejected the command.');
       else render();
       break;
+    }
     case 'playback_diagnostic':
       guestDiagnostic = 'Guest player duration differs by ' + Math.round(Math.abs(message.deltaMs) / 1000) + 's.';
       break;
@@ -458,6 +490,17 @@ function sendCommand(action: Action, data?: Command['data']) {
   report('');
 }
 
+function sendTurnCommand(action: TurnAction, data: TurnData): Promise<string | undefined> {
+  if (!connected() || leaving) return Promise.resolve('RECONNECTING');
+  const command: Command = { type: 'command', commandId: crypto.randomUUID(), action, data };
+  pendingCommands.set(command.commandId, { command, sentAt: performance.now() });
+  return new Promise((resolve) => {
+    turnOutcomes.set(command.commandId, resolve);
+    try { socket!.send(JSON.stringify(command)); }
+    catch { void connect(); }
+  });
+}
+
 function render() {
   const active = !!membership;
   const host = ownMember()?.role === 'host';
@@ -472,7 +515,9 @@ function render() {
     : pageMessage || 'Ready to create or join a room.';
   const track = snapshot?.currentTrack;
   chat.updateRoom(snapshot);
+  songTurn.update(snapshot, membership?.memberId, online && !leaving);
   element('track').textContent = track ? track.title + (track.artist ? ' · ' + track.artist : '') : 'No track cued';
+  if (track) appendCredits(element('track'), track);
   element('pending').hidden = !snapshot?.pending;
   const nextEntry = snapshot?.queue.find((entry) => entry.entryId === snapshot?.pending?.entryId);
   element('pending').textContent = snapshot?.pending ? (nextEntry ? 'Up next: ' + nextEntry.title : 'Playback change scheduled') : '';
@@ -495,10 +540,18 @@ function render() {
   element('members').replaceChildren(...(snapshot?.members.slice().sort((a, b) => Number(b.role === 'host') - Number(a.role === 'host')).map((m) => {
     const item = document.createElement('li');
     const name = document.createElement('span');
+    const holding = snapshot?.songTurn?.memberId === m.memberId;
+    item.dataset.memberId = m.memberId;
     name.className = 'member-name';
     name.textContent = m.displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting');
     name.title = name.textContent;
-    item.append(name);
+    if (holding) {
+      const turnLabel = document.createElement('span');
+      turnLabel.className = 'visually-hidden';
+      turnLabel.textContent = ' · turn to pick';
+      name.append(turnLabel);
+    }
+    item.append(memberAvatar(m, holding), name);
     if (host && m.role === 'guest') {
       const remove = document.createElement('button');
       remove.textContent = 'Remove';
@@ -519,6 +572,7 @@ function render() {
     const item = document.createElement('li');
     item.dataset.entryId = entry.entryId;
     item.textContent = entry.title + (entry.artist ? ' · ' + entry.artist : '');
+    appendCredits(item, entry);
     if (snapshot?.canGoPrevious === undefined) return item;
     const add = (label: string, action: Action, data: Command['data'], enabled = true) => {
       const button = document.createElement('button');
@@ -537,6 +591,15 @@ function render() {
     }
     return item;
   }));
+}
+
+function appendCredits(item: HTMLElement, entry: Parameters<typeof entryCredits>[0]) {
+  for (const credit of entryCredits(entry)) {
+    const label = document.createElement('span');
+    label.className = 'queue-credits';
+    label.textContent = credit;
+    item.append(label);
+  }
 }
 
 function updateDiagnostics() {
@@ -608,16 +671,42 @@ async function share(rotate: boolean) {
 
 async function updateRoom(operation: 'settings' | 'remove', data: unknown) {
   if (!membership || !connected() || updatingRoom || ownMember()?.role !== 'host') return;
+  const session = membership;
   updatingRoom = true;
   render();
   try {
-    await post('/' + membership.roomId + '/' + operation, data, membership);
+    const reply = await post<{ revision?: number }>('/' + session.roomId + '/' + operation, data, session);
+    if (operation === 'settings' && reply.revision !== undefined &&
+        !await waitForRoom(session, reply.revision)) throw new Error('Missing room confirmation');
   } catch (error) {
     report(describe(error));
+    if (operation === 'settings' && membership === session &&
+        (!(error instanceof ApiError) || error.message === 'INTERNAL_ERROR')) {
+      void connect();
+      if (await waitForRoom(session) && operation === 'settings' &&
+          snapshot?.guestControls === (data as { guestControls: boolean }).guestControls) report('');
+    }
   } finally {
     updatingRoom = false;
     render();
   }
+}
+
+function waitForRoom(session: Membership, revision = 0): Promise<boolean> {
+  return new Promise((resolve) => {
+    const finish = (confirmed: boolean) => {
+      clearTimeout(timer);
+      roomWaiters.delete(inspect);
+      resolve(confirmed);
+    };
+    const inspect = () => {
+      if (membership !== session) finish(false);
+      else if (connected() && (snapshot?.revision ?? -1) >= revision) finish(true);
+    };
+    const timer = setTimeout(() => finish(false), 8000);
+    roomWaiters.add(inspect);
+    inspect();
+  });
 }
 
 async function leave() {
@@ -713,6 +802,11 @@ setInterval(() => { if (membership) renderSeekbar(); }, 250);
 setInterval(() => {
   if (!membership) return;
   const { active, drift, duration, mismatch } = updateDiagnostics();
+  if (active?.playing && active.transitionId === appliedTransition && player().state === 'Playing') {
+    const entry = snapshot?.currentTrack?.entryId === active.entryId
+      ? snapshot.currentTrack : snapshot?.queue.find((entry) => entry.entryId === active.entryId);
+    if (entry) songTurn.recordPlayback(entry);
+  }
   if (!active?.playing || player().state !== 'Playing' ||
       duration === null || mismatch || drift === undefined || Math.abs(drift) < playbackDriftMs) {
     correctionSamples = 0;
@@ -737,6 +831,7 @@ window.addEventListener('online', () => {
   else probe();
 });
 
+readInviteFragment();
 try {
   const stored = JSON.parse(readStored('sessionStorage', sessionKey) ?? 'null') as Membership | null;
   if (stored && roomPattern.test(stored.roomId) && opaque.test(stored.credential)) {
