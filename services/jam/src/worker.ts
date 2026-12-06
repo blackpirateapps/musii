@@ -17,6 +17,12 @@ interface Env {
   ANDROID_CERT_SHA256?: string;
 }
 
+const releaseAppLinks = {
+  hostname: 'jam.blackpiratex.com',
+  packageName: 'com.blackpirateapps.musii',
+  fingerprint: '2A:8D:5F:B4:78:EC:41:47:7A:9C:5B:AD:AB:30:A4:2F:E6:D8:D5:C8:7E:35:73:22:96:87:4F:B9:BB:62:FA:32',
+};
+
 type SocketAttachment = {
   memberId: string; socketId: string; reportedEntry?: string;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
@@ -68,9 +74,11 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.pathname === '/.well-known/assetlinks.json') {
-        const fingerprints = (env.ANDROID_CERT_SHA256 ?? '').split(',').map((value) => value.trim().toUpperCase())
+        const packageName = env.ANDROID_PACKAGE ?? releaseAppLinks.packageName;
+        const releaseFingerprint = url.hostname === releaseAppLinks.hostname && packageName === releaseAppLinks.packageName
+          ? releaseAppLinks.fingerprint : '';
+        const fingerprints = (env.ANDROID_CERT_SHA256 ?? releaseFingerprint).split(',').map((value) => value.trim().toUpperCase())
           .filter((value) => /^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/.test(value));
-        const packageName = env.ANDROID_PACKAGE ?? 'com.blackpirateapps.musii';
         return json(fingerprints.length ? [{
           relation: ['delegate_permission/common.handle_all_urls'],
           target: { namespace: 'android_app', package_name: packageName, sha256_cert_fingerprints: fingerprints },

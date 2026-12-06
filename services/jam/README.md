@@ -31,7 +31,7 @@ Use the certificate on the **exact APK** installed for testing. Debug fallback b
 apksigner verify --print-certs /path/to/app-arm64-v8a-release.apk
 ```
 
-Format the signer certificate SHA-256 digest as 32 colon-separated hex byte pairs. A GitHub Actions build creates the APK before you can read its signer. From `services/jam`, set the fingerprint on the already deployed Worker and paste it when prompted.
+The Worker associates `jam.blackpiratex.com` with the official Musii release signer by default. For a custom hostname or signing key, format the signer certificate SHA-256 digest as 32 colon-separated hex byte pairs. From `services/jam`, set the fingerprint on the already deployed Worker and paste it when prompted.
 
 ```sh
 npx wrangler secret put ANDROID_CERT_SHA256

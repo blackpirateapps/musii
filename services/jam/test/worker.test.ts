@@ -76,6 +76,23 @@ async function attach(mf: Miniflare, session: Session, selectedTicket?: string) 
 
 const snapshot = (msg: ServerMessage): msg is Snapshot => msg.type === 'room_snapshot';
 
+test('the production Jam hostname associates with the Android release signer', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const path = '/.well-known/assetlinks.json';
+  const association = await mf.dispatchFetch('https://jam.blackpiratex.com' + path);
+  assert.equal(association.status, 200);
+  assert.deepEqual(await association.json(), [{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: {
+      namespace: 'android_app',
+      package_name: 'com.blackpirateapps.musii',
+      sha256_cert_fingerprints: ['2A:8D:5F:B4:78:EC:41:47:7A:9C:5B:AD:AB:30:A4:2F:E6:D8:D5:C8:7E:35:73:22:96:87:4F:B9:BB:62:FA:32'],
+    },
+  }]);
+  assert.deepEqual(await (await mf.dispatchFetch(testOrigin + path)).json(), []);
+});
+
 test('invite preview, atomic redemption, ticket replay, socket replacement, guest controls and leave', async (t) => {
   const mf = worker();
   t.after(() => mf.dispose());

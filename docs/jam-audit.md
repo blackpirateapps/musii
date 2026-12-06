@@ -6,6 +6,8 @@ Audited main at `f64e99a983c04dc5eeb061b4016222d30493a2c8` on 2026-12-05. Covera
 
 ### JAM-01 · High · Android invite links fail App Links verification
 
+**Fixed in source. Production verification pending.** The Worker serves the official Android release certificate for `jam.blackpiratex.com`. A local Worker test covers the association. The production Worker must deploy this change before the Android link can be re-verified.
+
 On the Redmi K20 Pro, `pm verify-app-links --re-verify com.blackpirateapps.musii` left `jam.blackpiratex.com` in `legacy_failure`. The normal Android VIEW intent for an invite resolved to the system resolver. The installed APK declares the HTTPS host and `/join`, and its signer SHA-256 starts with `2a8d5fb4`. The deployed `/.well-known/assetlinks.json` returned HTTP 200 with an empty array, so Android has no signer association to verify. Users expect an ordinary tap on a shared invite to open Musii for join confirmation.
 
 Reproduce with the commands below. To separate OS association from in-app parsing, deliver a fresh invite to the explicit Musii activity and verify that the sheet opens.
