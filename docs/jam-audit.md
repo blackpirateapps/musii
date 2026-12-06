@@ -72,6 +72,8 @@ Send 50 ordinary enqueue requests in a room with one member and an active track.
 
 ### JAM-08 · Low · The documented per-member command limit differs from playback behavior
 
+**Fixed in the documentation.** The README describes the rolling limit for ordinary commands and the exemption for authorized Next and Play now. A Worker regression verifies both behaviors after an ordinary-command burst.
+
 The README states that each member can send 60 commands per minute. In an isolated Worker room with shared playback enabled, one guest sent 100 track selections in a burst and all 100 were accepted. An independent member’s 65 ordinary enqueues hit `RATE_LIMITED` on the last five, including ordinary attempts that had already received `QUEUE_FULL`. The Worker directly exempts authorized track-changing commands. The peer applied only the last track selection, as designed. The distinction matters for users and maintainers sizing service load and interpreting command errors.
 
 [Documented limits](../services/jam/README.md#L19-L25) · [Worker command accounting](../services/jam/src/worker.ts#L376-L405)

@@ -237,6 +237,31 @@ test('copying an invite preserves it across other joins and a temporarily full r
   assert.equal((await joinWith(rotated.inviteUrl)).status, 200);
 });
 
+test('the ordinary command limit counts queue rejections and exempts authorized track changes', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const room = '/' + host.roomId;
+  const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
+  const guest = await (await post(mf, room + '/join', { displayName: 'Guest', invite })).json() as Session;
+  assert.equal((await post(mf, room + '/settings', { guestControls: true }, host)).status, 200);
+  const actor = await attach(mf, guest);
+  await actor.until(snapshot);
+  const ack = (commandId: string) => actor.until((message): message is Ack =>
+    message.type === 'command_ack' && message.commandId === commandId);
+  for (let i = 1; i <= 61; i++) {
+    actor.send({ type: 'command', action: 'enqueue', commandId: 'queue-' + i, data: fixtures[0] });
+  }
+  assert.equal((await ack('queue-50')).accepted, true);
+  assert.equal((await ack('queue-60')).code, 'QUEUE_FULL');
+  assert.equal((await ack('queue-61')).code, 'RATE_LIMITED');
+  actor.send({ type: 'command', action: 'next', commandId: 'next', expectedPlaybackRevision: 0 });
+  const next = await ack('next');
+  assert.equal(next.accepted, true);
+  actor.send({ type: 'command', action: 'playTrack', commandId: 'play-now', expectedPlaybackRevision: next.playbackRevision, data: fixtures[1] });
+  assert.equal((await ack('play-now')).accepted, true);
+});
+
 test('a committed transition and alarm survive a runtime restart', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'musii-jam-'));
   let mf = worker(directory);
