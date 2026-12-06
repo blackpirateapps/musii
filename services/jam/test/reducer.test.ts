@@ -294,3 +294,81 @@ test('both players preserve sub-five-second offsets on pause and play and honor 
   iframe.follow(seek, () => time + 3500);
   assert.deepEqual(calls, ['load', 'pause', 'play', 'seek 3']);
 });
+
+test('queue edits are authorized and act on single occurrences against the latest queue', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  const third = { ...second, entryId: 'third' };
+  const fourth = { ...second, entryId: 'fourth' };
+  room.queue.push(second, third, fourth);
+  const move = command(room, 'moveEntry', 'move', { entryId: fourth.entryId, neighborId: second.entryId, placement: 'before' });
+  assert.equal(commandOutcome(room, guest, move, time).code, 'HOST_ONLY');
+  room.guestControls = true;
+  const playNext = command(room, 'playNext', 'play-next', { entryId: third.entryId });
+  const active = room.active;
+  assert.equal(commandOutcome(room, guest, playNext, time).accepted, true);
+  assert.deepEqual(room.queue, [third, second, fourth]);
+  assert.equal(commandOutcome(room, host, move, time).accepted, true);
+  assert.deepEqual(room.queue, [third, fourth, second]);
+  assert.equal(room.active, active);
+  assert.equal(room.playbackRevision, 1);
+
+  const remove = command(room, 'removeEntry', 'remove', { entryId: second.entryId });
+  const ack = commandOutcome(room, guest, remove, time);
+  assert.equal(ack.accepted, true);
+  assert.equal(commandOutcome(room, guest, remove, time + 1), ack);
+  assert.equal(commandOutcome(room, host, { ...move, commandId: 'stale-move' }, time).code, 'STALE_QUEUE');
+  room.guestControls = false;
+  const guestRemoval = command(room, 'removeEntry', 'guest-removal', { entryId: fourth.entryId });
+  assert.equal(commandOutcome(room, guest, guestRemoval, time).code, 'HOST_ONLY');
+  assert.deepEqual(room.queue, [third, fourth]);
+  assert.equal(room.currentTrack, first);
+});
+
+test('Play now consumes the requested duplicate atomically and Previous can walk actual history', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  const third = { ...second, entryId: 'third' };
+  const fourth = { ...second, entryId: 'fourth' };
+  room.queue.push(second, third, fourth);
+  assert.equal(snapshot(room, host.memberId).canGoPrevious, false);
+  const play = command(room, 'playNow', 'play-now', { entryId: third.entryId });
+  assert.equal(commandOutcome(room, host, play, time).accepted, true);
+  assert.deepEqual(room.queue, [second, fourth]);
+  for (const participant of room.members) {
+    const view = snapshot(room, participant.memberId);
+    assert.equal(view.currentTrack, third);
+    assert.equal(view.active?.entryId, third.entryId);
+    assert.deepEqual(view.queue, [second, fourth]);
+    assert.equal(view.canGoPrevious, true);
+  }
+  const previous = command(room, 'previous', 'previous');
+  const ack = commandOutcome(room, host, previous, time + 10);
+  assert.equal(ack.accepted, true);
+  assert.equal(commandOutcome(room, host, previous, time + 11), ack);
+  assert.equal(snapshot(room, guest.memberId).currentTrack, first);
+  assert.deepEqual(room.queue, [third, second, fourth]);
+  assert.equal(commandOutcome(room, host, command(room, 'previous', 'no-history'), time + 12).code, 'HISTORY_EMPTY');
+  assert.equal(commandOutcome(room, host, command(room, 'next', 'next'), time + 13).accepted, true);
+  assert.equal(room.currentTrack, third);
+  assert.equal(commandOutcome(room, host, play, time + 14).accepted, true);
+  assert.deepEqual(room.queue, [second, fourth]);
+});
+
+test('editing the head retargets a scheduled natural transition and records the outgoing entry', () => {
+  const room = roomAt();
+  const [host] = room.members;
+  const third = { ...second, entryId: 'third' };
+  room.queue.push(second, third);
+  advance(room, time + 3600);
+  const scheduledAt = room.pending!.effectiveAtServerMs;
+  assert.equal(room.pending!.entryId, second.entryId);
+  const next = command(room, 'playNext', 'promote', { entryId: third.entryId });
+  assert.equal(commandOutcome(room, host, next, time + 3700).accepted, true);
+  assert.equal(room.pending!.entryId, third.entryId);
+  assert.equal(room.pending!.effectiveAtServerMs, scheduledAt);
+  advance(room, scheduledAt);
+  assert.equal(room.currentTrack, third);
+  assert.deepEqual(room.history, [first]);
+  assert.deepEqual(room.queue, [second]);
+});

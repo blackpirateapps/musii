@@ -233,3 +233,55 @@ test('the first start can be canceled and elapsed time follows playback until th
   await expect(page.locator('#elapsed')).toHaveText('4:33');
   await expect(page.locator('#player-status')).toHaveText('Paused');
 });
+
+test('queue occurrence edits and Previous converge across simulated clients', async ({ context, page }) => {
+  const invite = await create(page);
+  const guest = await context.newPage();
+  await join(guest, invite, 'Guest');
+  await expect(guest.getByRole('status')).toHaveText('Connected');
+
+  const hostRows = page.locator('#queue li');
+  const guestRows = guest.locator('#queue li');
+  const rowIds = (rows: typeof hostRows) => rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-entry-id')));
+  const expectOrder = async (order: (string | null)[]) => {
+    await expect.poll(() => rowIds(hostRows)).toEqual(order);
+    await expect.poll(() => rowIds(guestRows)).toEqual(order);
+  };
+  const edit = (row: ReturnType<typeof hostRows.nth>, name: string) => row.getByRole('button', { name, exact: true });
+
+  await action(guest, 'Add to queue').click();
+  await expect(hostRows).toHaveCount(1);
+  await action(guest, 'Add to queue').click(); // same YouTube ID, different occurrence
+  await expect(hostRows).toHaveCount(2);
+  await page.locator('#fixture').selectOption('1');
+  await action(page, 'Add to queue').click();
+  await expect(hostRows).toHaveCount(3);
+  const [first, duplicate, third] = await rowIds(hostRows);
+  expect(first).not.toBe(duplicate);
+  await expect(edit(guestRows.nth(1), 'Play next')).toBeDisabled();
+  await expect(edit(guestRows.nth(1), 'Remove from queue')).toBeDisabled();
+
+  await page.getByLabel('Let guests control playback').check();
+  await edit(guestRows.nth(2), 'Move up').click();
+  await expectOrder([first, third, duplicate]);
+  await edit(hostRows.nth(2), 'Play next').click();
+  await expectOrder([duplicate, first, third]);
+  await action(page, 'Next').click();
+  await expectOrder([first, third]);
+  await expect(guest.locator('#track')).toContainText('Invincible');
+  await edit(guestRows.nth(1), 'Play queued song').click();
+  await expectOrder([first]);
+  await expect(page.locator('#track')).toContainText('Take On Me');
+
+  await action(guest, 'Drop connection').click();
+  await expect(edit(guestRows.first(), 'Remove from queue')).toBeDisabled();
+  await action(page, 'Previous').click();
+  await expect.poll(() => rowIds(hostRows)).toEqual([third, first]);
+  await action(guest, 'Reconnect').click();
+  await expectOrder([third, first]);
+  await expect(guest.locator('#track')).toContainText('Invincible');
+  await edit(guestRows.nth(1), 'Remove from queue').click();
+  await expectOrder([third]);
+  await page.getByLabel('Let guests control playback').uncheck();
+  await expect(edit(guestRows.first(), 'Play queued song')).toBeDisabled();
+});

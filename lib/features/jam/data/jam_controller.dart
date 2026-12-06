@@ -32,6 +32,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   final _elapsed = Stopwatch()..start();
   final _clock = JamClock();
   final _commands = <String, ({JamJson payload, int time, int lastAttempt})>{};
+  final _sheetCommands = <String, Completer<String?>>{};
   JamMembership? _membership;
   JamSnapshot? _snapshot;
   WebSocket? _socket;
@@ -277,6 +278,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     unawaited(_messages?.cancel());
     _messages = null;
     _connection = JamConnection.reconnecting;
+    _completeSheetCommands('RECONNECTING');
     _audio.updateJamControls();
     _changed();
     _reconnect?.cancel();
@@ -382,9 +384,15 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           if (_clock.offset != oldOffset && oldOffset == null) _resync = true;
           _applyTimeline();
         case 'command_ack':
-          _commands.remove(json['commandId']);
-          if (json['accepted'] != true) {
-            _report(jamStatusMessage(json['code'] as String?));
+          final id = json['commandId'];
+          final error = json['accepted'] == true
+              ? null
+              : (json['code'] as String?) ?? 'INTERNAL_ERROR';
+          final sheetCommand = _sheetCommands.remove(id);
+          if (sheetCommand != null) {
+            sheetCommand.complete(error);
+          } else if (_commands.remove(id) != null && error != null) {
+            _report(jamStatusMessage(error));
           }
         case 'playback_diagnostic':
           final duration = json['deltaMs'] as int;
@@ -404,6 +412,43 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   @override
   void intent(JamAction action, {Duration? position, Track? track}) =>
       unawaited(_submitIntent(action, position: position, track: track));
+
+  /// Wait for the Worker to confirm an interactive action. After a connection
+  /// loss the sheet uses the new snapshot before a user can submit again.
+  Future<String?> roomCommand(JamAction action, {JamJson? data}) async {
+    final room = _snapshot;
+    if (room == null || _connection != JamConnection.connected || _leaving) {
+      return 'RECONNECTING';
+    }
+    if (!controlsPlayback) return 'HOST_ONLY';
+    if (_sheetCommands.isNotEmpty) return 'COMMAND_PENDING';
+    final id = jamId();
+    final confirmation = _sheetCommands[id] = Completer<String?>();
+    if (_message != null) _report(null);
+    _send({
+      'type': 'command',
+      'commandId': id,
+      'action': action.name,
+      if (action.usesPlaybackRevision)
+        'expectedPlaybackRevision': room.playbackRevision,
+      'data': ?data,
+    });
+    return confirmation.future.timeout(
+      const Duration(seconds: 8),
+      onTimeout: () {
+        _sheetCommands.remove(id);
+        _disconnected(_attempt);
+        return 'COMMAND_TIMEOUT';
+      },
+    );
+  }
+
+  void _completeSheetCommands(String code) {
+    for (final command in _sheetCommands.values) {
+      command.complete(code);
+    }
+    _sheetCommands.clear();
+  }
 
   Future<void> _submitIntent(
     JamAction action, {
@@ -590,6 +635,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _cancelTimersAndSocket();
     _snapshot = null;
     _commands.clear();
+    _completeSheetCommands('ROOM_ENDED');
     _inviteUrl = null;
     _inviteVersion = 0;
     _prefetch = null;
@@ -850,6 +896,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   void dispose() {
     _disposed = true;
     _cancelTimersAndSocket();
+    _completeSheetCommands('ROOM_ENDED');
     transport.dispose();
     super.dispose();
   }
