@@ -89,7 +89,7 @@ export function removeMembers(room: Room, members: Member[]) {
   room.revision++;
 }
 
-function schedule(room: Room, next: Anchor, natural = false) {
+function schedule(room: Room, next: Anchor | null, natural = false) {
   room.pending = next;
   room.natural = natural;
   room.revision++;
@@ -243,8 +243,11 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
         else return 'QUEUE_EMPTY';
         break;
       case 'pause':
-        if (!current || !active) return 'QUEUE_EMPTY';
-        schedule(room, anchor(current, project(active, at), at, false, active.positionSyncId ?? active.transitionId));
+        if (current && active) {
+          schedule(room, anchor(current, project(active, at), at, false, active.positionSyncId ?? active.transitionId));
+        } else if (room.pending?.playing) {
+          schedule(room, null);
+        } else return 'QUEUE_EMPTY';
         break;
       case 'seek':
         if (!current || !active) return 'QUEUE_EMPTY';

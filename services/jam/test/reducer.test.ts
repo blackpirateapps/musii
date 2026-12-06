@@ -149,6 +149,28 @@ test('a newer accepted action uses the active baseline and schedules a projected
   assert.equal(project(room.active!, time + 1700), 1350);
 });
 
+test('Pause cancels the first scheduled start without consuming the queued track', () => {
+  const room = roomAt();
+  const [host] = room.members;
+  room.currentTrack = null;
+  room.active = null;
+  room.queue.push(first);
+  assert.equal(commandOutcome(room, host, command(room, 'play', 'start'), time).accepted, true);
+  assert.equal(room.pending?.entryId, first.entryId);
+  const revision = room.playbackRevision;
+  const pause = commandOutcome(room, host, command(room, 'pause', 'cancel'), time + 100);
+  assert.equal(pause.accepted, true);
+  assert.equal(pause.playbackRevision, revision + 1);
+  assert.equal(snapshot(room).pending, null);
+  advance(room, time + 1500);
+  assert.equal(snapshot(room).active, null);
+  assert.deepEqual(room.queue, [first]);
+  assert.equal(commandOutcome(room, host, command(room, 'play', 'restart'), time + 1600).accepted, true);
+  advance(room, time + 3100);
+  assert.equal(snapshot(room).active?.entryId, first.entryId);
+  assert.equal(room.queue.length, 0);
+});
+
 test('preannouncement is persisted, an enqueue replaces the end pause, and a late alarm advances once', () => {
   const room = roomAt();
   assert.equal(deadline(room), time + 3500);

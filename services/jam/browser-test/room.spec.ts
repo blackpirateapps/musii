@@ -200,7 +200,7 @@ test('YouTube startup can retry, then report autoplay blocking and embed errors'
   await action(page, 'Leave').click();
 });
 
-test('elapsed time follows playback until the scheduled pause at the end of a track', async ({ page }) => {
+test('the first start can be canceled and elapsed time follows playback until the end pause', async ({ page }) => {
   const endScheduled = new Promise<void>((resolve) => {
     page.on('websocket', (socket) => socket.on('framereceived', ({ payload }) => {
       if (typeof payload !== 'string') return;
@@ -211,7 +211,15 @@ test('elapsed time follows playback until the scheduled pause at the end of a tr
     }));
   });
   await create(page);
-  await action(page, 'Play now').click();
+  await action(page, 'Add to queue').click();
+  await expect(page.locator('#queue li')).toHaveCount(1);
+  await action(page, 'Play').click();
+  await expect(page.locator('#pending')).toContainText('Up next: Invincible');
+  await action(page, 'Pause').click();
+  await expect(page.locator('#pending')).toBeHidden();
+  await expect(page.locator('#track')).toHaveText('No track cued');
+  await expect(page.locator('#queue li')).toHaveCount(1);
+  await action(page, 'Play').click();
   const seekbar = page.getByRole('slider', { name: 'Playback position' });
   await expect(seekbar).toBeEnabled();
   await seekbar.evaluate((input: HTMLInputElement) => {

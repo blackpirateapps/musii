@@ -88,6 +88,8 @@ Play the default “Invincible” fixture in a local browser room, leave the que
 
 ### JAM-10 · Medium · Pause cannot cancel the first scheduled start
 
+**Fixed.** Pause cancels a scheduled first start and leaves the queued track available for Play. Reducer and browser regressions cover cancellation and restarting the same track.
+
 In a new Chromium room, add a fixture to the queue. Click **Play**, wait for “Up next: Invincible”, and press **Pause** before the song starts. The pending start had 1,479 ms left when the probe proceeded to Pause. The server returned `QUEUE_EMPTY` and the browser displayed “Add a track to the queue first.” The queued song still started. Until the start takes effect, the reducer has a pending anchor but no current track. The Pause branch rejects that state without cancelling the pending start.
 
 [Worker Play and Pause branches](../services/jam/src/reducer.ts#L212-L223) · [Browser queue error](../services/jam/web/main.ts#L100-L104)
