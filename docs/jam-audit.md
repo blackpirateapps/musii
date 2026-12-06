@@ -40,6 +40,8 @@ In Chromium, create a room and join as guest A. Generate one outstanding link fr
 
 ### JAM-04 · Medium · Browser connection loss is hidden by the previous success message
 
+**Fixed.** The main status and live region display the connection state alongside action feedback. The browser regression drops the connection immediately after copying an invite.
+
 Connect a browser host and guest. On the host tab, copy an invite, then click **Drop connection**. The main status and its live region stay at “Invite copied.” Playback buttons disable, the guest’s roster shows the host reconnecting, and the host diagnostics report reconnecting. The main status prioritizes the last action message and changing the connection does not clear it. A user should be able to see the current connection state even after another action provides feedback.
 
 [Status rendering](../services/jam/web/main.ts#L394-L417) · [Drop and reconnect actions](../services/jam/web/main.ts#L587-L594)

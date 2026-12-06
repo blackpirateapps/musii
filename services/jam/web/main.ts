@@ -405,9 +405,10 @@ function render() {
   element('room').hidden = !active;
   element<HTMLButtonElement>('create').disabled = opening;
   element<HTMLButtonElement>('join').disabled = opening;
-  status.textContent = pageMessage || (active
-    ? online && snapshot?.members.length === 1 && host ? 'Connected · waiting for a guest' : connection
-    : 'Ready to create or join a room.');
+  const roomStatus = online && snapshot?.members.length === 1 && host ? 'Connected · waiting for a guest' : connection;
+  status.textContent = active
+    ? [roomStatus, pageMessage].filter(Boolean).join(' · ')
+    : pageMessage || 'Ready to create or join a room.';
   const track = snapshot?.currentTrack;
   element('track').textContent = track ? track.title + (track.artist ? ' · ' + track.artist : '') : 'No track cued';
   element('pending').hidden = !snapshot?.pending;

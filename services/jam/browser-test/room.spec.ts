@@ -49,8 +49,14 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.bringToFront();
   await action(page, 'Copy invite').click();
-  await expect(page.getByRole('status')).toHaveText('Invite copied.');
+  await expect(page.getByRole('status')).toHaveText('Connected · Invite copied.');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(hostLink);
+  await action(page, 'Drop connection').click();
+  await expect(page.getByRole('status')).toContainText('Reconnecting');
+  await expect(action(page, 'Play')).toBeDisabled();
+  await expect(guest.locator('#members')).toContainText('Host · Host · reconnecting');
+  await action(page, 'Reconnect').click();
+  await expect(page.getByRole('status')).toContainText('Connected');
   const fourth = await context.newPage();
   await join(fourth, hostLink, 'Fourth');
   await expect(fourth.getByRole('status')).toHaveText('Connected');
