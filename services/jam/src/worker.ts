@@ -5,7 +5,7 @@ import {
 } from './protocol';
 import {
   type Member, type Room, type State, advance, anchor, commandOutcome, deadline, end,
-  isTerminal, member, removeMembers, snapshot, takeRateSlot,
+  bumpInviteVersion, inviteVersion, isTerminal, member, removeMembers, snapshot, takeRateSlot,
 } from './reducer';
 
 interface Env {
@@ -90,7 +90,7 @@ export default {
       if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 
       const create = request.method === 'POST' && url.pathname === '/api/v1/rooms';
-      const match = /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
+      const match = /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|rotate-invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
       if (!create && (!match || !roomPattern.test(match[1]))) throw new RequestError('NOT_FOUND', 404);
       if (!create && request.method !== (match![2] === 'ws' ? 'GET' : 'POST')) {
         throw new RequestError('METHOD_NOT_ALLOWED', 405);
@@ -174,7 +174,6 @@ export class JamRoom extends DurableObject<Env> {
     const initial = data.initialTrack == null ? null : { ...track(data.initialTrack), entryId: id(9) };
     const position = data.positionMs === undefined ? 0 : whole(data.positionMs);
     const credential = id(32);
-    const secret = id(32);
     const host = member('host', name, await digest(credential), now);
     const room: Room = {
       roomId, clockEpoch: id(), revision: 1, playbackRevision: initial ? 1 : 0,
@@ -183,16 +182,58 @@ export class JamRoom extends DurableObject<Env> {
       members: [host], active: initial ? anchor(initial, position, now, false) : null,
       currentTrack: initial, pending: null, natural: false, queue: [], outcomes: [],
     };
-    host.invite = { hash: await digest(secret), expires: now + idleMs };
+    const secret = await this.issueInvite(host, credential, now);
     await this.commit(room);
     return json({
-      roomId, memberId: host.memberId, credential, snapshot: snapshot(room),
+      roomId, memberId: host.memberId, credential, snapshot: snapshot(room, host.memberId),
       inviteUrl: this.inviteUrl(request, room, secret),
     }, 201);
   }
 
   private inviteUrl(request: Request, room: Room, secret: string): string {
     return new URL('/join#room=' + room.roomId + '&invite=' + secret, request.url).href;
+  }
+
+  private async inviteSecret(credential: string, nonce: string): Promise<string> {
+    // Recreate a member's link from their bearer credential without storing the link itself.
+    const key = await crypto.subtle.importKey('raw', encoder.encode(credential), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const secret = await crypto.subtle.sign('HMAC', key, encoder.encode('musii-jam-invite:' + nonce));
+    return btoa(String.fromCharCode(...new Uint8Array(secret)))
+      .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  }
+
+  private async issueInvite(sender: Member, credential: string, now: number): Promise<string> {
+    const nonce = id();
+    const secret = await this.inviteSecret(credential, nonce);
+    sender.invite = { hash: await digest(secret), expires: now + idleMs, nonce };
+    return secret;
+  }
+
+  private async shareInvite(request: Request, room: Room, sender: Member, credential: string, now: number, rotate: boolean) {
+    if (room.members.length >= maxMembers) throw new RequestError('ROOM_FULL', 409);
+    let secret: string;
+    if (!rotate && sender.invite?.nonce) {
+      secret = await this.inviteSecret(credential, sender.invite.nonce);
+    } else {
+      if (rotate) {
+        if (sender.role === 'host') room.invite = null;
+        delete sender.legacyInvite;
+        bumpInviteVersion(room, sender);
+        room.revision++;
+      } else if (sender.invite) {
+        // Already shared links from older rooms only have a stored hash.
+        sender.legacyInvite = sender.invite;
+      }
+      secret = await this.issueInvite(sender, credential, now);
+      room.activityAt = now;
+      await this.commit(room);
+      if (rotate) this.publish(room);
+    }
+    return json({
+      inviteUrl: this.inviteUrl(request, room, secret),
+      inviteVersion: inviteVersion(room, sender),
+      inviteTtlMs: sender.invite!.expires - now,
+    });
   }
 
   private async join(request: Request, room: Room, now: number) {
@@ -202,17 +243,22 @@ export class JamRoom extends DurableObject<Env> {
     if (typeof invite !== 'string' || !opaque.test(invite)) throw new RequestError('INVITE_EXPIRED', 410);
     const hashed = await digest(invite);
     const inviter = room.members.find((item) => item.invite && sameHash(item.invite.hash, hashed));
-    if (inviter) delete inviter.invite;
-    else if (room.invite && sameHash(room.invite.hash, hashed)) room.invite = null;
-    else throw new RequestError('INVITE_EXPIRED', 410);
+    if (inviter) {
+      delete inviter.invite;
+      bumpInviteVersion(room, inviter);
+    } else {
+      const legacyInviter = room.members.find((item) => item.legacyInvite && sameHash(item.legacyInvite.hash, hashed));
+      if (legacyInviter) {
+        delete legacyInviter.legacyInvite;
+        bumpInviteVersion(room, legacyInviter);
+      } else if (room.invite && sameHash(room.invite.hash, hashed)) {
+        room.invite = null;
+        bumpInviteVersion(room, room.members[0]);
+      } else throw new RequestError('INVITE_EXPIRED', 410);
+    }
     const credential = id(32);
     const guest = member('guest', name, await digest(credential), now);
     room.members.push(guest);
-    if (room.members.length === maxMembers) {
-      room.invite = null;
-      for (const item of room.members) delete item.invite;
-    }
-    room.inviteVersion = (room.inviteVersion ?? 0) + 1;
     room.revision++;
     room.activityAt = now;
     await this.commit(room);
@@ -220,13 +266,13 @@ export class JamRoom extends DurableObject<Env> {
     return json({ roomId: room.roomId, memberId: guest.memberId, credential, snapshot: snapshot(room, guest.memberId) });
   }
 
-  private async authenticate(request: Request, room: Room): Promise<Member> {
+  private async authenticate(request: Request, room: Room) {
     const credential = request.headers.get('Authorization')?.match(/^Bearer ([\w-]{43})$/)?.[1];
     if (!credential) throw new RequestError('INVALID_CREDENTIAL', 401);
     const hash = await digest(credential);
     const found = room.members.find((item) => sameHash(item.hash, hash));
     if (!found) throw new RequestError('INVALID_CREDENTIAL', 401);
-    return found;
+    return { sender: found, credential };
   }
 
   private async acceptSocket(request: Request, room: Room, now: number) {
@@ -266,15 +312,9 @@ export class JamRoom extends DurableObject<Env> {
         if (isTerminal(state)) return json({ code: 'ROOM_ENDED', reason: state.reason }, 410);
         if (operation === 'join') return await this.join(request, state, now);
         if (operation === 'ws') return await this.acceptSocket(request, state, now);
-        const sender = await this.authenticate(request, state);
-        if (operation === 'invite') {
-          if (state.members.length >= maxMembers) throw new RequestError('ROOM_FULL', 409);
-          const secret = id(32);
-          if (sender.role === 'host') state.invite = null;
-          sender.invite = { hash: await digest(secret), expires: now + idleMs };
-          state.activityAt = now;
-          await this.commit(state);
-          return json({ inviteUrl: this.inviteUrl(request, state, secret), inviteVersion: state.inviteVersion ?? 0 });
+        const { sender, credential } = await this.authenticate(request, state);
+        if (operation === 'invite' || operation === 'rotate-invite') {
+          return await this.shareInvite(request, state, sender, credential, now, operation === 'rotate-invite');
         }
         if (operation === 'settings') {
           if (sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
@@ -297,8 +337,11 @@ export class JamRoom extends DurableObject<Env> {
           removeMembers(state, [removed]);
           // Existing links may have been shared with the removed guest.
           state.invite = null;
-          for (const item of state.members) delete item.invite;
-          state.inviteVersion = (state.inviteVersion ?? 0) + 1;
+          for (const item of state.members) {
+            delete item.invite;
+            delete item.legacyInvite;
+            bumpInviteVersion(state, item);
+          }
           state.activityAt = now;
           await this.commit(state);
           this.publish(state, removed.memberId);

@@ -67,7 +67,7 @@ The browser starts with **Simulated player** selected. Load and buffer delay aff
 
 ## Diagnose a room
 
-- **Invite expired or room full**. Any participant can generate a new invite once there is a free seat. Each invite can be used once. Removing a guest expires outstanding links. A dropped or never-connected guest has up to 60 seconds to reconnect. A dropped host has the same grace period before the room ends.
+- **Invite expired or room full**. Any participant can share an invite when there is a free seat. Copying reuses that member's valid link. **New invite** replaces it. Each invite can be used once and expires after 30 minutes. Removing a guest expires outstanding links. A dropped or never-connected guest has up to 60 seconds to reconnect. A dropped host has the same grace period before the room ends.
 - **Creation or joining could not be confirmed**. Wait for the initial connection window to expire before asking for a replacement invite. A link preview and a request to `/join` do not redeem the invite.
 - **Local track unavailable**. Try the other fixture or ask the host to skip. Check the actual local player state, buffering, autoplay, and the difference between measured and queued duration.
 - **Browser capture looks healthy but App Links open in the browser**. Check the exact APK signer, manifest hostname, website association output, and Android verification state.

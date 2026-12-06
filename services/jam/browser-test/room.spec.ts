@@ -38,10 +38,23 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
   const third = await context.newPage();
   await join(third, invite, 'Expired invite');
   await expect(third.getByRole('status')).toContainText('invite expired');
-  const fromGuest = guest.waitForResponse((reply) => reply.url().endsWith('/invite'));
+  const fromHost = page.waitForResponse((reply) => reply.url().endsWith('/rotate-invite'));
+  await action(page, 'New invite').click();
+  const hostLink = ((await (await fromHost).json()) as { inviteUrl: string }).inviteUrl;
+  const fromGuest = guest.waitForResponse((reply) => reply.url().endsWith('/rotate-invite'));
   await action(guest, 'New invite').click();
   await join(third, ((await (await fromGuest).json()) as { inviteUrl: string }).inviteUrl, 'Third');
   await expect(third.getByRole('status')).toHaveText('Connected');
+  await expect(page.getByRole('heading', { name: 'Participants (3/5)' })).toBeVisible();
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.bringToFront();
+  await action(page, 'Copy invite').click();
+  await expect(page.getByRole('status')).toHaveText('Invite copied.');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(hostLink);
+  const fourth = await context.newPage();
+  await join(fourth, hostLink, 'Fourth');
+  await expect(fourth.getByRole('status')).toHaveText('Connected');
+  await action(fourth, 'Leave').click();
   await expect(page.getByRole('heading', { name: 'Participants (3/5)' })).toBeVisible();
   await expect(guest.getByRole('button', { name: 'Remove Third' })).toHaveCount(0);
   page.once('dialog', (dialog) => dialog.accept());
@@ -94,7 +107,7 @@ test('separate simulated tabs join, reconnect, share queue, and follow scheduled
 
   await action(guest, 'Leave').click();
   await expect(page.getByRole('status')).toContainText('waiting for a guest');
-  const response = page.waitForResponse((reply) => reply.url().endsWith('/invite'));
+  const response = page.waitForResponse((reply) => reply.url().endsWith('/rotate-invite'));
   await action(page, 'New invite').click();
   const rotated = await (await response).json() as { inviteUrl: string };
   expect(new URL(rotated.inviteUrl).origin).toBe(baseURL);

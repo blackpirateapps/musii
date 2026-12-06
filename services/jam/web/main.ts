@@ -29,6 +29,7 @@ let inviteFromFragment: Invite | undefined;
 let membership: Membership | undefined;
 let inviteUrl: string | undefined;
 let inviteExpires = 0;
+let inviteVersion = 0;
 let snapshot: Snapshot | undefined;
 let socket: WebSocket | undefined;
 let attempt = 0;
@@ -136,6 +137,7 @@ function setMembership(session: Session) {
   sessionStorage.setItem(storageKey, JSON.stringify(membership));
   inviteUrl = session.inviteUrl;
   inviteExpires = performance.now() + 29 * 60_000;
+  inviteVersion = session.snapshot.inviteVersion ?? 0;
   snapshot = session.snapshot;
   inviteFromFragment = undefined;
   inviteInput.value = '';
@@ -185,6 +187,7 @@ function clearRoom(message: string) {
   sessionStorage.removeItem(storageKey);
   snapshot = undefined;
   inviteUrl = undefined;
+  inviteVersion = 0;
   showCopyFallback();
   pendingCommands.clear();
   guestDiagnostic = '';
@@ -284,9 +287,12 @@ function receive(message: ServerMessage) {
       } else if (snapshot.revision > message.revision) {
         return;
       }
-      if (message.members.length >= maxMembers ||
-          message.inviteVersion !== snapshot?.inviteVersion) {
+      const version = message.inviteVersion ?? 0;
+      if (version > inviteVersion) {
+        inviteVersion = version;
         inviteUrl = undefined;
+      }
+      if (!inviteUrl || message.members.length >= maxMembers) {
         showCopyFallback();
       }
       if (connection !== 'Connected') {
@@ -410,7 +416,7 @@ function render() {
   element('copy-invite').hidden = !seatFree();
   element('rotate-invite').hidden = !seatFree();
   element<HTMLButtonElement>('rotate-invite').disabled = !online;
-  element<HTMLButtonElement>('copy-invite').disabled = !inviteUrl && !online;
+  element<HTMLButtonElement>('copy-invite').disabled = !online && (!inviteUrl || performance.now() >= inviteExpires);
   for (const id of ['play', 'pause', 'next', 'play-track']) element<HTMLButtonElement>(id).disabled = !canControl() || !online;
   renderSeekbar();
   element<HTMLButtonElement>('enqueue').disabled = !online;
@@ -481,22 +487,31 @@ function showCopyFallback(url?: string) {
 async function share(rotate: boolean) {
   const session = membership;
   if (!session || !seatFree()) return;
-  try {
-    if (!inviteUrl || rotate || performance.now() >= inviteExpires) {
-      const result = await post<{ inviteUrl: string; inviteVersion: number }>('/' + session.roomId + '/invite', undefined, session);
-      if (membership !== session || !seatFree() || result.inviteVersion !== snapshot?.inviteVersion) return;
-      inviteUrl = result.inviteUrl;
-      inviteExpires = performance.now() + 29 * 60_000;
+  const requestedAt = performance.now();
+  let link = !rotate && requestedAt < inviteExpires ? inviteUrl : undefined;
+  if (!link) {
+    try {
+      const result = await post<{ inviteUrl: string; inviteVersion?: number; inviteTtlMs?: number }>(
+        '/' + session.roomId + (rotate ? '/rotate-invite' : '/invite'), undefined, session);
+      const version = result.inviteVersion ?? 0;
+      if (membership !== session || !seatFree() || version < inviteVersion) return;
+      inviteVersion = version;
+      inviteUrl = link = result.inviteUrl;
+      inviteExpires = requestedAt + (result.inviteTtlMs ?? 30 * 60_000) - 60_000;
+    } catch (error) {
+      if (membership === session) report(error instanceof ApiError ? describe(error) : 'Could not get an invite link.');
+      return;
     }
-    await navigator.clipboard.writeText(inviteUrl);
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    if (membership !== session || inviteUrl !== link) return;
     showCopyFallback();
     report('Invite copied.');
-  } catch (error) {
-    if (error instanceof ApiError) report(describe(error));
-    else if (inviteUrl) {
-      showCopyFallback(inviteUrl);
-      report('Select and copy the invite link.');
-    } else report('Could not get an invite link.');
+  } catch {
+    if (membership !== session || inviteUrl !== link || !seatFree()) return;
+    showCopyFallback(link);
+    report('Select and copy the invite link.');
   }
 }
 

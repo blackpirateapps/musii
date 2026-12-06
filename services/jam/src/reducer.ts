@@ -3,7 +3,7 @@ import {
   changesTrack, encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
-type Invite = { hash: string; expires: number };
+type Invite = { hash: string; expires: number; nonce?: string };
 type PlaybackView = Pick<Room, 'active' | 'currentTrack'>;
 
 export type Member = {
@@ -13,6 +13,8 @@ export type Member = {
   ticketUse: number[];
   commandUse: number[];
   invite?: Invite;
+  legacyInvite?: Invite;
+  inviteVersion?: number;
 };
 export type Room = {
   roomId: string; clockEpoch: string; revision: number; playbackRevision: number;
@@ -33,6 +35,14 @@ export type Terminal = { reason: string; until: number };
 export type State = Room | Terminal;
 export const isTerminal = (state: State): state is Terminal => 'reason' in state;
 
+export function inviteVersion(room: Room, sender?: Member): number {
+  return sender?.inviteVersion ?? room.inviteVersion ?? 0;
+}
+
+export function bumpInviteVersion(room: Room, sender: Member) {
+  sender.inviteVersion = inviteVersion(room, sender) + 1;
+}
+
 export function snapshot(room: Room, memberId?: string): Snapshot {
   const change = room.trackChange;
   const view = change && change.senderId !== memberId
@@ -41,7 +51,8 @@ export function snapshot(room: Room, memberId?: string): Snapshot {
   return {
     type: 'room_snapshot', roomId: room.roomId, clockEpoch: room.clockEpoch,
     revision: room.revision, playbackRevision: room.playbackRevision,
-    guestControls: room.guestControls ?? false, inviteVersion: room.inviteVersion ?? 0,
+    guestControls: room.guestControls ?? false,
+    inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
     active: view.active, pending: view === room ? room.pending : null,
     currentTrack: view.currentTrack, queue: room.queue,
     members: room.members.map(({ memberId, role, displayName, socketId }) => ({
@@ -99,6 +110,7 @@ export function deadline(state: State): number {
     playback, state.trackChange?.publishAt ?? Infinity, state.invite?.expires ?? Infinity,
     ...state.members.map((m) => m.deadline),
     ...state.members.map((m) => m.invite?.expires ?? Infinity),
+    ...state.members.map((m) => m.legacyInvite?.expires ?? Infinity),
   );
 }
 
@@ -111,9 +123,22 @@ export function advance(room: Room, now: number): Room | Terminal {
   if (now >= room.createdAt + maxRoomMs) return end('ROOM_EXPIRED', now);
   if (room.members[0].deadline <= now) return end('HOST_DISCONNECTED', now);
   removeMembers(room, room.members.filter((item) => item.role === 'guest' && item.deadline <= now));
-  if (room.invite && room.invite.expires <= now) room.invite = null;
+  if (room.invite && room.invite.expires <= now) {
+    room.invite = null;
+    bumpInviteVersion(room, room.members[0]);
+    room.revision++;
+  }
   for (const item of room.members) {
-    if (item.invite && item.invite.expires <= now) delete item.invite;
+    if (item.invite && item.invite.expires <= now) {
+      delete item.invite;
+      bumpInviteVersion(room, item);
+      room.revision++;
+    }
+    if (item.legacyInvite && item.legacyInvite.expires <= now) {
+      delete item.legacyInvite;
+      bumpInviteVersion(room, item);
+      room.revision++;
+    }
   }
   if (room.trackChange && room.trackChange.publishAt <= now) {
     delete room.trackChange;

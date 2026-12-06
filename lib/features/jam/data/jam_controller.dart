@@ -65,6 +65,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   String? _failedEntry;
   String? _inviteUrl;
   int _inviteExpires = 0;
+  int _inviteVersion = 0;
   String? _message;
   String? _playerMessage;
   String? _guestDiagnostic;
@@ -191,6 +192,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       }
       _inviteUrl = reply['inviteUrl'] as String?;
       _inviteExpires = _now + 29 * 60_000;
+      _inviteVersion = room.inviteVersion;
       await _enter(member, room);
       return true;
     } catch (error) {
@@ -361,9 +363,11 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           if (room.active?.entryId != _snapshot?.active?.entryId) {
             _guestDiagnostic = null;
           }
-          if (room.inviteVersion != _snapshot?.inviteVersion) _inviteUrl = null;
+          if (room.inviteVersion > _inviteVersion) {
+            _inviteVersion = room.inviteVersion;
+            _inviteUrl = null;
+          }
           _snapshot = room;
-          if (!seatFree) _inviteUrl = null;
           if (hadControls != controlsPlayback) _audio.updateJamControls();
           if (reconnected) {
             _resync = true;
@@ -489,18 +493,21 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   Future<String?> shareLink({bool rotate = false}) async {
     final membership = _membership;
     if (membership == null || !seatFree || _leaving) return null;
-    if (!rotate && _inviteUrl != null && _now < _inviteExpires) {
+    final requestedAt = _now;
+    if (!rotate && _inviteUrl != null && requestedAt < _inviteExpires) {
       return _inviteUrl;
     }
     try {
       final result = await transport.post(
-        '/${membership.roomId}/invite',
+        '/${membership.roomId}/${rotate ? 'rotate-invite' : 'invite'}',
         credential: membership,
       );
       if (_membership != membership || !seatFree) return null;
       final version = (result['inviteVersion'] as int?) ?? 0;
-      if (version != _snapshot?.inviteVersion) return null;
-      _inviteExpires = _now + 29 * 60_000;
+      if (version < _inviteVersion) return null;
+      _inviteVersion = version;
+      final ttlMs = (result['inviteTtlMs'] as int?) ?? 30 * 60_000;
+      _inviteExpires = requestedAt + ttlMs - 60_000;
       return _inviteUrl = result['inviteUrl'] as String;
     } catch (error) {
       _report(
@@ -584,6 +591,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _snapshot = null;
     _commands.clear();
     _inviteUrl = null;
+    _inviteVersion = 0;
     _prefetch = null;
     _localStop = false;
     _entry = _applied = _appliedPositionSync = _failedEntry = null;

@@ -6,7 +6,7 @@ Audited main at `f64e99a983c04dc5eeb061b4016222d30493a2c8` on 2026-12-05. Covera
 
 ### JAM-01 · High · Android invite links fail App Links verification
 
-**Fixed in source. Production verification pending.** The Worker serves the official Android release certificate for `jam.blackpiratex.com`. A local Worker test covers the association. The production Worker must deploy this change before the Android link can be re-verified.
+**Fixed.** The live Worker serves the certificate from the audited Android APK. Google’s Digital Asset Links API confirms the association. An Android device was unavailable to repeat the invite tap.
 
 On the Redmi K20 Pro, `pm verify-app-links --re-verify com.blackpirateapps.musii` left `jam.blackpiratex.com` in `legacy_failure`. The normal Android VIEW intent for an invite resolved to the system resolver. The installed APK declares the HTTPS host and `/join`, and its signer SHA-256 starts with `2a8d5fb4`. The deployed `/.well-known/assetlinks.json` returned HTTP 200 with an empty array, so Android has no signer association to verify. Users expect an ordinary tap on a shared invite to open Musii for join confirmation.
 
@@ -31,6 +31,8 @@ Start a track with **Play now** in an empty room. Press **Next** within the 900 
 [Track-change window and Next branch](../services/jam/src/reducer.ts#L145-L210) · [Acknowledgement construction](../services/jam/src/reducer.ts#L240-L253)
 
 ### JAM-03 · Medium · Copy invite can invalidate an already-shared link
+
+**Fixed.** Copying a valid invite returns the same link, including after another member invites someone or a full room opens a seat. Redeeming an invite only invalidates that member’s link. Browser and Worker regressions cover copying, redemption, and explicit rotation.
 
 In Chromium, create a room and join as guest A. Generate one outstanding link from the host and a different link from guest A. Join as guest B with A’s link, bringing the roster to three. Back in the host tab click **Copy invite**. It silently requests a replacement. A fourth tab sees “This invite expired” with the original host link and joins successfully with the newly copied link. The Worker stores one link per member but increments a room-wide invite version for every join. Both clients clear their cached link on that version change. Copying then creates a new link for that member, overwriting their still-valid link. The old link should remain usable until redemption, expiration, or an explicit action that revokes it.
 

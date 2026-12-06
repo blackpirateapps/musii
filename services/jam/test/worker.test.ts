@@ -194,6 +194,49 @@ test('five seats, guest invitations and shared playback, and host-only moderatio
   assert.equal((await joinWith(await inviteFrom(guest), 'New guest')).status, 200);
 });
 
+test('copying an invite preserves it across other joins and a temporarily full room', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const room = '/' + host.roomId;
+  const joinWith = (link: string) => post(mf, room + '/join', {
+    displayName: 'Guest', invite: new URLSearchParams(new URL(link).hash.slice(1)).get('invite'),
+  });
+  const copy = async (owner: Session, rotate = false) => {
+    const response = await post(mf, room + (rotate ? '/rotate-invite' : '/invite'), undefined, owner);
+    assert.equal(response.status, 200);
+    return await response.json() as { inviteUrl: string; inviteVersion: number; inviteTtlMs: number };
+  };
+  assert.equal((await copy(host)).inviteUrl, host.inviteUrl);
+  const guest = await (await joinWith(host.inviteUrl!)).json() as Session;
+  const outstanding = await copy(host);
+  assert.notEqual(outstanding.inviteUrl, host.inviteUrl);
+  let inviter = guest;
+  for (let i = 0; i < 3; i++) {
+    const response = await joinWith((await copy(inviter)).inviteUrl);
+    assert.equal(response.status, 200);
+    inviter = await response.json() as Session;
+    if (i < 2) {
+      const repeated = await copy(host);
+      assert.equal(repeated.inviteUrl, outstanding.inviteUrl);
+      assert.equal(repeated.inviteVersion, outstanding.inviteVersion);
+      assert.ok(repeated.inviteTtlMs <= outstanding.inviteTtlMs);
+    }
+  }
+  assert.equal((await joinWith(outstanding.inviteUrl)).status, 409);
+  assert.equal((await post(mf, room + '/leave', undefined, inviter)).status, 200);
+  assert.equal((await copy(host)).inviteUrl, outstanding.inviteUrl);
+  const redeemed = await joinWith(outstanding.inviteUrl);
+  assert.equal(redeemed.status, 200);
+  assert.equal((await post(mf, room + '/leave', undefined, await redeemed.json() as Session)).status, 200);
+  assert.equal((await joinWith(outstanding.inviteUrl)).status, 410);
+  const beforeRotation = await copy(host);
+  const rotated = await copy(host, true);
+  assert.equal(rotated.inviteVersion, beforeRotation.inviteVersion + 1);
+  assert.equal((await joinWith(beforeRotation.inviteUrl)).status, 410);
+  assert.equal((await joinWith(rotated.inviteUrl)).status, 200);
+});
+
 test('a committed transition and alarm survive a runtime restart', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'musii-jam-'));
   let mf = worker(directory);
