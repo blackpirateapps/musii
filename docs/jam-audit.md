@@ -64,6 +64,8 @@ In local Chromium, arrange for `Storage.prototype.setItem` to throw `QuotaExceed
 
 ### JAM-07 · Low · The queue reports full well below 50 songs with valid metadata
 
+**Fixed.** The Worker reports a separate metadata size limit, and both clients explain why the queue can fill before 50 tracks. Reducer tests cover the 50-entry cap and the metadata cap.
+
 Send 50 ordinary enqueue requests in a room with one member and an active track. Use a valid 11-character video ID, a 200-byte title (50 instances of `🎵`) and a 120-byte artist (30 instances). The Worker preserved 13 entries, then returned `QUEUE_FULL` for the remaining 37. The last snapshot was 6,041 bytes. The short-metadata stress run reached 50 queue entries. The documented byte limit allows a lower cap, and the Worker reserves a further 2,000 bytes for snapshot growth. The clients show “queue is full” for both caps, so the message gives no reason for the early failure.
 
 [Metadata limits](../services/jam/src/protocol.ts#L73-L85) · [Queue limits and reserved capacity](../services/jam/src/reducer.ts#L168-L177) · [Android error text](../lib/features/jam/domain/jam_protocol.dart#L320-L337) · [Browser error text](../services/jam/web/main.ts#L94-L110)

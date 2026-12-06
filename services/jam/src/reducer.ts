@@ -198,7 +198,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     // Leave room for pending playback, current track metadata, and additional members.
     if (encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length > maxMessageBytes - 2000) {
       room.queue.pop();
-      return 'QUEUE_FULL';
+      return 'QUEUE_METADATA_LIMIT';
     }
     room.revision++;
     if (room.natural && room.pending && !room.pending.playing) {

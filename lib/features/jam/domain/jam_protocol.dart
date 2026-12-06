@@ -331,6 +331,7 @@ String jamStatusMessage(String? code) => switch (code) {
   'INVALID_NAME' => 'Enter 1–24 characters without control characters.',
   'INVALID_TRACK' => 'This track is unavailable for Jam.',
   'QUEUE_FULL' => 'The Jam queue is full.',
+  'QUEUE_METADATA_LIMIT' => 'Track titles and artists reached the queue size limit. Let a queued track start before adding more.',
   'QUEUE_EMPTY' => 'Add a YouTube Music track first.',
   'HOST_ONLY' => 'Only the host can do that in this Jam.',
   'RATE_LIMITED' => 'Too many requests. Try again shortly.',

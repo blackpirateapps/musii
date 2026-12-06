@@ -115,6 +115,7 @@ const messages: Record<string, string> = {
   INVALID_NAME: 'Enter a display name with 1–24 characters and no control characters.',
   QUEUE_EMPTY: 'Add a track to the queue first.',
   QUEUE_FULL: 'The room queue is full.',
+  QUEUE_METADATA_LIMIT: 'Track titles and artists reached the queue size limit. Let a queued track start before adding more.',
   STALE_PLAYBACK: 'Playback changed before your request. Try again.',
   RATE_LIMITED: 'Too many requests. Try again in a moment.',
   HOST_ONLY: 'Only the host can do that in this Jam.',

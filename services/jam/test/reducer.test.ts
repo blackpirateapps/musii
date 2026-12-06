@@ -62,6 +62,27 @@ test('host transport is versioned and enqueues are ordered and idempotent', () =
   assert.equal(room.active?.positionMs, 0);
 });
 
+test('the queue distinguishes its entry limit from its serialized size limit', () => {
+  const shortQueue = roomAt();
+  const shortTrack = track({ ...first, title: 'A', artist: 'B' });
+  for (let i = 0; i < 50; i++) {
+    const ack = commandOutcome(shortQueue, shortQueue.members[0], command(shortQueue, 'enqueue', 'short-' + i, shortTrack), time);
+    assert.equal(ack.accepted, true);
+  }
+  assert.equal(shortQueue.queue.length, 50);
+  assert.equal(commandOutcome(shortQueue, shortQueue.members[0], command(shortQueue, 'enqueue', 'overflow', shortTrack), time).code, 'QUEUE_FULL');
+
+  const longQueue = roomAt();
+  const longTrack = track({ ...first, title: '🎵'.repeat(50), artist: '🎵'.repeat(30) });
+  const errors = new Set<string>();
+  for (let i = 0; i < 50; i++) {
+    const ack = commandOutcome(longQueue, longQueue.members[0], command(longQueue, 'enqueue', 'long-' + i, longTrack), time);
+    if (ack.code) errors.add(ack.code);
+  }
+  assert.deepEqual([...errors], ['QUEUE_METADATA_LIMIT']);
+  assert.ok(longQueue.queue.length > 0 && longQueue.queue.length < 50);
+});
+
 test('rapid shared skips keep each listener on their track and publish the final selection after quiet', () => {
   const room = roomAt();
   const [host, guest] = room.members;
