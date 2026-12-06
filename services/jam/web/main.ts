@@ -22,7 +22,9 @@ const simulated = new SimulatedPlayer();
 const youtube = new IFramePlayer();
 const clock = new RoomClock();
 const pendingCommands = new Map<string, { command: Command; sentAt: number }>();
-const storageKey = 'musii.jam.session';
+const sessionKey = 'musii.jam.session';
+const nameKey = 'musii.jam.name';
+type BrowserStorage = 'localStorage' | 'sessionStorage';
 type Membership = Pick<Session, 'roomId' | 'memberId' | 'credential'>;
 type Invite = { roomId: string; invite: string };
 let inviteFromFragment: Invite | undefined;
@@ -59,6 +61,17 @@ const connected = () => socketOpen() && connection === 'Connected';
 const seatFree = () => !!snapshot && snapshot.members.length < maxMembers;
 const canControl = () => ownMember()?.role === 'host' || snapshot?.guestControls === true;
 
+function readStored(storage: BrowserStorage, key: string): string | null {
+  try { return window[storage].getItem(key); } catch { return null; }
+}
+
+function writeStored(storage: BrowserStorage, key: string, value?: string) {
+  try {
+    if (value === undefined) window[storage].removeItem(key);
+    else window[storage].setItem(key, value);
+  } catch { /* The current page can continue using its in-memory state. */ }
+}
+
 function parseInvite(url: URL): Invite | undefined {
   const hash = new URLSearchParams(url.hash.slice(1));
   const roomId = hash.get('room') ?? '';
@@ -82,7 +95,7 @@ function readInviteFragment() {
 
 readInviteFragment();
 window.addEventListener('hashchange', readInviteFragment);
-nameInput.value = localStorage.getItem('musii.jam.name') ?? '';
+nameInput.value = readStored('localStorage', nameKey) ?? '';
 for (const [index, fixture] of fixtures.entries()) {
   fixtureSelect.add(new Option(fixture.title + ' · ' + fixture.artist, String(index)));
 }
@@ -134,7 +147,7 @@ function describe(error: unknown): string {
 
 function setMembership(session: Session) {
   membership = { roomId: session.roomId, memberId: session.memberId, credential: session.credential };
-  sessionStorage.setItem(storageKey, JSON.stringify(membership));
+  writeStored('sessionStorage', sessionKey, JSON.stringify(membership));
   inviteUrl = session.inviteUrl;
   inviteExpires = performance.now() + 29 * 60_000;
   inviteVersion = session.snapshot.inviteVersion ?? 0;
@@ -161,7 +174,7 @@ async function enter(create: boolean) {
   if (!create && !invite) return report('Paste a Musii invite link to join.');
   opening = true;
   report(create ? 'Creating room…' : 'Joining room…');
-  localStorage.setItem('musii.jam.name', displayName);
+  writeStored('localStorage', nameKey, displayName);
   try {
     const session = create
       ? await post<Session>('', { displayName })
@@ -184,7 +197,7 @@ function clearRoom(message: string) {
   clearTimeout(reconnectTimer);
   clearTimeout(transitionTimer);
   membership = undefined;
-  sessionStorage.removeItem(storageKey);
+  writeStored('sessionStorage', sessionKey);
   snapshot = undefined;
   inviteUrl = undefined;
   inviteVersion = 0;
@@ -644,7 +657,7 @@ window.addEventListener('online', () => {
 });
 
 try {
-  const stored = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as Membership | null;
+  const stored = JSON.parse(readStored('sessionStorage', sessionKey) ?? 'null') as Membership | null;
   if (stored && roomPattern.test(stored.roomId) && opaque.test(stored.credential)) {
     membership = stored;
     if (inviteFromFragment && inviteFromFragment.roomId !== stored.roomId) {
@@ -652,5 +665,5 @@ try {
     }
     void connect();
   }
-} catch { sessionStorage.removeItem(storageKey); }
+} catch { writeStored('sessionStorage', sessionKey); }
 render();

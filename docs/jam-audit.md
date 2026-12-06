@@ -56,6 +56,8 @@ In a local Chromium room, fail the first request for `https://www.youtube.com/if
 
 ### JAM-06 · Medium · Browser room creation gets stuck when saving the display name fails
 
+**Fixed.** The browser keeps the current session usable when storage reads, writes, or cleanup fail. The browser regression covers a display-name quota error and a guest browser with storage blocked entirely.
+
 In local Chromium, arrange for `Storage.prototype.setItem` to throw `QuotaExceededError` for `musii.jam.name`, leaving storage reads available. Enter a valid name and click **Create room**. Chromium raises the exception, the button stays disabled on “Creating room…”, and no create request leaves the page. The display-name preference write is outside the guarded block after the UI enters the busy state. Opening the page with storage reads blocked also threw during startup before the form handlers were installed. A storage failure should either permit the current session to proceed or leave a usable form with an actionable error.
 
 [Startup preference read](../services/jam/web/main.ts#L82-L87) · [Room creation and preference write](../services/jam/web/main.ts#L148-L175)

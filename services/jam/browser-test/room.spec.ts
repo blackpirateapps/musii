@@ -20,6 +20,33 @@ async function join(page: Page, invite: string, name: string) {
 
 const action = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
+test('room creation and joining work when browser storage is unavailable', async ({ context, page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'musii.jam.name') throw new DOMException('Storage is full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    };
+  });
+  const invite = await create(page);
+  const guest = await context.newPage();
+  guest.on('pageerror', (error) => errors.push(error));
+  await guest.addInitScript(() => {
+    for (const storage of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(window, storage, {
+        get: () => { throw new DOMException('Storage is blocked', 'SecurityError'); },
+      });
+    }
+  });
+  await join(guest, invite, 'Guest');
+  await expect(guest.getByRole('status')).toHaveText('Connected');
+  await action(guest, 'Leave').click();
+  await expect(guest.getByRole('status')).toHaveText('You left the room.');
+  expect(errors).toEqual([]);
+});
+
 test('separate simulated tabs join, reconnect, share queue, and follow scheduled transport', async ({ context, page, baseURL }) => {
   const invite = await create(page);
   const preview = await context.request.get(invite.split('#')[0]);
