@@ -58,6 +58,7 @@ typedef _PlaybackFeedback = ({
   bool playPending,
   bool canPlay,
   bool canAdvance,
+  List<String>? skippedCollectionSongs,
 });
 
 final jamPlaybackFeedbackProvider = StreamProvider<_PlaybackFeedback>((ref) {
@@ -71,6 +72,7 @@ final jamPlaybackFeedbackProvider = StreamProvider<_PlaybackFeedback>((ref) {
     playPending: controller.playbackPending(JamAction.play),
     canPlay: controller.snapshot?.canPlay == true,
     canAdvance: controller.snapshot?.canAdvance == true,
+    skippedCollectionSongs: controller.skippedCollectionSongs,
   ));
   controller.addListener(refresh);
   refresh();

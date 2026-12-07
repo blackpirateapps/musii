@@ -55,14 +55,23 @@ class _YouTubeMusicTrackSliverState
     extends ConsumerState<YouTubeMusicTrackSliver> {
   int _playGeneration = 0;
 
-  Future<void> _play(int index) async {
+  Future<void> _play(int index, {bool collection = false}) async {
     final tracks = widget.tracks;
     final generation = ++_playGeneration;
     try {
       if (ref.read(jamControllerProvider)?.joined == true) {
+        final playback = ref.read(playbackRepositoryProvider);
         await Future.wait([
-          ref.read(youtubeMusicRepositoryProvider).saveTracks([tracks[index]]),
-          ref.read(playbackRepositoryProvider).playTrack(tracks[index]),
+          ref
+              .read(youtubeMusicRepositoryProvider)
+              .saveTracks(collection ? tracks : [tracks[index]]),
+          collection
+              ? playback.playCollection(
+                  tracks,
+                  startIndex: index,
+                  shuffle: false,
+                )
+              : playback.playTrack(tracks[index]),
         ]);
         return;
       }
@@ -137,7 +146,7 @@ class _YouTubeMusicTrackSliverState
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
               child: CupertinoButton.filled(
-                onPressed: () => _play(0),
+                onPressed: () => _play(0, collection: true),
                 child: const Text('Play'),
               ),
             ),
@@ -389,6 +398,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     List<Track> tracks,
     int index, {
     bool shuffle = false,
+    bool collection = false,
   }) async {
     final request = ++_artistPlayRequest;
     try {
@@ -399,8 +409,13 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
         return;
       }
       final playback = ref.read(playbackRepositoryProvider);
-      if (shuffle) {
-        await playback.playCollection(tracks, startIndex: index, shuffle: true);
+      if (shuffle ||
+          (collection && ref.read(jamControllerProvider)?.joined == true)) {
+        await playback.playCollection(
+          tracks,
+          startIndex: index,
+          shuffle: shuffle,
+        );
       } else {
         await playback.playTrack(
           tracks[index],
@@ -455,7 +470,9 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
         'music.youtube.com',
         '/browse/${collection.browseId}',
       ),
-      onPlay: queue.isEmpty ? null : () => _playArtistTracks(queue, 0),
+      onPlay: queue.isEmpty
+          ? null
+          : () => _playArtistTracks(queue, 0, collection: true),
       onShuffle: queue.isEmpty
           ? null
           : () => _playArtistTracks(queue, 0, shuffle: true),

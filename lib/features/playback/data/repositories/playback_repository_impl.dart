@@ -1607,6 +1607,8 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
     required bool shuffle,
   }) {
     if (tracks.isEmpty) return Future.value();
+    final jam = _playJamCollection(tracks, startIndex, shuffle: shuffle);
+    if (jam != null) return jam;
     final index = shuffle ? Random().nextInt(tracks.length) : startIndex;
     return _audioHandler.loadAndPlayTrack(
       tracks[index],
@@ -1614,6 +1616,22 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
       queueIndex: index,
       shuffle: shuffle,
     );
+  }
+
+  Future<void>? _playJamCollection(
+    List<Track> tracks,
+    int startIndex, {
+    bool shuffle = false,
+  }) {
+    final jam = _audioHandler._jam;
+    if (jam == null) return null;
+    final index = startIndex >= 0 && startIndex < tracks.length
+        ? startIndex
+        : 0;
+    final ordered = shuffle
+        ? (List.of(tracks)..shuffle())
+        : tracks.sublist(index);
+    return jam.playCollection(ordered);
   }
 
   @override
@@ -1631,6 +1649,8 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
           _audioHandler._resolveArtworkPath(t.albumName, t.artistName);
       return resolved != null ? t.copyWith(artworkPath: resolved) : t;
     }).toList();
+    final jam = _playJamCollection(effectiveTracks, startIndex);
+    if (jam != null) return jam;
     final startTrack = (startIndex >= 0 && startIndex < effectiveTracks.length)
         ? effectiveTracks[startIndex]
         : effectiveTracks.first;
@@ -1656,6 +1676,8 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
           _audioHandler._resolveArtworkPath(t.albumName, t.artistName);
       return resolved != null ? t.copyWith(artworkPath: resolved) : t;
     }).toList();
+    final jam = _playJamCollection(effectiveTracks, startIndex);
+    if (jam != null) return jam;
     final startTrack = (startIndex >= 0 && startIndex < effectiveTracks.length)
         ? effectiveTracks[startIndex]
         : effectiveTracks.first;

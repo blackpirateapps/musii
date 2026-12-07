@@ -8,6 +8,7 @@ import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/services/url_launcher_service.dart';
 import '../../../favorites/domain/album_favorite.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../listenbrainz/data/listenbrainz_api.dart';
 import '../../../listenbrainz/presentation/listenbrainz_links.dart';
 import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
@@ -57,26 +58,34 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
     }
   }
 
-  Future<void> _play(int index, {bool shuffle = false}) async {
+  Future<void> _play(
+    int index, {
+    bool shuffle = false,
+    bool collection = false,
+  }) async {
     final request = ++_playRequest;
     final tracks = widget.tracks;
     final artworkPath = widget.album.artworkPath;
     try {
       await widget.saveTracks?.call(tracks);
       if (!mounted || request != _playRequest) return;
-      await ref
-          .read(playbackRepositoryProvider)
-          .playCollection(
-            [
-              for (final track in tracks)
-                if (artworkPath != null && (track.artworkPath?.isEmpty ?? true))
-                  track.copyWith(artworkPath: artworkPath)
-                else
-                  track,
-            ],
-            startIndex: index,
-            shuffle: shuffle,
-          );
+      final effectiveTracks = [
+        for (final track in tracks)
+          if (artworkPath != null && (track.artworkPath?.isEmpty ?? true))
+            track.copyWith(artworkPath: artworkPath)
+          else
+            track,
+      ];
+      final playback = ref.read(playbackRepositoryProvider);
+      if (!collection && ref.read(jamControllerProvider)?.joined == true) {
+        await playback.playTrack(effectiveTracks[index]);
+      } else {
+        await playback.playCollection(
+          effectiveTracks,
+          startIndex: index,
+          shuffle: shuffle,
+        );
+      }
     } catch (error) {
       if (mounted && request == _playRequest) {
         await _showError(
@@ -231,9 +240,12 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                             listenBrainz: _listenBrainzAlbum,
                             stats: stats,
                             onArtist: widget.onArtist,
-                            onPlay: hasTracks ? () => _play(0) : null,
+                            onPlay: hasTracks
+                                ? () => _play(0, collection: true)
+                                : null,
                             onShuffle: hasTracks
-                                ? () => _play(0, shuffle: true)
+                                ? () =>
+                                      _play(0, shuffle: true, collection: true)
                                 : null,
                           ),
                         ),

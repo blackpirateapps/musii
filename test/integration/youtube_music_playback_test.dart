@@ -36,6 +36,7 @@ class _ListenBrainz extends Mock implements ListenBrainzPlaybackCoordinator {}
 
 class _JamDelegate implements JamPlaybackDelegate {
   final actions = <JamAction>[];
+  List<Track>? collection;
 
   @override
   bool controlsPlayback = false;
@@ -46,6 +47,11 @@ class _JamDelegate implements JamPlaybackDelegate {
   @override
   void intent(JamAction action, {Duration? position, Track? track}) {
     actions.add(action);
+  }
+
+  @override
+  Future<void> playCollection(List<Track> tracks) async {
+    collection = tracks;
   }
 
   @override
@@ -580,6 +586,18 @@ void main() {
       JamAction.enqueue,
       JamAction.playTrack,
     ]);
+    final repository = PlaybackRepositoryImpl(audioHandler: handler);
+    final collection = [
+      jamTrack,
+      solo,
+      jamTrack.copyWith(title: 'Another occurrence'),
+    ];
+    await repository.playCollection(collection, startIndex: 0, shuffle: false);
+    expect(delegate.collection, collection);
+    await repository.playCollection(collection, startIndex: 1, shuffle: false);
+    expect(delegate.collection, collection.skip(1));
+    await repository.playCollection(collection, startIndex: 0, shuffle: true);
+    expect(delegate.collection, unorderedEquals(collection));
     delegate.actions.clear();
     delegate.controlsPlayback = false;
     var firstCurrent = true;

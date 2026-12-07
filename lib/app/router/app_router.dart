@@ -290,27 +290,57 @@ class _JamCatalogNotice extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final feedback = ref.watch(
-      jamPlaybackFeedbackProvider.select((value) => value.value?.catalog),
+    final (feedback, skipped) = ref.watch(
+      jamPlaybackFeedbackProvider.select(
+        (value) => (value.value?.catalog, value.value?.skippedCollectionSongs),
+      ),
     );
     if (feedback == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Semantics(
-        liveRegion: true,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: CupertinoColors.systemBackground.resolveFrom(context),
-            borderRadius: BorderRadius.circular(AppRadii.card),
-            border: Border.all(
-              color: CupertinoColors.separator.resolveFrom(context),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Text(feedback.text, textAlign: TextAlign.center),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: CupertinoColors.systemBackground.resolveFrom(context),
+          borderRadius: BorderRadius.circular(AppRadii.card),
+          border: Border.all(
+            color: CupertinoColors.separator.resolveFrom(context),
           ),
         ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(feedback.text, textAlign: TextAlign.center),
+              ),
+              if (skipped != null)
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(44, 44),
+                  onPressed: () => _showSkipped(context, skipped),
+                  child: const Text('View skipped songs'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showSkipped(BuildContext context, List<String> titles) {
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('Songs skipped'),
+        content: Text(titles.join('\n')),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Done'),
+          ),
+        ],
       ),
     );
   }

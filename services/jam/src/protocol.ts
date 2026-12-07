@@ -1,6 +1,7 @@
 export const protocol = 'musii-jam.v1';
 export const maxMessageBytes = 8192;
 export const maxMembers = 5;
+export const maxQueueEntries = 50;
 export const chatRetentionMs = 15 * 60_000;
 export const chatCleanupDelayMs = 30_000;
 export const chatRateWindowMs = 10_000;
@@ -45,6 +46,7 @@ export type Snapshot = {
   guestControls?: boolean;
   inviteVersion?: number;
   canGoPrevious?: boolean;
+  collectionPlayback?: boolean;
   chat?: boolean;
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
@@ -62,15 +64,17 @@ export type TurnData = {
 };
 export const isTurnAction = (action: unknown): action is TurnAction =>
   action === 'giveTurn' || action === 'endTurn' || action === 'passTurn' || action === 'pickTurn';
-export type Action = 'enqueue' | 'playTrack' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
+export type CollectionData = { tracks: Track[] };
+export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
   | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | TurnAction;
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
-  data?: Track | { positionMs: number } | { entryId: string } | QueueMove | TurnData;
+  data?: Track | CollectionData | { positionMs: number } | { entryId: string } | QueueMove | TurnData;
 };
 export type Ack = {
   type: 'command_ack'; commandId: string; accepted: boolean; code?: string;
   revision: number; playbackRevision: number;
+  addedTracks?: number;
 };
 export type Pong = {
   type: 'clock_pong'; probeId: string; clockEpoch: string; serverReceivedAtMs: number; serverSentAtMs: number;
@@ -168,6 +172,15 @@ export function command(value: Record<string, unknown>): Command {
     return { type: 'command', commandId, action, data: parsed };
   }
   if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
+  if (action === 'playCollection' || action === 'enqueueCollection') {
+    const { tracks } = object(value.data);
+    const limit = maxQueueEntries + Number(action === 'playCollection');
+    if (!Array.isArray(tracks) || tracks.length === 0 || tracks.length > limit) throw new RequestError('INVALID_COMMAND');
+    return {
+      type: 'command', commandId, action, data: { tracks: tracks.map(track) },
+      ...(action === 'playCollection' ? { expectedPlaybackRevision: whole(expectedPlaybackRevision, 'INVALID_COMMAND') } : {}),
+    };
+  }
   if (action === 'playNext' || action === 'removeEntry' || action === 'playNow' || action === 'moveEntry') {
     const data = object(value.data);
     const entryId = queueEntryId(data.entryId);

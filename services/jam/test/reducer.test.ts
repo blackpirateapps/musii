@@ -190,6 +190,31 @@ test('the queue distinguishes its entry limit from its serialized size limit', (
   assert.ok(longQueue.queue.length > 0 && longQueue.queue.length < 50);
 });
 
+test('collections return the accepted prefix at both room queue limits', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  const compact = { ...fixtures[0], title: 'A', artist: undefined };
+  room.queue = Array.from({ length: 49 }, (_, i) => ({ ...compact, entryId: 'entry-' + i }));
+  const play = command(room, 'playCollection', 'collection', { tracks: fixtures });
+  const accepted = commandOutcome(room, host, play, time);
+  assert.equal(accepted.addedTracks, 2);
+  assert.equal(room.currentTrack?.videoId, fixtures[0].videoId);
+  assert.equal(room.queue.length, 50);
+  assert.equal(room.queue[0].videoId, fixtures[1].videoId);
+  assert.equal(room.queue[1].entryId, 'entry-0');
+  assert.equal(commandOutcome(room, host, play, time + 1), accepted);
+  assert.equal(commandOutcome(room, guest, command(room, 'enqueueCollection', 'full', { tracks: fixtures }), time).code, 'QUEUE_FULL');
+
+  const longRoom = roomAt();
+  const longSong = { ...fixtures[0], title: 'é'.repeat(100), artist: 'é'.repeat(60) };
+  const longTracks = Array.from({ length: 20 }, () => longSong);
+  const queued = commandOutcome(longRoom, longRoom.members[1], command(longRoom, 'enqueueCollection', 'long', { tracks: longTracks }), time);
+  assert.equal(queued.accepted, true);
+  assert.ok(queued.addedTracks! > 0 && queued.addedTracks! < longTracks.length);
+  assert.equal(longRoom.queue.length, queued.addedTracks);
+  assert.equal(longRoom.currentTrack, first);
+});
+
 test('rapid shared skips keep each listener on their track and publish the final selection after quiet', () => {
   const room = roomAt();
   const [host, guest] = room.members;

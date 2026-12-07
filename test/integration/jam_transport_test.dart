@@ -108,6 +108,7 @@ void main() {
         'revision': 1,
         'playbackRevision': 0,
         'chat': true,
+        'collectionPlayback': true,
         'songTurn': null,
         'active': null,
         'pending': null,
@@ -276,6 +277,16 @@ void main() {
                   heldPlay.complete(data);
                 } else if (data['action'] == 'playTrack' && holdSelections) {
                   // Release an in-flight slot only after checking the waiting selection.
+                } else if (data['action'] == 'enqueueCollection') {
+                  connection.add(
+                    jsonEncode({
+                      'type': 'command_ack',
+                      'commandId': data['commandId'],
+                      'accepted': true,
+                      'revision': snapshot['revision'],
+                      'addedTracks': 1,
+                    }),
+                  );
                 } else {
                   connection.add(
                     jsonEncode({
@@ -618,6 +629,48 @@ void main() {
         text: 'Room playback changed. Try again.',
         pending: false,
       ));
+
+      snapshot['guestControls'] = false;
+      snapshot['revision'] = (snapshot['revision'] as int) + 1;
+      socket!.add(jsonEncode(snapshot));
+      for (var i = 0; i < 150 && jam.controlsPlayback; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.controlsPlayback, isFalse);
+      await jam.playCollection([
+        selection,
+        selection.copyWith(
+          title: 'Unavailable song',
+          youtubeVideoId: 'invalid',
+        ),
+        selection.copyWith(title: 'A later occurrence'),
+      ]);
+      for (var i = 0; i < 150 && jam.catalogFeedback?.pending == true; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(received.last['action'], 'enqueueCollection');
+      expect(received.last, isNot(contains('expectedPlaybackRevision')));
+      expect(
+        (received.last['data']['tracks'] as List).map(
+          (track) => track['title'],
+        ),
+        [selection.title, 'A later occurrence'],
+      );
+      expect(
+        jam.catalogFeedback?.text,
+        'Added 1 of 3 songs to Jam. 2 skipped.',
+      );
+      expect(jam.skippedCollectionSongs, [
+        'Unavailable song',
+        'A later occurrence',
+      ]);
+      snapshot['guestControls'] = true;
+      snapshot['revision'] = (snapshot['revision'] as int) + 1;
+      socket!.add(jsonEncode(snapshot));
+      for (var i = 0; i < 150 && !jam.controlsPlayback; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.controlsPlayback, isTrue);
 
       holdSelections = true;
       final beforeBurst = received.length;

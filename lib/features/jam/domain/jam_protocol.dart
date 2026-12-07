@@ -10,6 +10,7 @@ const jamProtocol = 'musii-jam.v1';
 const jamMessageBytes = 8192;
 const jamSnapshotBytes = 32768;
 const jamMaxMembers = 5;
+const jamMaxQueueEntries = 50;
 const jamDriftToleranceMs = 5000;
 final _roomId = RegExp(r'^[A-Za-z0-9_-]{22}$');
 final _opaque = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -85,6 +86,8 @@ class JamInvite {
 enum JamAction {
   enqueue,
   playTrack,
+  playCollection,
+  enqueueCollection,
   play,
   pause,
   seek,
@@ -107,6 +110,7 @@ enum JamAction {
   bool get usesPlaybackRevision =>
       !isSongTurn &&
       this != enqueue &&
+      this != enqueueCollection &&
       this != playNext &&
       this != removeEntry &&
       this != moveEntry;
@@ -118,6 +122,7 @@ abstract interface class JamPlaybackDelegate {
   bool get controlsPlayback;
   bool get locallySuspended;
   void intent(JamAction action, {Duration? position, Track? track});
+  Future<void> playCollection(List<Track> tracks);
   void suspendLocally();
   void playbackReady({bool reloaded = false});
   void playbackBuffering();
@@ -276,6 +281,7 @@ class JamSnapshot {
       guestControls = data['guestControls'] == true,
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       canGoPrevious = data['canGoPrevious'] as bool?,
+      supportsCollectionPlayback = data['collectionPlayback'] == true,
       supportsChat = data['chat'] == true,
       supportsSongTurn = data.containsKey('songTurn'),
       songTurnRevision = (data['songTurnRevision'] as int?) ?? 0,
@@ -304,6 +310,7 @@ class JamSnapshot {
   final bool guestControls;
   final int inviteVersion;
   final bool? canGoPrevious;
+  final bool supportsCollectionPlayback;
   final bool supportsChat;
   final bool supportsSongTurn;
   final int songTurnRevision;

@@ -1,7 +1,7 @@
 import {
   type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
-  type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
-  coalescesTrackChange, encoder, maxMessageBytes, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
+  type CollectionData, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
+  coalescesTrackChange, encoder, maxMessageBytes, maxQueueEntries, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
 type Invite = { hash: string; expires: number; nonce?: string };
@@ -39,7 +39,6 @@ export type Room = {
 export type Terminal = { reason: string; until: number };
 export type State = Room | Terminal;
 export const isTerminal = (state: State): state is Terminal => 'reason' in state;
-const maxQueueEntries = 50;
 const queueBudget = maxMessageBytes - 2000;
 
 export function inviteVersion(room: Room, sender?: Member): number {
@@ -61,6 +60,7 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false): 
     guestControls: room.guestControls ?? false,
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
     canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
+    collectionPlayback: true,
     chat: true,
     ...(supportsTurns ? {
       songTurn: room.guestControls ? room.songTurn ?? null : null, songTurnRevision: room.songTurnRevision ?? 0,
@@ -341,15 +341,51 @@ function pickTurn(room: Room, sender: Member, track: Track, now: number): string
   queueChanged(room, head);
 }
 
-export function applyCommand(room: Room, sender: Member, cmd: Command, now: number): string | undefined {
+function fitsQueue(room: Room) {
+  // Leave room for pending playback, current track metadata, and additional members.
+  return encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length <= queueBudget;
+}
+
+function addCollection(room: Room, sender: Member, tracks: Track[], play: boolean, now: number) {
+  const head = room.queue[0];
+  if (play) {
+    const entry = attributedEntry(tracks[0], sender);
+    changeTrack(room, sender, anchor(entry, 0, now, true), entry, now);
+  }
+  const start = play ? 1 : 0;
+  let addedTracks = start;
+  let limit: 'QUEUE_FULL' | 'QUEUE_METADATA_LIMIT' | undefined;
+  for (const track of tracks.slice(start)) {
+    if (room.queue.length >= maxQueueEntries) {
+      limit = 'QUEUE_FULL';
+      break;
+    }
+    const index = play ? addedTracks - start : room.queue.length;
+    room.queue.splice(index, 0, attributedEntry(track, sender));
+    if (!fitsQueue(room)) {
+      room.queue.splice(index, 1);
+      limit = 'QUEUE_METADATA_LIMIT';
+      break;
+    }
+    addedTracks++;
+  }
+  if (addedTracks === 0) return limit;
+  if (addedTracks > start) queueChanged(room, head);
+  room.activityAt = now;
+  return { addedTracks };
+}
+
+export function applyCommand(room: Room, sender: Member, cmd: Command, now: number): string | { addedTracks: number } | undefined {
   if (isTurnAction(cmd.action)) return applyTurn(room, sender, cmd.action, cmd.data as TurnData, now);
+  if (cmd.action === 'enqueueCollection') {
+    return addCollection(room, sender, (cmd.data as CollectionData).tracks, false, now);
+  }
   if (cmd.action === 'enqueue') {
     if (room.queue.length >= maxQueueEntries) return 'QUEUE_FULL';
     const head = room.queue[0];
     const entry = attributedEntry(cmd.data as Track, sender);
     room.queue.push(entry);
-    // Leave room for pending playback, current track metadata, and additional members.
-    if (encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length > queueBudget) {
+    if (!fitsQueue(room)) {
       room.queue.pop();
       return 'QUEUE_METADATA_LIMIT';
     }
@@ -363,11 +399,14 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     }
     const change = room.trackChange;
     const version = cmd.expectedPlaybackRevision;
-    const switching = coalescesTrackChange(cmd.action);
+    const switching = coalescesTrackChange(cmd.action) || cmd.action === 'playCollection';
     const rapidSwitch = switching && change && version !== undefined &&
       version >= change.firstRevision && version <= room.playbackRevision;
     if (version !== room.playbackRevision && !rapidSwitch) return 'STALE_PLAYBACK';
     if (change && !switching && change.senderId !== sender.memberId) return 'STALE_PLAYBACK';
+    if (cmd.action === 'playCollection') {
+      return addCollection(room, sender, (cmd.data as CollectionData).tracks, true, now);
+    }
     const active = room.active;
     const current = room.currentTrack;
     const head = room.queue[0];
@@ -446,15 +485,16 @@ export function hasCommandOutcome(room: Room, sender: Member, commandId: string,
     item.memberId === sender.memberId && item.commandId === commandId && item.expires > now);
 }
 
-export function commandOutcome(room: Room, sender: Member, cmd: Command, now: number): Ack {
+export function commandOutcome(room: Room, sender: Member, cmd: Command, now: number, payload = JSON.stringify(cmd)): Ack {
   room.outcomes = room.outcomes.filter((item) => item.expires > now);
-  const payload = JSON.stringify(cmd);
   const existing = room.outcomes.find((item) => item.memberId === sender.memberId && item.commandId === cmd.commandId);
   if (existing?.payload === payload) return existing.ack;
-  const code = existing ? 'COMMAND_ID_REUSED' : applyCommand(room, sender, cmd, now);
+  const result = existing ? 'COMMAND_ID_REUSED' : applyCommand(room, sender, cmd, now);
+  const code = typeof result === 'string' ? result : undefined;
   const ack: Ack = {
     type: 'command_ack', commandId: cmd.commandId, accepted: !code, code,
     revision: room.revision, playbackRevision: room.playbackRevision,
+    ...(typeof result === 'object' ? result : {}),
   };
   if (!existing) {
     room.outcomes.push({ memberId: sender.memberId, commandId: cmd.commandId, payload, ack, expires: now + 300_000 });

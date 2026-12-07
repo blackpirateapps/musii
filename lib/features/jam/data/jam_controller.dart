@@ -25,6 +25,9 @@ class _PlaybackRequest {
   String? commandId;
   int? confirmedRevision;
   JamAnchor? anchor;
+  ({List<Track> tracks, List<int> sentIndices})? collection;
+  List<String> skippedSongs = const [];
+  String? outcome;
 }
 
 class JamController extends ChangeNotifier implements JamPlaybackDelegate {
@@ -57,6 +60,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   ({_PlaybackRequest request, JamJson track})? _waitingSelection;
   String? _catalogNotice;
   Timer? _catalogNoticeTimer;
+  List<String> _skippedCollectionSongs = const [];
   String? _transportNotice;
   String? _presentedTurn;
   Future<void>? _saveTurnPresentation;
@@ -164,11 +168,18 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   bool playbackPending(JamAction action) =>
       _playbackRequests.containsKey(action);
   JamPlaybackFeedback? get catalogFeedback => _playbackFeedback(catalog: true);
+  List<String>? get skippedCollectionSongs =>
+      _skippedCollectionSongs.isEmpty ? null : _skippedCollectionSongs;
   JamPlaybackFeedback? get transportFeedback =>
       _playbackFeedback(catalog: false);
 
-  bool _isCatalogAction(JamAction action) =>
-      action == JamAction.playTrack || action == JamAction.enqueue;
+  bool _isCatalogAction(JamAction action) => switch (action) {
+    JamAction.playTrack ||
+    JamAction.enqueue ||
+    JamAction.playCollection ||
+    JamAction.enqueueCollection => true,
+    _ => false,
+  };
 
   JamPlaybackFeedback? _playbackFeedback({required bool catalog}) {
     final request = _playbackRequests.values
@@ -303,6 +314,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _session++;
     _catalogNoticeTimer?.cancel();
     _catalogNotice = _transportNotice = null;
+    _skippedCollectionSongs = const [];
     _membership = membership;
     _snapshot = room;
     _clock.reset(room?.clockEpoch);
@@ -499,6 +511,15 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               .where((request) => request.commandId == id)
               .firstOrNull;
           if (request != null) {
+            if (request.collection != null &&
+                (error == null ||
+                    error == 'QUEUE_FULL' ||
+                    error == 'QUEUE_METADATA_LIMIT')) {
+              _recordCollectionOutcome(
+                request,
+                json['addedTracks'] as int? ?? 0,
+              );
+            }
             if (error != null) {
               _completePlaybackRequest(request, jamStatusMessage(error));
             } else {
@@ -549,6 +570,127 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   @override
   void intent(JamAction action, {Duration? position, Track? track}) =>
       unawaited(_submitIntent(action, position: position, track: track));
+
+  @override
+  Future<void> playCollection(List<Track> tracks) async {
+    if (tracks.isEmpty) return;
+    final play = controlsPlayback;
+    final action = play
+        ? JamAction.playCollection
+        : JamAction.enqueueCollection;
+    if (play) _supersedeTrackSelection();
+    final selection = _trackSelection;
+    final request = _beginPlaybackRequest(action)!;
+    final initialRoom = _snapshot;
+    if (initialRoom == null ||
+        _connection != JamConnection.connected ||
+        _leaving) {
+      _completePlaybackRequest(request, jamStatusMessage('RECONNECTING'));
+      return;
+    }
+    if (!initialRoom.supportsCollectionPlayback) {
+      _completePlaybackRequest(request, jamStatusMessage('INVALID_COMMAND'));
+      return;
+    }
+
+    final limit = jamMaxQueueEntries + (play ? 1 : 0);
+    final prepared = <(int, JamJson)>[];
+    final deadline = _now + 4000;
+    const batchSize = 8;
+    for (
+      var start = 0;
+      start < tracks.length && prepared.length < limit;
+      start += batchSize
+    ) {
+      final end = min(start + batchSize, tracks.length);
+      final batch = await Future.wait([
+        for (var i = start; i < end; i++)
+          _collectionTrackPayload(tracks[i], deadline),
+      ]);
+      if (_playbackRequests[action] != request) return;
+      if (play && selection != _trackSelection) {
+        _completePlaybackRequest(request);
+        return;
+      }
+      for (var i = 0; i < batch.length; i++) {
+        if (batch[i] case final payload?) prepared.add((start + i, payload));
+      }
+    }
+
+    final room = _snapshot;
+    if (room == null || _connection != JamConnection.connected || _leaving) {
+      _completePlaybackRequest(request, jamStatusMessage('RECONNECTING'));
+      return;
+    }
+    if (play && !controlsPlayback) {
+      _completePlaybackRequest(request, jamStatusMessage('HOST_ONLY'));
+      return;
+    }
+    if (_commands.length >= _maxInFlightCommands) {
+      _completePlaybackRequest(
+        request,
+        'The Jam is still confirming earlier actions. Try the collection again in a moment.',
+      );
+      return;
+    }
+
+    final payloads = <JamJson>[];
+    final indices = <int>[];
+    final command = _playbackCommand(room, action, {'tracks': payloads});
+    for (final (index, payload) in prepared.take(limit)) {
+      payloads.add(payload);
+      if (utf8.encode(jsonEncode(command)).length > jamMessageBytes) {
+        payloads.removeLast();
+        break;
+      }
+      indices.add(index);
+    }
+    request.collection = (tracks: tracks, sentIndices: indices);
+    if (payloads.isEmpty) {
+      _recordCollectionOutcome(request, 0);
+      _completePlaybackRequest(
+        request,
+        'No songs in this collection are available for Jam.',
+      );
+      return;
+    }
+    _transmitPlaybackCommand(command, request);
+  }
+
+  Future<JamJson?> _collectionTrackPayload(Track track, int deadline) async {
+    final payload = JamEntry.trackPayload(track);
+    final remainingMs = deadline - _now;
+    if (payload != null ||
+        remainingMs <= 0 ||
+        track.durationMs != 0 ||
+        !JamEntry.canPick(track)) {
+      return payload;
+    }
+    try {
+      final duration = await _catalog
+          .resolveTrackDurationMs(track.youtubeVideoId!)
+          .timeout(Duration(milliseconds: remainingMs));
+      return JamEntry.trackPayload(track, durationMs: duration);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _recordCollectionOutcome(_PlaybackRequest request, int added) {
+    final collection = request.collection!;
+    final included = collection.sentIndices
+        .take(added.clamp(0, collection.sentIndices.length))
+        .toSet();
+    final tracks = collection.tracks;
+    if (included.length == tracks.length) return;
+    request.skippedSongs = [
+      for (var i = 0; i < tracks.length; i++)
+        if (!included.contains(i)) tracks[i].title,
+    ];
+    request.outcome =
+        'Added ${included.length} of ${tracks.length} songs to Jam. '
+        '${request.skippedSongs.length} skipped.';
+  }
 
   /// Wait for the Worker to confirm an interactive action. After a connection
   /// loss the sheet uses the new snapshot before a user can submit again.
@@ -686,6 +828,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     final text = switch (action) {
       JamAction.playTrack => 'Selecting song in Jam…',
       JamAction.enqueue => 'Adding song to Jam…',
+      JamAction.playCollection ||
+      JamAction.enqueueCollection => 'Preparing collection for Jam…',
       JamAction.next => 'Skipping to next song…',
       JamAction.play => 'Starting Jam playback…',
       _ => null,
@@ -700,6 +844,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     if (_isCatalogAction(action)) {
       _catalogNoticeTimer?.cancel();
       _catalogNotice = null;
+      _skippedCollectionSongs = const [];
     } else {
       _transportNotice = null;
     }
@@ -714,11 +859,16 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     if (message != null) {
       if (_isCatalogAction(request.action)) {
         _catalogNotice = message;
+        _skippedCollectionSongs = request.skippedSongs;
         _catalogNoticeTimer?.cancel();
-        _catalogNoticeTimer = Timer(const Duration(seconds: 8), () {
-          _catalogNotice = null;
-          _changed();
-        });
+        _catalogNoticeTimer = Timer(
+          Duration(seconds: request.skippedSongs.isEmpty ? 8 : 15),
+          () {
+            _catalogNotice = null;
+            _skippedCollectionSongs = const [];
+            _changed();
+          },
+        );
       } else {
         _transportNotice = message;
       }
@@ -748,9 +898,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           ? room.pending ?? room.active
           : room.active;
       if (request.action == JamAction.enqueue ||
+          request.action == JamAction.enqueueCollection ||
           anchor == null ||
           (room.active?.id != anchor.id && room.pending?.id != anchor.id)) {
-        _completePlaybackRequest(request);
+        _completePlaybackRequest(request, request.outcome);
         continue;
       }
       final now = _serverNow;
@@ -760,7 +911,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               _applied == anchor.id ||
               (_entry == anchor.entryId &&
                   _audio.currentSnapshot.isLoadingTrack))) {
-        _completePlaybackRequest(request);
+        _completePlaybackRequest(request, request.outcome);
       }
     }
   }
@@ -880,17 +1031,21 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     JamAction action, {
     _PlaybackRequest? request,
     JamJson? data,
-  }) {
-    final id = jamId();
+  }) => _transmitPlaybackCommand(_playbackCommand(room, action, data), request);
+
+  JamJson _playbackCommand(JamSnapshot room, JamAction action, JamJson? data) =>
+      {
+        'type': 'command',
+        'commandId': jamId(),
+        'action': action.name,
+        if (action.usesPlaybackRevision)
+          'expectedPlaybackRevision': room.playbackRevision,
+        'data': ?data,
+      };
+
+  void _transmitPlaybackCommand(JamJson command, _PlaybackRequest? request) {
+    final id = command['commandId'] as String;
     request?.commandId = id;
-    final command = <String, dynamic>{
-      'type': 'command',
-      'commandId': id,
-      'action': action.name,
-      if (action.usesPlaybackRevision)
-        'expectedPlaybackRevision': room.playbackRevision,
-      'data': ?data,
-    };
     _commands[id] = (payload: command, time: _now, lastAttempt: _now);
     _send(command);
     _report(null);

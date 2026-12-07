@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../playlists/domain/entities/playlist.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
 import '../../domain/entities/music_entities.dart';
@@ -94,11 +95,17 @@ class _LocalArtistDetailState extends ConsumerState<_LocalArtistDetail> {
     List<Track> tracks,
     int index, {
     bool shuffle = false,
+    bool collection = false,
   }) async {
     try {
       final playback = ref.read(playbackRepositoryProvider);
-      if (shuffle) {
-        await playback.playCollection(tracks, startIndex: index, shuffle: true);
+      if (shuffle ||
+          (collection && ref.read(jamControllerProvider)?.joined == true)) {
+        await playback.playCollection(
+          tracks,
+          startIndex: index,
+          shuffle: shuffle,
+        );
       } else {
         await playback.playTrack(
           tracks[index],
@@ -180,7 +187,9 @@ class _LocalArtistDetailState extends ConsumerState<_LocalArtistDetail> {
       summary:
           "$songCount ${songCount == 1 ? 'song' : 'songs'} · "
           "$albumCount ${albumCount == 1 ? 'album' : 'albums'}",
-      onPlay: tracks.isEmpty ? null : () => _play(context, tracks, 0),
+      onPlay: tracks.isEmpty
+          ? null
+          : () => _play(context, tracks, 0, collection: true),
       onShuffle: tracks.isEmpty
           ? null
           : () => _play(context, tracks, 0, shuffle: true),

@@ -539,7 +539,10 @@ export class JamRoom extends DurableObject<Env> {
           coalescesTrackChange(parsed.action) && (sender.role === 'host' || state.guestControls === true) ||
           takeRateSlot(sender.commandUse, now, 60);
         if (!allowed) throw new RequestError('RATE_LIMITED', 429);
-        ack = commandOutcome(state, sender, parsed, now);
+        // Keep collection retries idempotent without storing whole track lists in the room record.
+        const payload = parsed.action === 'playCollection' || parsed.action === 'enqueueCollection'
+          ? 'sha256:' + await digest(JSON.stringify(parsed)) : undefined;
+        ack = commandOutcome(state, sender, parsed, now, payload);
       } catch (error) {
         if (!(error instanceof RequestError)) throw error;
         ack = {

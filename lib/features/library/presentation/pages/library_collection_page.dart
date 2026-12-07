@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 import '../../../youtube_music/domain/youtube_music_account.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
@@ -175,6 +176,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
     YouTubeMusicAccount? account, {
     int index = 0,
     bool shuffle = false,
+    bool collection = true,
   }) async {
     FocusScope.of(context).unfocus();
     final tracks = List<Track>.unmodifiable(visible);
@@ -189,9 +191,16 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
           !identical(account, ref.read(activeYouTubeMusicAccountProvider))) {
         return;
       }
-      await ref
-          .read(playbackRepositoryProvider)
-          .playCollection(tracks, startIndex: index, shuffle: shuffle);
+      final playback = ref.read(playbackRepositoryProvider);
+      if (!collection && ref.read(jamControllerProvider)?.joined == true) {
+        await playback.playTrack(tracks[index]);
+      } else {
+        await playback.playCollection(
+          tracks,
+          startIndex: index,
+          shuffle: shuffle,
+        );
+      }
     } catch (error) {
       if (mounted && request == _playRequest) _showPlaybackError(error);
     }
@@ -422,7 +431,8 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
               itemCount: tracks.length,
               itemBuilder: (context, index) {
                 final track = tracks[index];
-                void play() => _play(tracks, account, index: index);
+                void play() =>
+                    _play(tracks, account, index: index, collection: false);
                 return _LibrarySongRow(
                   key: ValueKey(libraryTrackIdentity(track)),
                   track: track,

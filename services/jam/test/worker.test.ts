@@ -84,6 +84,40 @@ async function attach(mf: Miniflare, session: Session, selectedTicket?: string) 
 
 const snapshot = (msg: ServerMessage): msg is Snapshot => msg.type === 'room_snapshot';
 
+test('collection commands preserve order and enforce playback permissions on the wire', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const guest = await (await post(mf, '/' + host.roomId + '/join', {
+    displayName: 'Guest', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const leader = await attach(mf, host);
+  const listener = await attach(mf, guest);
+  const room = await listener.until(snapshot);
+  assert.equal(room.collectionPlayback, true);
+  const ack = (peer: typeof leader, commandId: string) => peer.until((message): message is Ack =>
+    message.type === 'command_ack' && message.commandId === commandId);
+  const tracks = fixtures.slice().reverse();
+  const play = { type: 'command', commandId: 'play-collection', action: 'playCollection',
+    expectedPlaybackRevision: room.playbackRevision, data: { tracks } };
+  listener.send(play);
+  assert.equal((await ack(listener, play.commandId)).code, 'HOST_ONLY');
+  listener.send({ type: 'command', commandId: 'queue-collection', action: 'enqueueCollection', data: { tracks } });
+  assert.equal((await ack(listener, 'queue-collection')).addedTracks, tracks.length);
+  const queued = await leader.until((event): event is Snapshot => snapshot(event) && event.queue.length === tracks.length);
+  assert.equal(queued.currentTrack, null);
+  assert.deepEqual(queued.queue.map(({ videoId }) => videoId), tracks.map(({ videoId }) => videoId));
+
+  leader.send(play);
+  assert.equal((await ack(leader, play.commandId)).addedTracks, tracks.length);
+  const playing = await leader.until((event): event is Snapshot => snapshot(event) && event.currentTrack?.videoId === tracks[0].videoId);
+  assert.deepEqual(playing.queue.map(({ videoId }) => videoId), [...tracks.slice(1), ...tracks].map(({ videoId }) => videoId));
+  assert.deepEqual(playing.queue.slice(tracks.length - 1), queued.queue);
+  leader.send({ ...play, data: { tracks: fixtures } });
+  await leader.until((event): event is Ack => event.type === 'command_ack' &&
+    event.commandId === play.commandId && event.code === 'COMMAND_ID_REUSED');
+});
+
 test('the production Jam hostname associates with the Android release signer', async (t) => {
   const mf = worker();
   t.after(() => mf.dispose());
