@@ -5,6 +5,7 @@ import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/error/failures.dart';
 import '../../favorites/domain/album_favorite.dart';
+import '../../jam/presentation/jam_providers.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
 import '../../library/presentation/widgets/album_detail_view.dart';
@@ -58,6 +59,13 @@ class _YouTubeMusicTrackSliverState
     final tracks = widget.tracks;
     final generation = ++_playGeneration;
     try {
+      if (ref.read(jamControllerProvider)?.joined == true) {
+        await Future.wait([
+          ref.read(youtubeMusicRepositoryProvider).saveTracks([tracks[index]]),
+          ref.read(playbackRepositoryProvider).playTrack(tracks[index]),
+        ]);
+        return;
+      }
       await ref.read(youtubeMusicRepositoryProvider).saveTracks(tracks);
       if (!mounted || generation != _playGeneration) return;
       await ref

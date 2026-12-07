@@ -9,6 +9,7 @@ import '../../core/constants/app_constants.dart';
 import '../../features/app_update/presentation/app_update_flow.dart';
 import '../../features/google_drive/presentation/pages/drive_connect_page.dart';
 import '../../features/google_drive/presentation/pages/drive_folder_picker_page.dart';
+import '../../features/jam/presentation/jam_providers.dart';
 import '../../features/library/presentation/pages/album_detail_page.dart';
 import '../../features/library/presentation/pages/artist_detail_page.dart';
 import '../../features/library/presentation/pages/home_page.dart';
@@ -218,6 +219,7 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                const _JamCatalogNotice(),
                 if (hasActiveTrack) const MiniPlayer(),
                 CupertinoTabBar(
                   height: AppLayout.tabBarHeight,
@@ -278,6 +280,37 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _JamCatalogNotice extends ConsumerWidget {
+  const _JamCatalogNotice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final feedback = ref.watch(
+      jamPlaybackFeedbackProvider.select((value) => value.value?.catalog),
+    );
+    if (feedback == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Semantics(
+        liveRegion: true,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: CupertinoColors.systemBackground.resolveFrom(context),
+            borderRadius: BorderRadius.circular(AppRadii.card),
+            border: Border.all(
+              color: CupertinoColors.separator.resolveFrom(context),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Text(feedback.text, textAlign: TextAlign.center),
+          ),
+        ),
       ),
     );
   }

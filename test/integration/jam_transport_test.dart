@@ -138,6 +138,7 @@ void main() {
       final chatSent = Completer<JamJson>();
       final chatCursors = <Object?>[];
       final closingSockets = <WebSocket>{};
+      Completer<JamJson>? heldPlay;
 
       Future<void> disconnect(WebSocket connection) async {
         closingSockets.add(connection);
@@ -270,6 +271,8 @@ void main() {
                   pickReceived.complete(data);
                 } else if (data['action'] == 'moveEntry') {
                   if (!moveReceived.isCompleted) moveReceived.complete();
+                } else if (data['action'] == 'play' && heldPlay != null) {
+                  heldPlay.complete(data);
                 } else {
                   connection.add(
                     jsonEncode({
@@ -367,6 +370,7 @@ void main() {
       jam.intent(JamAction.next);
       jam.intent(JamAction.playTrack, track: selection);
       jam.intent(JamAction.enqueue, track: selection);
+      expect(jam.catalogFeedback?.pending, isTrue);
       await enqueue.future.timeout(const Duration(seconds: 3));
       expect(received.map((message) => message['action']), ['enqueue']);
       expect(received.first['data']['durationMs'], 228000);
@@ -529,6 +533,60 @@ void main() {
           expect(prepared.last.albumName, 'Hunting High and Low');
         }
       }
+
+      final resumed = Completer<void>();
+      when(() => audio.jamLoaded).thenReturn(true);
+      when(() => audio.jamReady).thenReturn(false);
+      when(() => audio.jamPosition).thenReturn(Duration.zero);
+      when(
+        () => audio.followJam(
+          jam,
+          any(),
+          position: any(named: 'position'),
+          seek: any(named: 'seek'),
+          playing: any(named: 'playing'),
+          stillCurrent: any(named: 'stillCurrent'),
+        ),
+      ).thenAnswer((call) async {
+        if (call.namedArguments[#playing] == true && !resumed.isCompleted) {
+          resumed.complete();
+        }
+      });
+      final play = heldPlay = Completer<JamJson>();
+      jam.intent(JamAction.play);
+      expect(jam.transportFeedback, (
+        text: 'Starting Jam playback…',
+        pending: true,
+      ));
+      final command = await play.future.timeout(const Duration(seconds: 3));
+      final revision = (snapshot['revision'] as int) + 1;
+      snapshot['revision'] = revision;
+      snapshot['pending'] = {
+        ...(snapshot['active'] as JamJson),
+        'transitionId': jamId(),
+        'effectiveAtServerMs': DateTime.now().millisecondsSinceEpoch + 450,
+        'playing': true,
+      };
+      socket!.add(jsonEncode(snapshot));
+      socket!.add(
+        jsonEncode({
+          'type': 'command_ack',
+          'commandId': command['commandId'],
+          'accepted': true,
+          'revision': revision,
+        }),
+      );
+      for (var i = 0; i < 150 && jam.snapshot?.revision != revision; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.snapshot?.revision, revision);
+      expect(jam.playbackPending(JamAction.play), isTrue);
+      await resumed.future.timeout(const Duration(seconds: 3));
+      for (var i = 0; i < 150 && jam.playbackPending(JamAction.play); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.playbackPending(JamAction.play), isFalse);
+      expect(jam.transportFeedback, isNull);
       expect(await jam.leave(), isTrue);
       expect(jam.chat.messageCount, 0);
       expect(jam.chat.unread, isFalse);

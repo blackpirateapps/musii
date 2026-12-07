@@ -14,6 +14,19 @@ import '../domain/jam_protocol.dart';
 import 'jam_chat.dart';
 import 'jam_transport.dart';
 
+typedef JamPlaybackFeedback = ({String text, bool pending});
+
+class _PlaybackRequest {
+  _PlaybackRequest(this.action, this.text, this.startedAt);
+
+  final JamAction action;
+  final String text;
+  final int startedAt;
+  String? commandId;
+  int? confirmedRevision;
+  JamAnchor? anchor;
+}
+
 class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   JamController({
     required this.transport,
@@ -39,6 +52,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   final _commands = <String, ({JamJson payload, int time, int lastAttempt})>{};
   final _sheetCommands = <String, Completer<String?>>{};
   final _turnCommands = <String, Completer<String?>>{};
+  final _playbackRequests = <JamAction, _PlaybackRequest>{};
+  String? _catalogNotice;
+  Timer? _catalogNoticeTimer;
+  String? _transportNotice;
   String? _presentedTurn;
   Future<void>? _saveTurnPresentation;
   JamMembership? _membership;
@@ -142,6 +159,24 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   String? get message => _message;
   String? get playerMessage => _playerMessage;
   String? get guestDiagnostic => _guestDiagnostic;
+  bool playbackPending(JamAction action) =>
+      _playbackRequests.containsKey(action);
+  JamPlaybackFeedback? get catalogFeedback => _playbackFeedback(catalog: true);
+  JamPlaybackFeedback? get transportFeedback =>
+      _playbackFeedback(catalog: false);
+
+  bool _isCatalogAction(JamAction action) =>
+      action == JamAction.playTrack || action == JamAction.enqueue;
+
+  JamPlaybackFeedback? _playbackFeedback({required bool catalog}) {
+    final request = _playbackRequests.values
+        .where((request) => _isCatalogAction(request.action) == catalog)
+        .lastOrNull;
+    if (request != null) return (text: request.text, pending: true);
+    final notice = catalog ? _catalogNotice : _transportNotice;
+    return notice == null ? null : (text: notice, pending: false);
+  }
+
   String? get roomId => _membership?.roomId;
   int get _now => _elapsed.elapsedMilliseconds;
   int? get _serverNow => _clock.serverNow(_now);
@@ -264,6 +299,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
 
   Future<void> _enter(JamMembership membership, JamSnapshot? room) async {
     _session++;
+    _catalogNoticeTimer?.cancel();
+    _catalogNotice = _transportNotice = null;
     _membership = membership;
     _snapshot = room;
     _clock.reset(room?.clockEpoch);
@@ -331,6 +368,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _connection = JamConnection.reconnecting;
     chat.disconnect();
     _completeSheetCommands('RECONNECTING');
+    _failPlaybackRequests(
+      'The connection was lost before the Jam action could be confirmed.',
+    );
     _audio.updateJamControls();
     _changed();
     _reconnect?.cancel();
@@ -430,6 +470,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             _retryCommands();
           }
           _applyTimeline();
+          _settlePlaybackRequests();
           _changed();
         case 'clock_pong':
           final oldOffset = _clock.offset;
@@ -451,8 +492,20 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           }
           if (sheetCommand != null) {
             sheetCommand.complete(error);
-          } else if (_commands.remove(id) != null && error != null) {
-            _report(jamStatusMessage(error));
+          } else if (_commands.remove(id) != null) {
+            final request = _playbackRequests.values
+                .where((request) => request.commandId == id)
+                .firstOrNull;
+            if (request != null) {
+              if (error != null) {
+                _completePlaybackRequest(request, jamStatusMessage(error));
+              } else {
+                request.confirmedRevision =
+                    json['revision'] as int? ?? _snapshot?.revision;
+                _settlePlaybackRequests();
+              }
+            }
+            if (error != null) _report(jamStatusMessage(error));
           }
         case 'playback_diagnostic':
           final duration = json['deltaMs'] as int;
@@ -596,6 +649,82 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _turnCommands.clear();
   }
 
+  _PlaybackRequest? _beginPlaybackRequest(JamAction action) {
+    final text = switch (action) {
+      JamAction.playTrack => 'Selecting song in Jam…',
+      JamAction.enqueue => 'Adding song to Jam…',
+      JamAction.next => 'Skipping to next song…',
+      JamAction.play => 'Starting Jam playback…',
+      _ => null,
+    };
+    if (text == null) return null;
+    _playbackRequests.remove(action);
+    final request = _playbackRequests[action] = _PlaybackRequest(
+      action,
+      text,
+      _now,
+    );
+    if (_isCatalogAction(action)) {
+      _catalogNoticeTimer?.cancel();
+      _catalogNotice = null;
+    } else {
+      _transportNotice = null;
+    }
+    _changed();
+    return request;
+  }
+
+  void _completePlaybackRequest(_PlaybackRequest request, [String? message]) {
+    if (_playbackRequests[request.action] != request) return;
+    _playbackRequests.remove(request.action);
+    if (message != null) {
+      if (_isCatalogAction(request.action)) {
+        _catalogNotice = message;
+        _catalogNoticeTimer?.cancel();
+        _catalogNoticeTimer = Timer(const Duration(seconds: 8), () {
+          _catalogNotice = null;
+          _changed();
+        });
+      } else {
+        _transportNotice = message;
+      }
+    }
+    _changed();
+  }
+
+  void _failPlaybackRequests(String message) {
+    for (final request in _playbackRequests.values.toList()) {
+      _completePlaybackRequest(request, message);
+    }
+  }
+
+  void _settlePlaybackRequests() {
+    final room = _snapshot;
+    if (room == null) return;
+    for (final request in _playbackRequests.values.toList()) {
+      final revision = request.confirmedRevision;
+      if (revision == null || room.revision < revision) continue;
+      final anchor = request.anchor ??= request.action == JamAction.play
+          ? room.pending ?? room.active
+          : room.active;
+      if (request.action == JamAction.enqueue ||
+          anchor == null ||
+          (room.active?.id != anchor.id && room.pending?.id != anchor.id)) {
+        _completePlaybackRequest(request);
+        continue;
+      }
+      final now = _serverNow;
+      if (now != null &&
+          now >= anchor.effectiveAtMs &&
+          (_localStop ||
+              _applied == anchor.id ||
+              (_entry == anchor.entryId &&
+                  _audio.currentSnapshot.isLoadingTrack))) {
+        _completePlaybackRequest(request);
+      }
+    }
+  }
+
   Future<void> _submitIntent(
     JamAction action, {
     Duration? position,
@@ -616,6 +745,12 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
 
     final selectsTrack = action == JamAction.playTrack;
     if (selectsTrack || action == JamAction.next) _trackSelection++;
+    final request = _beginPlaybackRequest(action);
+    void reject(String message) {
+      if (request != null) _completePlaybackRequest(request, message);
+      _report(message);
+    }
+
     JamJson? payload;
     if (enqueue || selectsTrack) {
       payload = JamEntry.trackPayload(track);
@@ -633,25 +768,31 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             session != _session ||
             _leaving ||
             (selectsTrack && selection != _trackSelection)) {
+          if (request != null) _completePlaybackRequest(request);
           return;
         }
       }
       if (payload == null) {
-        _report('Choose a YouTube Music track with a known duration.');
+        reject('Choose a YouTube Music track with a known duration.');
         return;
       }
     }
     final room = _snapshot;
     if (room == null || _connection != JamConnection.connected) {
-      _report('Reconnecting to the Jam.');
+      reject('Reconnecting to the Jam.');
       return;
     }
-    if (!enqueue && !controlsPlayback) return;
+    if (!enqueue && !controlsPlayback) {
+      reject(jamStatusMessage('HOST_ONLY'));
+      return;
+    }
     if (_commands.length >= 32) {
       _report('Waiting for the room to confirm earlier commands.');
+      if (request != null) _completePlaybackRequest(request);
       return;
     }
     final id = jamId();
+    request?.commandId = id;
     final command = <String, dynamic>{
       'type': 'command',
       'commandId': id,
@@ -826,6 +967,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     chat.reset();
     _snapshot = null;
     _commands.clear();
+    _failPlaybackRequests(message);
     _completeSheetCommands('ROOM_ENDED');
     _completeTurnCommands();
     _presentedTurn = null;
@@ -954,7 +1096,6 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       if (changingEntry) {
         final entry = _snapshot?.entry(anchor.entryId);
         if (entry == null) return;
-        _entry = anchor.entryId;
         _failedEntry = null;
         _playerMessage = null;
         _ready = false;
@@ -991,7 +1132,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         final cached = _prefetch?.entryId == entry.id
             ? _prefetch?.result
             : null;
-        await _audio.prepareJamTrack(
+        _entry = anchor.entryId;
+        final loading = _audio.prepareJamTrack(
           this,
           entry.id,
           track,
@@ -999,6 +1141,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           stillCurrent: currentEntry,
           prefetched: cached,
         );
+        _settlePlaybackRequests();
+        await loading;
       }
       final current = desired();
       if (current == null || current.entryId != anchor.entryId || _localStop) {
@@ -1046,12 +1190,14 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       if (desired()?.id != current.id) return;
       _applied = current.id;
       _appliedPositionSync = current.positionSyncId;
+      _settlePlaybackRequests();
       _changed();
     } catch (_) {
       if (currentEntry()) {
         _failedEntry = anchor.entryId;
         _applied = anchor.id;
         _playerMessage = 'Local track unavailable. Use Next to skip it.';
+        _settlePlaybackRequests();
         _changed();
       }
     } finally {
@@ -1079,6 +1225,13 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
     _retryCommands();
     _applyTimeline();
+    _settlePlaybackRequests();
+    for (final request in _playbackRequests.values.toList()) {
+      if (_now - request.startedAt >= 8000) {
+        _commands.remove(request.commandId);
+        _completePlaybackRequest(request, jamStatusMessage('COMMAND_TIMEOUT'));
+      }
+    }
     final now = _serverNow;
     final anchor = now == null ? null : _snapshot?.anchorAt(now);
     if (_followingEntry == null &&
@@ -1121,6 +1274,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   @override
   void dispose() {
     _disposed = true;
+    _catalogNoticeTimer?.cancel();
     _cancelTimersAndSocket();
     _completeSheetCommands('ROOM_ENDED');
     _completeTurnCommands();

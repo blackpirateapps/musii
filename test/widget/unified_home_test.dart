@@ -539,6 +539,8 @@ void main() {
     when(() => jam.joined).thenAnswer((_) => joined);
     when(() => jam.connection).thenAnswer((_) => connection);
     when(() => jam.controlsPlayback).thenReturn(false);
+    when(() => jam.playbackPending(JamAction.play)).thenReturn(false);
+    when(() => jam.playbackPending(JamAction.next)).thenReturn(false);
     when(() => jam.locallySuspended).thenReturn(false);
     when(() => jam.seatFree).thenReturn(false);
     final chat = JamChat(send: (_) => true, recover: () {});

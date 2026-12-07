@@ -94,6 +94,7 @@ class _Room {
       _updates.value++;
     });
     when(() => jam.locallySuspended).thenReturn(false);
+    when(() => jam.playbackPending(any())).thenReturn(false);
     when(() => jam.controlsPlayback).thenAnswer((_) => host || guestControls);
     when(() => jam.roomCommand(any(), data: any(named: 'data')))
         .thenAnswer((call) async {

@@ -50,3 +50,29 @@ final jamControlsProvider =
       });
       return updates.stream.distinct();
     });
+
+typedef _PlaybackFeedback = ({
+  JamPlaybackFeedback? catalog,
+  JamPlaybackFeedback? transport,
+  bool nextPending,
+  bool playPending,
+});
+
+final jamPlaybackFeedbackProvider = StreamProvider<_PlaybackFeedback>((ref) {
+  final controller = ref.watch(jamControllerProvider);
+  if (controller == null) return const Stream.empty();
+  final updates = StreamController<_PlaybackFeedback>();
+  void refresh() => updates.add((
+    catalog: controller.catalogFeedback,
+    transport: controller.transportFeedback,
+    nextPending: controller.playbackPending(JamAction.next),
+    playPending: controller.playbackPending(JamAction.play),
+  ));
+  controller.addListener(refresh);
+  refresh();
+  ref.onDispose(() {
+    controller.removeListener(refresh);
+    unawaited(updates.close());
+  });
+  return updates.stream.distinct();
+});

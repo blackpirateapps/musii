@@ -104,6 +104,10 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     final emptyJam = inJam && track == null;
     final locallySuspended = jam?.suspended ?? false;
     final sharedControls = !inJam || jam!.transport;
+    final feedback = ref.watch(jamPlaybackFeedbackProvider).value;
+    final playPending = feedback?.playPending == true;
+    final nextPending = feedback?.nextPending == true;
+    final roomFeedback = feedback?.transport ?? feedback?.catalog;
     final isPlaying = ref.watch(
       playerStateProvider.select((s) => s.value?.isPlaying ?? false),
     );
@@ -119,6 +123,15 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     final loadErrorMessage = ref.watch(
       playerStateProvider.select((s) => s.value?.loadErrorMessage),
     );
+    final playbackMessage = roomFeedback?.pending == true
+        ? roomFeedback!.text
+        : isLoadingTrack
+        ? 'Loading audio…'
+        : roomFeedback?.text ??
+              (hasLoadError
+                  ? loadErrorMessage ??
+                        'Couldn’t start playback. Tap Play to retry.'
+                  : null);
     final shuffleMode = ref.watch(
       playerStateProvider.select((s) => s.value?.shuffleMode ?? false),
     );
@@ -522,7 +535,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
 
                                 const SizedBox(height: AppSpacing.md),
 
-                                if (isLoadingTrack || hasLoadError)
+                                if (playbackMessage != null)
                                   Padding(
                                     padding: const EdgeInsets.fromLTRB(
                                       AppSpacing.xl,
@@ -533,9 +546,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                     child: Semantics(
                                       liveRegion: true,
                                       child: Text(
-                                        isLoadingTrack
-                                            ? 'Loading audio…'
-                                            : loadErrorMessage ?? 'Couldn’t start playback. Tap Play to retry.',
+                                        playbackMessage,
                                         textAlign: TextAlign.center,
                                         style: const TextStyle(
                                           color: CupertinoColors.white,
@@ -636,12 +647,19 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                           ),
                                           child: Center(
                                             child: Semantics(
-                                              label: isLoadingTrack
+                                              label: playPending
+                                                  ? 'Starting Jam playback'
+                                                  : isLoadingTrack
                                                   ? 'Cancel loading'
                                                   : isPlaying
                                                   ? 'Pause'
                                                   : 'Play',
-                                              child: isLoadingTrack
+                                              child: playPending
+                                                  ? const CupertinoActivityIndicator(
+                                                      color:
+                                                          CupertinoColors.white,
+                                                    )
+                                                  : isLoadingTrack
                                                   ? const Icon(
                                                       CupertinoIcons.stop_fill,
                                                       size: 28,
@@ -671,19 +689,29 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Next
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: !sharedControls
+                                        onPressed:
+                                            !sharedControls || nextPending
                                             ? null
                                             : () => ref
                                                   .read(
                                                     playbackRepositoryProvider,
                                                   )
                                                   .skipToNext(),
-                                        child: const Icon(
-                                          CupertinoIcons.forward_end_fill,
-                                          semanticLabel: 'Next track',
-                                          size: 34,
-                                          color: CupertinoColors.white,
-                                        ),
+                                        child: nextPending
+                                            ? Semantics(
+                                                label: 'Skipping to next song',
+                                                child:
+                                                    const CupertinoActivityIndicator(
+                                                      color:
+                                                          CupertinoColors.white,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                CupertinoIcons.forward_end_fill,
+                                                semanticLabel: 'Next track',
+                                                size: 34,
+                                                color: CupertinoColors.white,
+                                              ),
                                       ),
 
                                       // Repeat
