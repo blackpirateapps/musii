@@ -1,5 +1,7 @@
 # Musii Jam audit
 
+[December 7 follow-up on artwork and playback latency](jam-playback-audit-2026-12-07.md)
+
 Audited main at `f64e99a983c04dc5eeb061b4016222d30493a2c8` on 2026-12-05. Coverage included both Android roles, the deployed Jam service at `jam.blackpiratex.com`, and local Worker and Chromium runs for stress and fault injection.
 
 ## Findings
