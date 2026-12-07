@@ -479,7 +479,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           if (_clock.offset != oldOffset && oldOffset == null) _resync = true;
           _applyTimeline();
         case 'command_ack':
-          final id = json['commandId'];
+          final id = json['commandId'] as String?;
+          if (id == null) break;
           final error = json['accepted'] == true
               ? null
               : (json['code'] as String?) ?? 'INTERNAL_ERROR';
@@ -490,22 +491,23 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             turnCommand.complete(error);
             break;
           }
+          final wasSubmitted = _commands.remove(id) != null;
+          final request = _playbackRequests.values
+              .where((request) => request.commandId == id)
+              .firstOrNull;
+          if (request != null) {
+            if (error != null) {
+              _completePlaybackRequest(request, jamStatusMessage(error));
+            } else {
+              request.confirmedRevision =
+                  json['revision'] as int? ?? _snapshot?.revision;
+              _settlePlaybackRequests();
+            }
+          }
           if (sheetCommand != null) {
             sheetCommand.complete(error);
-          } else if (_commands.remove(id) != null) {
-            final request = _playbackRequests.values
-                .where((request) => request.commandId == id)
-                .firstOrNull;
-            if (request != null) {
-              if (error != null) {
-                _completePlaybackRequest(request, jamStatusMessage(error));
-              } else {
-                request.confirmedRevision =
-                    json['revision'] as int? ?? _snapshot?.revision;
-                _settlePlaybackRequests();
-              }
-            }
-            if (error != null) _report(jamStatusMessage(error));
+          } else if (wasSubmitted && error != null) {
+            _report(jamStatusMessage(error));
           }
         case 'playback_diagnostic':
           final duration = json['deltaMs'] as int;
@@ -552,9 +554,15 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       return 'RECONNECTING';
     }
     if (!controlsPlayback) return 'HOST_ONLY';
-    if (_sheetCommands.isNotEmpty) return 'COMMAND_PENDING';
+    if (_sheetCommands.isNotEmpty || _duplicatePlay(action)) {
+      return 'COMMAND_PENDING';
+    }
     final id = jamId();
     final confirmation = _sheetCommands[id] = Completer<String?>();
+    final request = action == JamAction.play
+        ? _beginPlaybackRequest(action)
+        : null;
+    request?.commandId = id;
     if (_message != null) _report(null);
     _send({
       'type': 'command',
@@ -568,6 +576,12 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       const Duration(seconds: 8),
       onTimeout: () {
         _sheetCommands.remove(id);
+        if (request != null) {
+          _completePlaybackRequest(
+            request,
+            jamStatusMessage('COMMAND_TIMEOUT'),
+          );
+        }
         _disconnected(_attempt);
         return 'COMMAND_TIMEOUT';
       },
@@ -579,6 +593,16 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       command.complete(code);
     }
     _sheetCommands.clear();
+  }
+
+  bool _duplicatePlay(JamAction action) {
+    if (action != JamAction.play) return false;
+    if (playbackPending(action)) return true;
+    final room = _snapshot;
+    final pending = room?.pending;
+    return room?.playing == false &&
+        pending?.playing == true &&
+        (_serverNow ?? 0) < pending!.effectiveAtMs;
   }
 
   Future<String?> songTurnCommand(
@@ -734,6 +758,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       resumeLocally();
       return;
     }
+    if (_duplicatePlay(action)) return;
     if (_snapshot == null ||
         _connection != JamConnection.connected ||
         _leaving) {

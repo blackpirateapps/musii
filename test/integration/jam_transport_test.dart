@@ -553,7 +553,10 @@ void main() {
         }
       });
       final play = heldPlay = Completer<JamJson>();
+      final beforePlay = received.length;
       jam.intent(JamAction.play);
+      jam.intent(JamAction.play);
+      expect(await jam.roomCommand(JamAction.play), 'COMMAND_PENDING');
       expect(jam.transportFeedback, (
         text: 'Starting Jam playback…',
         pending: true,
@@ -581,12 +584,37 @@ void main() {
       }
       expect(jam.snapshot?.revision, revision);
       expect(jam.playbackPending(JamAction.play), isTrue);
+      jam.intent(JamAction.play);
       await resumed.future.timeout(const Duration(seconds: 3));
       for (var i = 0; i < 150 && jam.playbackPending(JamAction.play); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
       expect(jam.playbackPending(JamAction.play), isFalse);
       expect(jam.transportFeedback, isNull);
+      expect(received.skip(beforePlay).map((command) => command['action']), [
+        'play',
+      ]);
+
+      final rejectedPlay = heldPlay = Completer<JamJson>();
+      jam.intent(JamAction.play);
+      final rejected = await rejectedPlay.future.timeout(
+        const Duration(seconds: 3),
+      );
+      socket!.add(
+        jsonEncode({
+          'type': 'command_ack',
+          'commandId': rejected['commandId'],
+          'accepted': false,
+          'code': 'STALE_PLAYBACK',
+        }),
+      );
+      for (var i = 0; i < 150 && jam.playbackPending(JamAction.play); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.transportFeedback, (
+        text: 'Room playback changed. Try again.',
+        pending: false,
+      ));
       expect(await jam.leave(), isTrue);
       expect(jam.chat.messageCount, 0);
       expect(jam.chat.unread, isFalse);

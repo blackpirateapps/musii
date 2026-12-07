@@ -44,6 +44,11 @@ class MiniPlayer extends ConsumerWidget {
     final jam = ref.watch(jamControlsProvider).value;
     final controls = jam?.joined != true || jam!.transport;
     final locallySuspended = jam?.suspended ?? false;
+    final playPending = ref.watch(
+      jamPlaybackFeedbackProvider.select(
+        (value) => value.value?.playPending ?? false,
+      ),
+    );
 
     if (track == null) {
       return const SizedBox.shrink();
@@ -141,7 +146,8 @@ class MiniPlayer extends ConsumerWidget {
                         CupertinoButton(
                           padding: EdgeInsets.zero,
                           minimumSize: const Size.square(44),
-                          onPressed: !(controls || locallySuspended)
+                          onPressed:
+                              playPending || !(controls || locallySuspended)
                               ? null
                               : () {
                                   if (locallySuspended) {
@@ -159,9 +165,13 @@ class MiniPlayer extends ConsumerWidget {
                                   }
                                 },
                           child: Semantics(
-                            label: isPlaying ? 'Pause' : 'Play',
+                            label: playPending
+                                ? 'Starting Jam playback'
+                                : isPlaying
+                                ? 'Pause'
+                                : 'Play',
                             excludeSemantics: true,
-                            child: isBuffering
+                            child: isBuffering || playPending
                                 ? CupertinoActivityIndicator(
                                     radius: 8,
                                     color: isDark

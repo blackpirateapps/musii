@@ -612,8 +612,9 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
                                         onPressed:
-                                            !(sharedControls ||
-                                                locallySuspended)
+                                            playPending ||
+                                                !(sharedControls ||
+                                                    locallySuspended)
                                             ? null
                                             : () {
                                                 if (locallySuspended) {

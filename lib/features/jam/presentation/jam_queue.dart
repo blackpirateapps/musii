@@ -419,6 +419,7 @@ class _JamRoomState extends State<_JamRoom>
                 onPressed:
                     canControl &&
                         current != null &&
+                        !jam.playbackPending(JamAction.play) &&
                         room?.changingPlayState != true
                     ? () => _submit(playing ? JamAction.pause : JamAction.play)
                     : null,
