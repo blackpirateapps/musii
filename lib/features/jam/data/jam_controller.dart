@@ -568,8 +568,19 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   }
 
   @override
-  void intent(JamAction action, {Duration? position, Track? track}) =>
-      unawaited(_submitIntent(action, position: position, track: track));
+  void intent(JamAction action, {Duration? position, Track? track}) {
+    if (action == JamAction.clearUpNext) {
+      unawaited(_clearUpNext());
+      return;
+    }
+    unawaited(_submitIntent(action, position: position, track: track));
+  }
+
+  Future<void> _clearUpNext() async {
+    final session = _session;
+    final error = await roomCommand(JamAction.clearUpNext);
+    if (error != null && session == _session) _report(jamStatusMessage(error));
+  }
 
   @override
   Future<void> playCollection(List<Track> tracks) async {
@@ -700,6 +711,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       return 'RECONNECTING';
     }
     if (!controlsPlayback) return 'HOST_ONLY';
+    if (action == JamAction.clearUpNext && !room.supportsClearUpNext) {
+      return 'INVALID_COMMAND';
+    }
     if (_sheetCommands.isNotEmpty || _duplicatePlay(action)) {
       return 'COMMAND_PENDING';
     }

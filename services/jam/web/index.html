@@ -87,7 +87,8 @@
           <button id="turn-choose" hidden>Choose a song</button><button id="turn-pass" hidden>Pass my turn</button>
         </div>
         <p id="turn-confirmation" aria-live="polite" hidden></p>
-        <h3>Queue</h3><ol id="queue"></ol>
+        <div class="row queue-heading"><h3>Queue</h3><button id="clear-up-next" hidden>Clear Up Next</button></div>
+        <ol id="queue"></ol>
         <form id="enqueue-form">
           <label>Add a test track <select id="fixture"></select></label>
           <div class="row"><button id="enqueue">Add to queue</button><button id="play-track" type="button">Play now</button></div>

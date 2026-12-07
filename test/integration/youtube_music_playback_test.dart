@@ -599,6 +599,10 @@ void main() {
     await repository.playCollection(collection, startIndex: 0, shuffle: true);
     expect(delegate.collection, unorderedEquals(collection));
     delegate.actions.clear();
+    await repository.clearUpNext();
+    await repository.clearQueue();
+    expect(delegate.actions, [JamAction.clearUpNext, JamAction.clearUpNext]);
+    delegate.actions.clear();
     delegate.controlsPlayback = false;
     var firstCurrent = true;
     final old = handler.prepareJamTrack(

@@ -47,6 +47,7 @@ export type Snapshot = {
   inviteVersion?: number;
   canGoPrevious?: boolean;
   collectionPlayback?: boolean;
+  clearUpNext?: boolean;
   chat?: boolean;
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
@@ -66,7 +67,7 @@ export const isTurnAction = (action: unknown): action is TurnAction =>
   action === 'giveTurn' || action === 'endTurn' || action === 'passTurn' || action === 'pickTurn';
 export type CollectionData = { tracks: Track[] };
 export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
-  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | TurnAction;
+  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | TurnAction;
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
   data?: Track | CollectionData | { positionMs: number } | { entryId: string } | QueueMove | TurnData;
@@ -172,6 +173,7 @@ export function command(value: Record<string, unknown>): Command {
     return { type: 'command', commandId, action, data: parsed };
   }
   if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
+  if (action === 'clearUpNext') return { type: 'command', commandId, action };
   if (action === 'playCollection' || action === 'enqueueCollection') {
     const { tracks } = object(value.data);
     const limit = maxQueueEntries + Number(action === 'playCollection');

@@ -444,7 +444,25 @@ class _JamRoomState extends State<_JamRoom>
           const SizedBox(height: AppSpacing.sm),
           const ColoredBox(color: _queueDivider, child: SizedBox(height: 1)),
           const SizedBox(height: AppSpacing.xs),
-          const _QueueHeading('Up next'),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const _QueueHeading('Up next'),
+              if (widget.editable &&
+                  room?.supportsClearUpNext == true &&
+                  room!.queue.isNotEmpty)
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  onPressed: _pending
+                      ? null
+                      : () => _submit(JamAction.clearUpNext),
+                  child: const Text('Clear Up Next'),
+                ),
+            ],
+          ),
         ],
       ),
     );

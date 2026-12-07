@@ -286,6 +286,12 @@ test('queue occurrence edits and Previous converge across simulated clients', as
   await expectOrder([third]);
   await page.getByLabel('Let guests control playback').uncheck();
   await expect(edit(guestRows.first(), 'Play queued song')).toBeDisabled();
+  await expect(action(guest, 'Clear Up Next')).toBeHidden();
+  await action(page, 'Clear Up Next').click();
+  await expectOrder([]);
+  await expect(action(page, 'Clear Up Next')).toBeDisabled();
+  await expect(page.locator('#track')).toContainText('Invincible');
+  await expect(guest.locator('#track')).toContainText('Invincible');
 });
 
 test('room chat works on a phone-width guest and replays after a real socket drop', async ({ browser, page }, testInfo) => {

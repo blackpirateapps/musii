@@ -75,7 +75,7 @@ const chat = new WebRoomChat((frame) => {
 const seatFree = () => !!snapshot && snapshot.members.length < maxMembers;
 const canControl = () => ownMember()?.role === 'host' || snapshot?.guestControls === true;
 const isQueueEdit = (action: Action) =>
-  action === 'playNext' || action === 'removeEntry' || action === 'moveEntry';
+  action === 'playNext' || action === 'removeEntry' || action === 'moveEntry' || action === 'clearUpNext';
 const isNewRoomAction = (action: Action) =>
   isQueueEdit(action) || action === 'playNow' || action === 'previous';
 const roomActionPending = () =>
@@ -480,6 +480,7 @@ function appPlayerStop() {
 
 function sendCommand(action: Action, data?: Command['data']) {
   if (!snapshot || !connected() || (action !== 'enqueue' && !canControl())) return;
+  if (action === 'clearUpNext' && !snapshot.clearUpNext) return;
   if (isNewRoomAction(action) && (snapshot.canGoPrevious === undefined || roomActionPending())) return;
   const command: Command = {
     type: 'command', commandId: crypto.randomUUID(), action, data,
@@ -568,6 +569,9 @@ function render() {
   }) ?? []));
   const entries = snapshot?.queue ?? [];
   const editable = online && canControl() && !roomActionPending();
+  const clearUpNext = element<HTMLButtonElement>('clear-up-next');
+  clearUpNext.hidden = snapshot?.clearUpNext !== true || !canControl();
+  clearUpNext.disabled = !editable || entries.length === 0;
   element('queue').replaceChildren(...entries.map((entry, index) => {
     const item = document.createElement('li');
     item.dataset.entryId = entry.entryId;
@@ -740,6 +744,7 @@ element<HTMLInputElement>('guest-controls').onchange = (event) => {
   void updateRoom('settings', { guestControls: (event.target as HTMLInputElement).checked });
 };
 for (const action of ['play', 'pause', 'next', 'previous'] as const) element(action).onclick = () => sendCommand(action);
+element('clear-up-next').onclick = () => sendCommand('clearUpNext');
 seekBar.onpointerdown = () => { scrubbedEntry = playbackAnchor()?.entryId; };
 seekBar.oninput = () => renderSeekbar(true);
 seekBar.onchange = () => {

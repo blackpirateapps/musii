@@ -66,6 +66,7 @@ class _Room {
         'queue': queue,
         'currentTrack': current,
         'canGoPrevious': canGoPrevious,
+        'clearUpNext': supportsClearUpNext,
         'guestControls': guestControls,
         if (supportsSongTurn) 'songTurn': songTurn,
         'active': current == null
@@ -105,6 +106,9 @@ class _Room {
           if (call.positionalArguments.first == JamAction.removeEntry) {
             queue.removeWhere((entry) => entry['entryId'] == data!['entryId']);
             changed();
+          } else if (call.positionalArguments.first == JamAction.clearUpNext) {
+            queue.clear();
+            changed();
           }
           return null;
         });
@@ -130,6 +134,7 @@ class _Room {
   bool host = true;
   bool canGoPrevious = false;
   bool supportsSongTurn = false;
+  bool supportsClearUpNext = false;
   JamJson? songTurn;
   final presentedTurns = <String>{};
   JamJson? current;
@@ -282,6 +287,29 @@ void main() {
     await tester.tap(sheetPlay);
     await tester.pumpAndSettle();
     verify(() => room.jam.roomCommand(JamAction.play)).called(1);
+  });
+
+  testWidgets('Clear Up Next removes the waiting songs for a queue editor', (
+    tester,
+  ) async {
+    final room = _Room()
+      ..addTracks()
+      ..supportsClearUpNext = true
+      ..host = false;
+    await _openJam(tester, room);
+    final clear = find.widgetWithText(CupertinoButton, 'Clear Up Next');
+    expect(clear, findsNothing);
+    room.guestControls = true;
+    room.changed();
+    await tester.pumpAndSettle();
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    verify(() => room.jam.roomCommand(JamAction.clearUpNext)).called(1);
+    expect(find.text('Current song'), findsOneWidget);
+    expect(find.text('First song'), findsNothing);
+    expect(find.text('Second song'), findsNothing);
+    expect(find.text('Third song'), findsNothing);
+    expect(clear, findsNothing);
   });
 
   testWidgets(

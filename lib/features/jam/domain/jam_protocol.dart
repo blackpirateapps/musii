@@ -97,6 +97,7 @@ enum JamAction {
   playNext,
   removeEntry,
   moveEntry,
+  clearUpNext,
   giveTurn,
   endTurn,
   passTurn,
@@ -113,7 +114,8 @@ enum JamAction {
       this != enqueueCollection &&
       this != playNext &&
       this != removeEntry &&
-      this != moveEntry;
+      this != moveEntry &&
+      this != clearUpNext;
 }
 
 enum JamConnection { connecting, connected, reconnecting, offline }
@@ -282,6 +284,7 @@ class JamSnapshot {
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       canGoPrevious = data['canGoPrevious'] as bool?,
       supportsCollectionPlayback = data['collectionPlayback'] == true,
+      supportsClearUpNext = data['clearUpNext'] == true,
       supportsChat = data['chat'] == true,
       supportsSongTurn = data.containsKey('songTurn'),
       songTurnRevision = (data['songTurnRevision'] as int?) ?? 0,
@@ -311,6 +314,7 @@ class JamSnapshot {
   final int inviteVersion;
   final bool? canGoPrevious;
   final bool supportsCollectionPlayback;
+  final bool supportsClearUpNext;
   final bool supportsChat;
   final bool supportsSongTurn;
   final int songTurnRevision;

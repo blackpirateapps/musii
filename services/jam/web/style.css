@@ -58,7 +58,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #chat-new, #chat-send-status { margin-top: .5rem; }
 
 .participant-heading { justify-content: space-between; }
-.participant-heading h3, #turn-dialog h2 { margin: 0; }
+.participant-heading h3, .queue-heading h3, #turn-dialog h2 { margin: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .member-avatar { position: relative; display: grid; flex: 0 0 2rem; place-items: center; height: 2rem; border-radius: 50%; background: #60374d; }
 .turn-badge { position: absolute; top: -.35rem; right: -.3rem; padding: .05rem .16rem; border-radius: 50%; background: #b82c5c; font-size: .68rem; }

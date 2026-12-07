@@ -1373,7 +1373,10 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void clearUpNext() {
-    if (_jam != null) return;
+    if (_jam case final jam?) {
+      jam.intent(JamAction.clearUpNext);
+      return;
+    }
     if (_currentQueue.isEmpty || _currentIndex >= _currentQueue.length - 1) {
       return;
     }
@@ -1396,7 +1399,10 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void clearQueue() {
-    if (_jam != null) return;
+    if (_jam != null) {
+      clearUpNext();
+      return;
+    }
     stop();
     _currentQueue.clear();
     _unshuffledQueue.clear();

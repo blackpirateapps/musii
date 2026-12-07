@@ -504,3 +504,31 @@ test('editing the head retargets a scheduled natural transition and records the 
   assert.deepEqual(room.history, [first]);
   assert.deepEqual(room.queue, [second]);
 });
+
+test('Clear Up Next preserves active playback and cancels the queued transition', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  room.queue = [second, { ...second, entryId: 'duplicate' }];
+  advance(room, time + 4000);
+  assert.equal(room.pending?.entryId, second.entryId);
+  const active = room.active;
+  const clear = command(room, 'clearUpNext', 'clear');
+  assert.equal(commandOutcome(room, guest, clear, time + 4001).code, 'HOST_ONLY');
+  assert.equal(room.queue.length, 2);
+
+  const cleared = commandOutcome(room, host, clear, time + 4002);
+  assert.equal(cleared.accepted, true);
+  assert.deepEqual(room.queue, []);
+  assert.equal(room.active, active);
+  assert.equal(room.currentTrack, first);
+  assert.equal(room.pending?.entryId, first.entryId);
+  assert.equal(room.pending?.playing, false);
+
+  commandOutcome(room, guest, command(room, 'enqueue', 'new-song', fixtures[2]), time + 4003);
+  assert.equal(commandOutcome(room, host, clear, time + 4004), cleared);
+  assert.equal(room.queue.length, 1);
+  room.guestControls = true;
+  assert.equal(commandOutcome(room, guest, command(room, 'clearUpNext', 'shared-clear'), time + 4005).accepted, true);
+  assert.deepEqual(room.queue, []);
+  assert.equal(room.active, active);
+});

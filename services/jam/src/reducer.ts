@@ -61,6 +61,7 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false): 
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
     canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
     collectionPlayback: true,
+    clearUpNext: true,
     chat: true,
     ...(supportsTurns ? {
       songTurn: room.guestControls ? room.songTurn ?? null : null, songTurnRevision: room.songTurnRevision ?? 0,
@@ -263,10 +264,17 @@ function previousBlocked(room: Room): string | undefined {
 }
 
 function editQueue(room: Room, cmd: Command): string | undefined {
+  const head = room.queue[0];
+  if (cmd.action === 'clearUpNext') {
+    if (head) {
+      room.queue = [];
+      queueChanged(room, head);
+    }
+    return;
+  }
   const { entryId } = cmd.data as { entryId: string };
   const index = room.queue.findIndex((entry) => entry.entryId === entryId);
   if (index === -1) return 'STALE_QUEUE';
-  const head = room.queue[0];
   switch (cmd.action) {
     case 'removeEntry':
       room.queue.splice(index, 1);
@@ -392,7 +400,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     queueChanged(room, head);
   } else {
     if (sender.role !== 'host' && !room.guestControls) return 'HOST_ONLY';
-    if (cmd.action === 'playNext' || cmd.action === 'removeEntry' || cmd.action === 'moveEntry') {
+    if (cmd.action === 'playNext' || cmd.action === 'removeEntry' || cmd.action === 'moveEntry' || cmd.action === 'clearUpNext') {
       const error = editQueue(room, cmd);
       if (!error) room.activityAt = now;
       return error;
