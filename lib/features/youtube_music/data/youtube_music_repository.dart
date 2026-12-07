@@ -173,6 +173,19 @@ class YouTubeMusicRepository {
   Future<int> resolveTrackDurationMs(String videoId) async =>
       (await _client.getTrack(videoId)).durationMs;
 
+  Future<({String? artworkPath, String? artworkUrl, String? albumName})?>
+  savedTrackArtwork(String trackId) async {
+    final row = await (_database.select(
+      _database.tracks,
+    )..where((track) => track.id.equals(trackId))).getSingleOrNull();
+    if (row == null) return null;
+    return (
+      artworkPath: row.artworkPath,
+      artworkUrl: row.artworkUrl,
+      albumName: row.albumName,
+    );
+  }
+
   Future<void> saveTracks(
     List<Track> tracks, {
     bool preserveExisting = false,

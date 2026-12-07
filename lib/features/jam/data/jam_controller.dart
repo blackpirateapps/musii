@@ -79,6 +79,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   String? _playerMessage;
   String? _guestDiagnostic;
   String? _reportedDurationEntry;
+  Track? _soloTrack;
   ({String entryId, Future<YouTubeAudioStream?> result})? _prefetch;
   JamConnection _connection = JamConnection.offline;
 
@@ -269,6 +270,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _connection = JamConnection.connecting;
     chat.start(membership.memberId);
     try {
+      _soloTrack = _audio.currentSnapshot.currentTrack;
       await _audio.beginJam(this);
     } catch (_) {
       _playerMessage = 'The local audio player could not start.';
@@ -830,6 +832,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _inviteUrl = null;
     _inviteVersion = 0;
     _prefetch = null;
+    _soloTrack = null;
     _localStop = false;
     _entry = _applied = _appliedPositionSync = _failedEntry = null;
     _ready = _resync = false;
@@ -956,13 +959,35 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         _playerMessage = null;
         _ready = false;
         _bufferStarted = null;
-        final track = entry.toTrack();
+        var track = entry.toTrack();
+        final solo = _soloTrack?.youtubeVideoId == entry.videoId
+            ? _soloTrack
+            : null;
+        ({String? artworkPath, String? artworkUrl, String? albumName})? saved;
+        try {
+          saved = await _catalog.savedTrackArtwork(track.id);
+        } catch (_) {
+          _log('Local artwork could not be read');
+        }
+        if (!currentEntry()) return;
+        track = track.copyWith(
+          albumName: saved?.albumName ?? solo?.albumName,
+          artworkPath:
+              _existingArtwork(saved?.artworkPath) ??
+              _existingArtwork(solo?.artworkPath),
+          artworkUrl:
+              _httpsArtwork(saved?.artworkUrl) ??
+              _httpsArtwork(solo?.artworkUrl),
+        );
         try {
           await _catalog.saveTracks([track], preserveExisting: true);
         } catch (_) {
           _log('Local track history could not be prepared');
         }
         if (!currentEntry()) return;
+        track = track.copyWith(
+          artworkUrl: track.artworkUrl ?? entry.thumbnailUrl,
+        );
         final cached = _prefetch?.entryId == entry.id
             ? _prefetch?.result
             : null;
@@ -1036,6 +1061,14 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         if (latest != null && latest.id != anchor.id) _applyTimeline();
       }
     }
+  }
+
+  static String? _existingArtwork(String? path) =>
+      path != null && path.isNotEmpty && File(path).existsSync() ? path : null;
+
+  static String? _httpsArtwork(String? url) {
+    final uri = Uri.tryParse(url ?? '');
+    return uri?.scheme == 'https' && uri!.host.isNotEmpty ? url : null;
   }
 
   void _tick() {

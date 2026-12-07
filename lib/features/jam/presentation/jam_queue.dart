@@ -718,7 +718,7 @@ class _JamTrackDetails extends StatelessWidget {
       children: [
         ExcludeSemantics(
           child: AlbumArtwork(
-            artworkUrl: 'https://i.ytimg.com/vi/${entry.videoId}/mqdefault.jpg',
+            artworkUrl: entry.thumbnailUrl,
             title: entry.title,
             artist: entry.artist,
             size: current ? 50 : 46,

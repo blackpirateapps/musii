@@ -158,6 +158,8 @@ class JamEntry {
   final JamCredit? pickedBy;
   final bool automatic;
 
+  String get thumbnailUrl => 'https://i.ytimg.com/vi/$videoId/mqdefault.jpg';
+
   static JamCredit? _credit(Object? value) => value is JamJson
       ? (
           memberId: value['memberId'] as String,

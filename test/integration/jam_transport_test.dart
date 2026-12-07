@@ -455,6 +455,80 @@ void main() {
         received.where((message) => message['action'] == 'moveEntry'),
         hasLength(1),
       );
+
+      final artwork = File('${Directory.systemTemp.path}/${jamId()}.jpg');
+      await artwork.create();
+      addTearDown(artwork.delete);
+      when(() => catalog.savedTrackArtwork(selection.id)).thenAnswer(
+        (_) async => (
+          artworkPath: artwork.path,
+          artworkUrl: null,
+          albumName: 'Hunting High and Low',
+        ),
+      );
+      when(() => catalog.saveTracks(any(), preserveExisting: true))
+          .thenAnswer((_) async {});
+      registerFallbackValue(selection);
+      registerFallbackValue(Duration.zero);
+      registerFallbackValue(() => true);
+      final prepared = <Track>[];
+      when(
+        () => audio.prepareJamTrack(
+          jam,
+          any(),
+          any(),
+          position: any(named: 'position'),
+          stillCurrent: any(named: 'stillCurrent'),
+        ),
+      ).thenAnswer((call) async {
+        prepared.add(call.positionalArguments[2] as Track);
+      });
+      when(() => audio.jamLoaded).thenReturn(false);
+
+      final entry = (snapshot['queue'] as List).single as JamJson;
+      snapshot['queue'] = [];
+      for (final hasLocalArtwork in [true, false]) {
+        final videoId = hasLocalArtwork
+            ? selection.youtubeVideoId!
+            : 'abcdefghijk';
+        if (!hasLocalArtwork) {
+          when(() => catalog.savedTrackArtwork('youtube_$videoId'))
+              .thenAnswer((_) async => null);
+        }
+        final entryId = jamId();
+        snapshot['revision'] = (snapshot['revision'] as int) + 1;
+        snapshot['currentTrack'] = {
+          ...entry,
+          'entryId': entryId,
+          'videoId': videoId,
+        };
+        snapshot['active'] = {
+          'transitionId': jamId(),
+          'entryId': entryId,
+          'videoId': videoId,
+          'positionMs': 0,
+          'effectiveAtServerMs': DateTime.now().millisecondsSinceEpoch,
+          'playing': false,
+          'durationMs': 228000,
+        };
+        socket!.add(jsonEncode(snapshot));
+        final expectedCount = hasLocalArtwork ? 1 : 2;
+        for (var i = 0; i < 150 && prepared.length < expectedCount; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        expect(prepared, hasLength(expectedCount));
+        expect(
+          prepared.last.artworkPath,
+          hasLocalArtwork ? artwork.path : null,
+        );
+        expect(
+          prepared.last.artworkUrl,
+          'https://i.ytimg.com/vi/$videoId/mqdefault.jpg',
+        );
+        if (hasLocalArtwork) {
+          expect(prepared.last.albumName, 'Hunting High and Low');
+        }
+      }
       expect(await jam.leave(), isTrue);
       expect(jam.chat.messageCount, 0);
       expect(jam.chat.unread, isFalse);
