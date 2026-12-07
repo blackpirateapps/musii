@@ -56,6 +56,8 @@ typedef _PlaybackFeedback = ({
   JamPlaybackFeedback? transport,
   bool nextPending,
   bool playPending,
+  bool canPlay,
+  bool canAdvance,
 });
 
 final jamPlaybackFeedbackProvider = StreamProvider<_PlaybackFeedback>((ref) {
@@ -67,6 +69,8 @@ final jamPlaybackFeedbackProvider = StreamProvider<_PlaybackFeedback>((ref) {
     transport: controller.transportFeedback,
     nextPending: controller.playbackPending(JamAction.next),
     playPending: controller.playbackPending(JamAction.play),
+    canPlay: controller.snapshot?.canPlay == true,
+    canAdvance: controller.snapshot?.canAdvance == true,
   ));
   controller.addListener(refresh);
   refresh();

@@ -317,10 +317,13 @@ class JamSnapshot {
   bool get supportsQueueEdits => canGoPrevious != null;
   bool get playing => active?.playing ?? false;
   bool get changingPlayState =>
-      pending?.entryId == current?.id &&
       pending != null &&
       pending!.positionMs < pending!.durationMs &&
+      (pending!.entryId == current?.id || pending!.playing) &&
       pending!.playing != playing;
+  bool get canPlay =>
+      queue.isNotEmpty ||
+      (active != null && active!.positionMs < active!.durationMs);
   bool get canAdvance =>
       queue.isNotEmpty ||
       (active != null &&

@@ -120,6 +120,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     final hasLoadError = ref.watch(
       playerStateProvider.select((s) => s.value?.hasLoadError ?? false),
     );
+    final canTogglePlayback =
+        locallySuspended ||
+        (sharedControls &&
+            (!inJam ||
+                isPlaying ||
+                isLoadingTrack ||
+                feedback?.canPlay == true));
     final loadErrorMessage = ref.watch(
       playerStateProvider.select((s) => s.value?.loadErrorMessage),
     );
@@ -612,9 +619,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
                                         onPressed:
-                                            playPending ||
-                                                !(sharedControls ||
-                                                    locallySuspended)
+                                            playPending || !canTogglePlayback
                                             ? null
                                             : () {
                                                 if (locallySuspended) {
@@ -630,7 +635,8 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                                         playbackRepositoryProvider,
                                                       )
                                                       .pause();
-                                                } else if (track != null) {
+                                                } else if (inJam ||
+                                                    track != null) {
                                                   ref
                                                       .read(
                                                         playbackRepositoryProvider,
@@ -691,7 +697,11 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
                                         onPressed:
-                                            !sharedControls || nextPending
+                                            !sharedControls ||
+                                                nextPending ||
+                                                (inJam &&
+                                                    feedback?.canAdvance !=
+                                                        true)
                                             ? null
                                             : () => ref
                                                   .read(

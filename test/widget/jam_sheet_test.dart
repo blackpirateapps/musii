@@ -14,10 +14,13 @@ import 'package:musii/features/jam/presentation/jam_providers.dart';
 import 'package:musii/features/jam/presentation/jam_sheet.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
 
 class _Jam extends Mock implements JamController {}
+
+class _Playback extends Mock implements PlaybackRepository {}
 
 class _NoInlineLyrics extends InlineLyricsNotifier {
   @override
@@ -196,6 +199,7 @@ Future<void> _openJam(
   _Room room, {
   Size size = const Size(393, 852),
   double textScale = 1,
+  PlaybackRepository? playback,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -207,6 +211,8 @@ Future<void> _openJam(
     ProviderScope(
       overrides: [
         jamControllerProvider.overrideWithValue(room.jam),
+        if (playback != null)
+          playbackRepositoryProvider.overrideWithValue(playback),
         playerStateProvider.overrideWith(
           (_) => Stream.value(const PlayerStateSnapshot()),
         ),
@@ -246,6 +252,36 @@ void main() {
     registerFallbackValue(
       JamEntry.fromJson(_song('fallback', 'Fallback')).toTrack(),
     );
+  });
+
+  testWidgets('Play starts the queue from an empty local player', (
+    tester,
+  ) async {
+    final room = _Room();
+    final playback = _Playback();
+    when(() => playback.resume()).thenAnswer((_) async {});
+    await _openJam(tester, room, playback: playback);
+    final play = find.bySemanticsLabel('Play');
+    expect(_button(tester, play).onPressed, isNull);
+    await tester.tap(find.bySemanticsLabel('Done'));
+    await tester.pumpAndSettle();
+    expect(_button(tester, play).onPressed, isNull);
+
+    room.queue.add(_song('first', 'Queued song'));
+    room.changed();
+    await tester.pumpAndSettle();
+    expect(_button(tester, play).onPressed, isNotNull);
+    await tester.tap(play);
+    await tester.pumpAndSettle();
+    verify(() => playback.resume()).called(1);
+
+    await tester.tap(find.text('Jam'));
+    await tester.pumpAndSettle();
+    final sheetPlay = play.hitTestable();
+    expect(_button(tester, sheetPlay).onPressed, isNotNull);
+    await tester.tap(sheetPlay);
+    await tester.pumpAndSettle();
+    verify(() => room.jam.roomCommand(JamAction.play)).called(1);
   });
 
   testWidgets(
