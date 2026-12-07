@@ -139,6 +139,7 @@ void main() {
       final chatCursors = <Object?>[];
       final closingSockets = <WebSocket>{};
       Completer<JamJson>? heldPlay;
+      var holdSelections = false;
 
       Future<void> disconnect(WebSocket connection) async {
         closingSockets.add(connection);
@@ -273,6 +274,8 @@ void main() {
                   if (!moveReceived.isCompleted) moveReceived.complete();
                 } else if (data['action'] == 'play' && heldPlay != null) {
                   heldPlay.complete(data);
+                } else if (data['action'] == 'playTrack' && holdSelections) {
+                  // Release an in-flight slot only after checking the waiting selection.
                 } else {
                   connection.add(
                     jsonEncode({
@@ -615,6 +618,40 @@ void main() {
         text: 'Room playback changed. Try again.',
         pending: false,
       ));
+
+      holdSelections = true;
+      final beforeBurst = received.length;
+      for (var i = 1; i <= 40; i++) {
+        jam.intent(
+          JamAction.playTrack,
+          track: selection.copyWith(
+            youtubeVideoId: 'burst${i.toString().padLeft(6, '0')}',
+            title: 'Song $i',
+            durationMs: 228000,
+          ),
+        );
+      }
+      expect(jam.catalogFeedback, (
+        text: 'Waiting for the Jam to confirm earlier selections…',
+        pending: true,
+      ));
+      for (var i = 0; i < 150 && received.length < beforeBurst + 32; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(received.length, beforeBurst + 32);
+      expect(received.last['data']['title'], 'Song 32');
+      socket!.add(
+        jsonEncode({
+          'type': 'command_ack',
+          'commandId': received[beforeBurst]['commandId'],
+          'accepted': true,
+        }),
+      );
+      for (var i = 0; i < 150 && received.length < beforeBurst + 33; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(received.length, beforeBurst + 33);
+      expect(received.last['data']['title'], 'Song 40');
       expect(await jam.leave(), isTrue);
       expect(jam.chat.messageCount, 0);
       expect(jam.chat.unread, isFalse);

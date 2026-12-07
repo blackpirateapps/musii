@@ -107,7 +107,9 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     final feedback = ref.watch(jamPlaybackFeedbackProvider).value;
     final playPending = feedback?.playPending == true;
     final nextPending = feedback?.nextPending == true;
-    final roomFeedback = feedback?.transport ?? feedback?.catalog;
+    final roomFeedback = feedback?.transport?.pending == true
+        ? feedback!.transport
+        : feedback?.catalog ?? feedback?.transport;
     final isPlaying = ref.watch(
       playerStateProvider.select((s) => s.value?.isPlaying ?? false),
     );
