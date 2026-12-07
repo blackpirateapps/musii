@@ -60,6 +60,36 @@ Tested main at `4c67d4384887c6142dfa1550e20440f806768172` on 2026-12-07. The Flu
 
 [Controller in-flight limit](../lib/features/jam/data/jam_controller.dart#L648) · [Worker track-change publication](../services/jam/src/reducer.ts#L215)
 
+### JAM-16 · Medium · Collection Play and Shuffle drop the rest of the collection in Jam
+
+**Reproduce.** Join a Jam and open a YouTube Music album, artist, or playlist with several loaded songs. Use the page-level Play or Shuffle control where available. Check the current track and Up Next in the Jam sheet.
+
+**Observed.** A Dart VM probe clicked Play and Shuffle on album and artist detail and Play on public playlist detail, using two loaded tracks per page. Each host action sent one `playTrack` command and left the pre-existing room queue intact. Play selected the first track. Shuffle chose one starting track locally and sent no shuffled sequence. With playback permission disabled, a guest's collection Play request sent one `enqueue` command for the first track.
+
+**Code path.** The album, artist, and playlist supply a list to the playback repository. The Jam branch returns after forwarding a single track. The public YouTube playlist detail offers Play, while album and artist detail offer both controls.
+
+**Expected.** A collection-level action should play or queue the eligible songs loaded for that collection in the chosen order, within the room's queue limits. Collection-level Shuffle should affect the queued sequence as well as the starting song. The action should make any omitted songs visible.
+
+[Album playback](../lib/features/library/presentation/widgets/album_detail_view.dart#L59) · [Artist playback](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart#L380) · [Playlist playback](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart#L576) · [Jam playback branch](../lib/features/playback/data/repositories/playback_repository_impl.dart#L592)
+
+### JAM-17 · Low · A populated Jam has no Clear Up Next action
+
+**Reproduce.** While hosting, open the Jam sheet with a current track and several songs in Up Next. Check the queue header and the individual row menus.
+
+**Observed.** The host's Jam sheet showed two queued songs with no **Clear Queue** or **Clear Up Next** control. Calling either solo clear method while joined sent zero room commands and left both entries in place. The room offers **Remove from queue** per entry, and the Jam protocol only supports individual removal.
+
+**Expected.** A member with queue-edit permission should be able to clear the upcoming shared entries in one action and keep the current song playing.
+
+[Jam row removal](../lib/features/jam/presentation/jam_queue.dart#L218) · [Jam action list](../lib/features/jam/domain/jam_protocol.dart#L85) · [Solo clear methods](../lib/features/playback/data/repositories/playback_repository_impl.dart#L1375)
+
+### Search and Add to Jam behavior
+
+Tapping a YouTube song result starts that selected song for a member with playback permission. The Dart VM probe tapped the second of two results and observed one `playTrack` command, with the pre-existing Up Next entry intact. A guest without playback permission goes through the same single-track branch and queues the selected song. Search passes the results list to the local playback repository, and only the selected song reaches the Jam command.
+
+**Add to Jam** in a song's overflow menu appends one occurrence of that song for either role. In the probe, choosing it for the first result appended that one song and left the second result playing. The action uses `playLast` with one track. The large Play and Shuffle controls are the collection-level actions.
+
+[YouTube search song rows](../lib/features/search/presentation/widgets/search_sections.dart#L115) · [Track playback callback](../lib/features/youtube_music/presentation/youtube_music_catalog_widgets.dart#L57) · [Add to Jam menu action](../lib/features/library/presentation/widgets/track_overflow_sheet.dart#L317) · [Single-track enqueue](../lib/features/playback/data/repositories/playback_repository_impl.dart#L1235)
+
 ## Selection latency
 
 Single-machine probe, with 350 ms of simulated audio load per client. The relay applied the stated delay to outgoing command frames and incoming snapshot and acknowledgement frames. Clock probes used the undelayed loopback path. Each row is one selection, with times measured from submission. The first row starts an empty room. Subsequent rows switch tracks.
@@ -81,6 +111,7 @@ The host's local loading feedback began with the confirmed track. The guest's la
 | --- | --- |
 | Flutter 3.47.2 and Dart 3.13.2 | Static analysis reported zero issues. All 422 existing Flutter tests passed. |
 | Dart VM with two Flutter clients and a local Worker | All five audit probes reproduced their expected observations. With an injected socket close, the host's Next control disabled while reconnecting. A guest with shared controls changed tracks during the interruption. The host reconnected in 1,065 ms and played the guest's selection by 1,876 ms, measured from the guest's submission. A guest without shared controls could enqueue and could not seek. |
+| Collection follow-up on `971e06f` | The Dart VM probe passed with fixture catalog data and the real local Worker. It exercised album, artist and playlist controls, a search-result row, the Add to Jam menu, a guest without playback permission, and the host's queue clear paths. Static analysis and all 422 tracked Flutter tests passed again. |
 | Node 22.23.1 and local Worker | Type checks and all 31 tests passed. Coverage included permissions, seat limits, stale queue edits, rapid track changes, reconnect and ticket replacement, persistence, chat replay and Song Turn. |
 | Headless Chromium | All seven Playwright tests passed. |
 | Headed Chromium on the Linux desktop | All seven Playwright tests passed with a 60-second test budget. Covered two-client transport and buffering, queue occurrence edits, reconnect, chat replay, Song Turn, and simulated YouTube errors. |
