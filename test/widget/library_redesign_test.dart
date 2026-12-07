@@ -24,6 +24,7 @@ import 'package:musii/features/playback/presentation/widgets/mini_player.dart';
 import 'package:musii/features/playlists/domain/entities/playlist.dart';
 import 'package:musii/features/playlists/presentation/pages/playlist_detail_page.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_account.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
@@ -129,7 +130,11 @@ void main() {
           catalog.browseLibrary(any(), any(), nextPage: any(named: 'nextPage')),
     ).thenAnswer((_) async => _page());
     when(() => catalog.saveTracks(any())).thenAnswer((_) async {});
-    when(() => catalog.browseHome()).thenAnswer((_) async => []);
+    const YouTubeMusicDiscoveryPage empty = (shelves: [], nextPage: null);
+    for (final feed in YouTubeDiscoveryFeed.values) {
+      when(() => catalog.browseHome(feed, any()))
+          .thenAnswer((_) async => empty);
+    }
     when(() => catalog.browseMixes(any())).thenAnswer((_) async => _page());
     when(
       () => playback.playCollection(

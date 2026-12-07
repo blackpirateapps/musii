@@ -121,22 +121,6 @@ Future<void> bootstrap() async {
     // 9. Restore saved playback state and queue
     final playbackRepo = rootContainer.read(playbackRepositoryProvider);
     await playbackRepo.restoreSavedState();
-
-    // 10. Check authenticated user session
-    final authRepo = rootContainer.read(authRepositoryProvider);
-    final userResult = await authRepo.getCurrentUser();
-    if (userResult.isSuccess && userResult.dataOrNull != null) {
-      AppLogger.info(
-        LogCategory.auth,
-        'Restored session for ${userResult.dataOrNull!.email}',
-      );
-    }
-
-    // 11. Check for interrupted sync and auto-resume
-    final libraryRepo = rootContainer.read(musicLibraryRepositoryProvider);
-    if (userResult.dataOrNull != null) {
-      unawaited(libraryRepo.recoverInterruptedSyncIfNeeded());
-    }
   } catch (e, st) {
     AppLogger.error(LogCategory.ui, 'Error during bootstrap sequence', e, st);
   }
@@ -144,7 +128,28 @@ Future<void> bootstrap() async {
   final jam = rootContainer.read(jamControllerProvider);
   if (jam != null) unawaited(jam.restore());
 
-  // 12. Render application
+  // Restore Drive in the background while Home fetches the public catalog.
+  unawaited(
+    rootContainer
+        .read(currentUserProvider.future)
+        .then((user) async {
+          if (user != null) {
+            await rootContainer
+                .read(musicLibraryRepositoryProvider)
+                .recoverInterruptedSyncIfNeeded();
+          }
+        })
+        .catchError((Object error, StackTrace stack) {
+          AppLogger.error(
+            LogCategory.auth,
+            'Could not restore Drive',
+            error,
+            stack,
+          );
+        }),
+  );
+
+  // Render the application.
   runApp(
     UncontrolledProviderScope(
       container: rootContainer,

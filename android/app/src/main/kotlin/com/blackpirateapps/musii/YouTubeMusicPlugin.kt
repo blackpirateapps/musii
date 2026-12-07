@@ -64,7 +64,11 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                 when (call.method) {
                     "getTrack" -> resolver.getTrack(videoId!!)
                     "resolveAudio" -> resolver.resolveAudio(videoId!!)
-                    "getHome" -> catalog.getHome(session)
+                    "getHome" -> catalog.getHome(
+                        call.argument<String>("feed").orEmpty(),
+                        call.argument<String>("region"),
+                        call.argument<String>("nextPage"),
+                    )
                     "getAlbumNames" -> catalog.getAlbumNames(
                         call.argument<List<String>>("videoIds").orEmpty(),
                     )

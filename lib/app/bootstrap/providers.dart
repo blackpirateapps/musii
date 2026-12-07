@@ -317,11 +317,6 @@ final youtubeMusicAccountPhotoProvider = FutureProvider.autoDispose
           .loadPhoto(account);
     }, retry: (_, _) => null);
 
-final youtubeMusicHomeProvider = FutureProvider<List<YouTubeMusicSection>>(
-  (ref) => ref.watch(youtubeMusicRepositoryProvider).browseHome(),
-  retry: (_, _) => null,
-);
-
 final youtubeMusicMixesProvider = FutureProvider.autoDispose
     .family<YouTubeMusicBrowsePage, YouTubeMusicAccount>((ref, account) async {
       try {

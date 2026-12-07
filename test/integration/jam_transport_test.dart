@@ -18,7 +18,71 @@ class _Audio extends Mock implements MusiiAudioHandler {}
 
 class _Catalog extends Mock implements YouTubeMusicRepository {}
 
+class _Transport extends Mock implements JamTransport {}
+
 void main() {
+  test(
+    'room creation sends a seed only for an eligible YouTube track',
+    () async {
+      const youtube = Track(
+        id: 'youtube_djV11Xbc914',
+        sourceId: 'source_youtube_music',
+        youtubeVideoId: 'djV11Xbc914',
+        durationMs: 228000,
+        title: 'Take On Me',
+        normalizedTitle: 'take on me',
+      );
+      const drive = Track(
+        id: 'drive-recording',
+        sourceId: 'source_gdrive_music',
+        driveFileId: 'drive-recording',
+        durationMs: 140000,
+        title: 'Local recording',
+        normalizedTitle: 'local recording',
+      );
+      for (final track in <Track?>[null, drive, youtube]) {
+        final audio = _Audio();
+        final transport = _Transport();
+        final reply = Completer<JamJson>();
+        when(() => audio.currentSnapshot)
+            .thenReturn(PlayerStateSnapshot(currentTrack: track));
+        if (track != null) {
+          when(() => audio.verifiedJamPosition(track))
+              .thenReturn(const Duration(seconds: 12));
+        }
+        when(() => transport.post('', data: any(named: 'data')))
+            .thenAnswer((_) => reply.future);
+        final jam = JamController(
+          transport: transport,
+          storage: InMemoryCredentialStore(),
+          audio: audio,
+          catalog: _Catalog(),
+        );
+        try {
+          final pending = jam.create('Listener');
+          expect(await jam.create('Listener'), isFalse);
+          reply.completeError(const JamApiError('INTERNAL_ERROR'));
+          expect(await pending, isFalse);
+          final data =
+              verify(() => transport.post('', data: captureAny(named: 'data')))
+                      .captured
+                      .single
+                  as JamJson;
+          expect(data['displayName'], 'Listener');
+          if (track == youtube) {
+            expect(data['initialTrack']['videoId'], youtube.youtubeVideoId);
+            expect(data['positionMs'], 12000);
+          } else {
+            expect(data.keys, ['displayName']);
+          }
+          expect(jam.joined, isFalse);
+        } finally {
+          jam.dispose();
+        }
+      }
+    },
+  );
+
   test(
     'guest reconnects with a bearer ticket and follows the playback setting',
     () async {

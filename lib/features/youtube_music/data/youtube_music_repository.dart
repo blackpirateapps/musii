@@ -17,6 +17,13 @@ typedef YouTubeMusicSection = ({
   List<Track> tracks,
   List<YouTubeMusicCollection> collections,
 });
+typedef YouTubeMusicDiscoveryPage = ({
+  List<
+    ({YouTubeMusicSection section, Map<String, int> ranks, String? nextPage})
+  >
+  shelves,
+  String? nextPage,
+});
 typedef YouTubeMusicSearchPage = ({List<Track> tracks, String? nextPage});
 typedef YouTubeMusicBrowsePage = ({
   List<YouTubeMusicSection> sections,
@@ -35,13 +42,31 @@ class YouTubeMusicRepository {
   final YouTubeMusicClient _client;
   final YouTubeMusicAccountRepository _accounts;
 
-  Future<List<YouTubeMusicSection>> browseHome({
-    YouTubeMusicAccount? account,
+  Future<YouTubeMusicDiscoveryPage> browseHome(
+    YouTubeDiscoveryFeed feed,
+    String region, {
+    String? nextPage,
   }) async {
-    final shelves = await _client.getHome(
-      cookie: account == null ? null : _accounts.cookieFor(account),
+    final page = await _client.getHome(feed, region, nextPage: nextPage);
+    // Public shelves only need the supplied metadata. Playback can enrich
+    // missing album credits for the song the listener actually selects.
+    return (
+      shelves: [
+        for (final shelf in page.shelves)
+          (
+            section: (
+              title: shelf.shelf.title,
+              tracks: [
+                for (final song in shelf.shelf.tracks) _toTrack(song, null),
+              ],
+              collections: shelf.shelf.collections,
+            ),
+            ranks: shelf.ranks,
+            nextPage: shelf.nextPage,
+          ),
+      ],
+      nextPage: page.nextPage,
     );
-    return _toSections(shelves);
   }
 
   Future<YouTubeMusicBrowsePage> browseCollection(

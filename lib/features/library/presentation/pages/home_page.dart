@@ -3,18 +3,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
-import '../../../jam/domain/jam_protocol.dart';
-import '../../../jam/presentation/jam_providers.dart';
-import '../../../jam/presentation/jam_sheet.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../playback/presentation/widgets/mini_player.dart';
-import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
-import '../../../youtube_music/presentation/youtube_music_home_sliver.dart';
 import '../providers/home_feed_provider.dart';
-import '../widgets/account_info_sheet.dart';
 import '../widgets/continue_listening_card.dart';
+import '../widgets/home_account_button.dart';
 import '../widgets/home_artwork_card.dart';
+import '../widgets/home_discovery.dart';
+import '../widgets/home_drive_setup.dart';
 import '../widgets/home_drive_shelves.dart';
+import '../widgets/home_jam_card.dart';
 import '../widgets/home_sections.dart';
 import '../widgets/home_surfaces.dart';
 import '../widgets/home_youtube_sections.dart';
@@ -27,44 +25,62 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> {
+class _HomePageState extends ConsumerState<HomePage>
+    with WidgetsBindingObserver {
   final _scroll = ScrollController();
-  HomeSource _source = HomeSource.all;
+  late String _region = _catalogRegion(
+    WidgetsBinding.instance.platformDispatcher.locales,
+  );
+
+  static String _catalogRegion(List<Locale>? locales) {
+    final country = locales?.firstOrNull?.countryCode?.toUpperCase();
+    return country != null && RegExp(r'^[A-Z]{2}$').hasMatch(country)
+        ? country
+        : 'US';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    final region = _catalogRegion(locales);
+    if (_region != region) setState(() => _region = region);
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scroll.dispose();
     super.dispose();
-  }
-
-  void _select(HomeSource source) {
-    if (source == _source) return;
-    FocusScope.of(context).unfocus();
-    if (_scroll.hasClients) _scroll.jumpTo(0);
-    setState(() => _source = source);
   }
 
   Future<void> _refresh() async {
     final account = ref.read(activeYouTubeMusicAccountProvider);
     await Future.wait<void>([
+      refreshHomeDiscovery(ref, _region),
       if (account != null)
         ref
             .refresh(youtubeMusicMixesProvider(account).future)
-            .then<void>((_) {}, onError: (Object _) {}),
-      if (_source == HomeSource.youtube)
-        ref
-            .refresh(youtubeMusicHomeProvider.future)
             .then<void>((_) {}, onError: (Object _) {}),
     ]);
   }
 
   @override
   Widget build(BuildContext context) {
+    final source = ref.watch(homeSourceProvider);
+    ref.listen(homeSourceProvider, (_, _) {
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    });
     final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     final hasMiniPlayer = ref.watch(
       playerStateProvider.select((state) => state.value?.currentTrack != null),
     );
-    final youtube = _source == HomeSource.youtube;
+    final showPublic = source != HomeSource.drive;
+    final showDrive = source != HomeSource.youtube;
     final bottom = MiniPlayer.bottomClearance(context, hasTrack: hasMiniPlayer);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -73,57 +89,108 @@ class _HomePageState extends ConsumerState<HomePage> {
         statusBarBrightness: dark ? Brightness.dark : Brightness.light,
       ),
       child: CupertinoPageScaffold(
-        backgroundColor: CupertinoTheme.of(context).scaffoldBackgroundColor,
         child: Stack(
           children: [
-            if (dark) const Positioned.fill(child: TwilightBackdrop()),
-            CustomScrollView(
-              controller: _scroll,
-              primary: false,
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              slivers: [
-                if (_source != HomeSource.drive)
-                  CupertinoSliverRefreshControl(onRefresh: _refresh),
-                SliverToBoxAdapter(
-                  child: _HomeHeader(source: _source, onSelect: _select),
-                ),
-                if (youtube)
-                  const SliverToBoxAdapter(child: HomeYouTubeAccount())
-                else
-                  _ContinueListening(source: _source),
-                if (youtube && jamBaseUrl != null)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: CupertinoButton(
-                        alignment: Alignment.centerLeft,
-                        onPressed: () {
-                          final jam = ref.read(jamControllerProvider);
-                          if (jam != null) showJamSheet(context, jam);
-                        },
-                        child: Text(
-                          ref.watch(jamControlsProvider).value?.joined == true
-                              ? 'Jam'
-                              : 'Join a Jam',
+            const Positioned.fill(child: HomeBackdrop()),
+            SafeArea(
+              top: false,
+              bottom: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final top = MediaQuery.paddingOf(context).top;
+                      final greeting = AppGreeting.getGreeting();
+                      final greetingStyle = TextStyle(
+                        fontSize: 33,
+                        height: 1.08,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.8,
+                        color: CupertinoColors.label.resolveFrom(context),
+                      );
+                      final measure =
+                          TextPainter(
+                            text: TextSpan(
+                              text: greeting,
+                              style: greetingStyle,
+                            ),
+                            textDirection: Directionality.of(context),
+                            textScaler: MediaQuery.textScalerOf(context),
+                          )..layout(
+                            maxWidth: (constraints.maxWidth - 96).clamp(
+                              0,
+                              double.infinity,
+                            ),
+                          );
+                      final expanded = measure.height + 20;
+                      measure.dispose();
+                      final compact =
+                          MediaQuery.textScalerOf(context).scale(19) * 1.2 + 12;
+                      final collapsedHeight = compact.clamp(
+                        56.0,
+                        double.infinity,
+                      );
+                      return CustomScrollView(
+                        key: const PageStorageKey('musii_home'),
+                        controller: _scroll,
+                        primary: false,
+                        physics: const BouncingScrollPhysics(
+                          parent: AlwaysScrollableScrollPhysics(),
                         ),
-                      ),
-                    ),
+                        slivers: [
+                          SliverPersistentHeader(
+                            pinned: true,
+                            delegate: _HomeHeader(
+                              source: source,
+                              top: top,
+                              expanded: expanded.clamp(
+                                collapsedHeight + 12,
+                                double.infinity,
+                              ),
+                              collapsed: collapsedHeight,
+                              greeting: greeting,
+                              greetingStyle: greetingStyle,
+                            ),
+                          ),
+                          if (showPublic)
+                            CupertinoSliverRefreshControl(onRefresh: _refresh),
+                          SliverToBoxAdapter(
+                            child: _SourcePills(source: source),
+                          ),
+                          const SliverToBoxAdapter(child: HomeJamCard()),
+                          _ContinueListening(source: source),
+                          _RecentlyPlayed(
+                            key: ValueKey(source),
+                            source: source,
+                          ),
+                          if (showPublic) const HomeYouTubeMixes(),
+                          HomeLibrarySongs(
+                            source: source,
+                            title: 'Favorites',
+                            provider: favoriteTracksProvider,
+                          ),
+                          if (showDrive) const HomeDriveShelves(),
+                          if (showPublic) ...[
+                            HomeDiscovery(
+                              key: ValueKey(_region),
+                              region: _region,
+                            ),
+                            SliverToBoxAdapter(
+                              child: HomeYouTubeAccount(
+                                showLibrary: source == HomeSource.youtube,
+                              ),
+                            ),
+                          ],
+                          if (showDrive)
+                            const SliverToBoxAdapter(child: HomeDriveSetup()),
+                          SliverToBoxAdapter(child: SizedBox(height: bottom)),
+                        ],
+                      );
+                    },
                   ),
-                if (youtube) const HomeYouTubeMixes(compact: false),
-                _RecentlyPlayed(key: ValueKey(_source), source: _source),
-                if (_source == HomeSource.all)
-                  const HomeYouTubeMixes(compact: true),
-                if (youtube)
-                  const YouTubeMusicHomeSliver()
-                else
-                  HomeDriveShelves(
-                    key: ValueKey((HomeDriveShelves, _source)),
-                    showSetup: _source == HomeSource.drive,
-                  ),
-                SliverToBoxAdapter(child: SizedBox(height: bottom)),
-              ],
+                ),
+              ),
             ),
           ],
         ),
@@ -132,245 +199,176 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 }
 
-class _HomeHeader extends ConsumerWidget {
-  const _HomeHeader({required this.source, required this.onSelect});
+class _HomeHeader extends SliverPersistentHeaderDelegate {
+  _HomeHeader({
+    required this.source,
+    required this.top,
+    required this.expanded,
+    required this.collapsed,
+    required this.greeting,
+    required this.greetingStyle,
+  });
 
   final HomeSource source;
-  final ValueChanged<HomeSource> onSelect;
+  final double top;
+  final double expanded;
+  final double collapsed;
+  final String greeting;
+  final TextStyle greetingStyle;
+
+  @override
+  double get maxExtent => top + expanded;
+
+  @override
+  double get minExtent => top + collapsed;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final compact =
+        shrinkOffset > 0 && shrinkOffset >= expanded - collapsed - 1;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (compact || overlapsContent) const ClipRect(child: HomeBackdrop()),
+        Padding(
+          padding: EdgeInsets.fromLTRB(AppSpacing.lg, top, AppSpacing.lg, 0),
+          child: Row(
+            children: [
+              if (compact) const SizedBox(width: 48 + AppSpacing.xs),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: compact
+                      ? const Text(
+                          'Home',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        )
+                      : ClipRect(
+                          child: OverflowBox(
+                            alignment: AlignmentDirectional.centerStart,
+                            maxHeight: expanded,
+                            child: Text(greeting, style: greetingStyle),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              HomeAccountButton(source: source),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  bool shouldRebuild(_HomeHeader oldDelegate) =>
+      source != oldDelegate.source ||
+      top != oldDelegate.top ||
+      expanded != oldDelegate.expanded ||
+      collapsed != oldDelegate.collapsed ||
+      greeting != oldDelegate.greeting ||
+      greetingStyle != oldDelegate.greetingStyle;
+}
+
+class _SourcePills extends ConsumerWidget {
+  const _SourcePills({required this.source});
+
+  final HomeSource source;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final youtube = source == HomeSource.youtube;
-    final user = youtube ? null : ref.watch(currentUserProvider).value;
-    final connected = youtube
-        ? ref.watch(activeYouTubeMusicAccountProvider) != null
-        : user != null;
-    final name = user?.displayName;
-    final photoUrl = user?.photoUrl;
     final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.md,
-          AppSpacing.lg,
-          0,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      AppGreeting.getGreeting(),
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.7,
-                        color: CupertinoColors.label.resolveFrom(context),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scaled = MediaQuery.textScalerOf(context).scale(14);
+          final fits = constraints.maxWidth >= scaled * 23 + AppSpacing.lg * 2;
+          Widget pill(HomeSource option) {
+            final selected = option == source;
+            final accent = homeActionColor(context);
+            return Semantics(
+              selected: selected,
+              child: CupertinoButton(
+                minimumSize: const Size.square(48),
+                padding: EdgeInsets.zero,
+                onPressed: () {
+                  FocusScope.of(context).unfocus();
+                  ref.read(homeSourceProvider.notifier).select(option);
+                },
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppRadii.circular),
+                    color: selected
+                        ? accent.withValues(alpha: dark ? 0.23 : 0.09)
+                        : dark
+                        ? const Color(0x397E7E8C)
+                        : const Color(0x47E9E3EC),
+                    border: Border.all(
+                      color: selected
+                          ? accent
+                          : dark
+                          ? const Color(0x46FFFFFF)
+                          : const Color(0x38000000),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 7,
+                    ),
+                    child: Center(
+                      widthFactor: fits ? null : 1,
+                      child: Text(
+                        option.label,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: selected && !dark
+                              ? accent
+                              : CupertinoColors.label.resolveFrom(context),
+                        ),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                HomeIconButton(
-                  label:
-                      '${youtube ? HomeSource.youtube.label : HomeSource.drive.label} account, '
-                      '${connected ? 'connected' : 'disconnected'}',
-                  onPressed: () {
-                    if (youtube) {
-                      showCupertinoModalPopup<void>(
-                        context: context,
-                        builder: (context) => CupertinoPopupSurface(
-                          child: SafeArea(
-                            top: false,
-                            child: Padding(
-                              padding: AppSpacing.edgeInsetsSm,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const YouTubeMusicAccountTile(
-                                    showStatus: true,
-                                    manageAccount: true,
-                                  ),
-                                  CupertinoButton(
-                                    onPressed: () => Navigator.pop(context),
-                                    child: const Text('Done'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    } else {
-                      showAccountInfoSheet(context, user, ref);
-                    }
-                  },
-                  child: SizedBox.square(
-                    dimension: 44,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: dark
-                                  ? const Color(0x297E889B)
-                                  : CupertinoColors.systemGrey5.resolveFrom(
-                                      context,
-                                    ),
-                              border: Border.all(
-                                color: dark
-                                    ? const Color(0x48FFFFFF)
-                                    : const Color(0x1A000000),
-                              ),
-                            ),
-                            child: ClipOval(
-                              child: photoUrl != null && photoUrl.isNotEmpty
-                                  ? Image.network(
-                                      photoUrl,
-                                      fit: BoxFit.cover,
-                                      cacheWidth:
-                                          (44 *
-                                                  MediaQuery.devicePixelRatioOf(
-                                                    context,
-                                                  ))
-                                              .round(),
-                                      errorBuilder: (_, _, _) => Center(
-                                        child: Text(
-                                          name == null || name.isEmpty
-                                              ? 'U'
-                                              : name.characters.first
-                                                    .toUpperCase(),
-                                          style: TextStyle(
-                                            color: homeActionColor(context),
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                  : Center(
-                                      child: Icon(
-                                        CupertinoIcons.person_fill,
-                                        size: 19,
-                                        color: CupertinoColors.label
-                                            .resolveFrom(context),
-                                      ),
-                                    ),
-                            ),
-                          ),
-                        ),
-                        if (connected)
-                          Positioned(
-                            right: 0,
-                            bottom: 0,
-                            child: Container(
-                              width: 11,
-                              height: 11,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: CupertinoColors.systemGreen.resolveFrom(
-                                  context,
-                                ),
-                                border: Border.all(
-                                  width: 1.5,
-                                  color: CupertinoTheme.of(context)
-                                      .scaffoldBackgroundColor,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final scaled = MediaQuery.textScalerOf(context).scale(14);
-                Widget pill(HomeSource option, {bool fill = false}) {
-                  final selected = option == source;
-                  final accent = homeActionColor(context);
-                  return Semantics(
-                    selected: selected,
-                    child: CupertinoButton(
-                      padding: EdgeInsets.zero,
-                      onPressed: () => onSelect(option),
-                      child: Container(
-                        width: fill ? double.infinity : null,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(
-                            AppRadii.circular,
-                          ),
-                          color: selected
-                              ? accent.withValues(alpha: dark ? 0.31 : 0.13)
-                              : dark
-                              ? const Color(0x397E7E8C)
-                              : CupertinoColors.systemGrey6.resolveFrom(
-                                  context,
-                                ),
-                          border: Border.all(
-                            color: selected
-                                ? accent
-                                : dark
-                                ? const Color(0x36FFFFFF)
-                                : const Color(0x1F000000),
-                          ),
-                        ),
-                        child: Center(
-                          widthFactor: 1,
-                          child: Text(
-                            option.label,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: selected && !dark
-                                  ? accent
-                                  : CupertinoColors.label.resolveFrom(context),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                }
+              ),
+            );
+          }
 
-                if (constraints.maxWidth < scaled * 20 + 2 * AppSpacing.xs) {
-                  return Wrap(
-                    spacing: AppSpacing.xs,
-                    runSpacing: AppSpacing.xxs,
-                    children: [
-                      for (final option in HomeSource.values) pill(option),
-                    ],
-                  );
-                }
-                return Row(
-                  children: [
-                    for (final option in HomeSource.values) ...[
-                      if (option != HomeSource.all)
-                        const SizedBox(width: AppSpacing.xs),
-                      Expanded(
-                        flex: option == HomeSource.all ? 9 : 11,
-                        child: pill(option, fill: true),
-                      ),
-                    ],
-                  ],
+          final row = Row(
+            children: [
+              for (final option in HomeSource.values) ...[
+                if (option != HomeSource.all)
+                  const SizedBox(width: AppSpacing.xs),
+                if (fits)
+                  Expanded(
+                    flex: option == HomeSource.all ? 9 : 12,
+                    child: pill(option),
+                  )
+                else
+                  pill(option),
+              ],
+            ],
+          );
+          return fits
+              ? Padding(padding: AppSpacing.horizontalLg, child: row)
+              : SingleChildScrollView(
+                  padding: AppSpacing.horizontalLg,
+                  scrollDirection: Axis.horizontal,
+                  child: row,
                 );
-              },
-            ),
-          ],
-        ),
+        },
       ),
     );
   }
@@ -399,7 +397,6 @@ class _ContinueListening extends ConsumerWidget {
             child: ContinueListeningCard(
               track: entry.track,
               savedPosition: entry.resumePosition,
-              sourceLabel: HomeSource.labelFor(entry.track),
             ),
           ),
         ),
@@ -415,61 +412,39 @@ class _RecentlyPlayed extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final history = ref.watch(playbackHistoryProvider);
     final tracks = historyTracks(ref.watch(homeHistoryProvider(source)) ?? []);
-    final showSource = source == HomeSource.all;
+    if (tracks.isEmpty) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
           child: HomeSectionHeader(
             title: 'Recently Played',
-            onSeeAll: tracks.isEmpty
-                ? null
-                : () => Navigator.of(context).push(
-                    CupertinoPageRoute<void>(
-                      builder: (_) => HomeTrackListPage.history(source: source),
-                    ),
-                  ),
-          ),
-        ),
-        if (history.isLoading && !history.hasValue)
-          const SliverToBoxAdapter(
-            child: HomeStatus(
-              message: 'Loading listening history…',
-              loading: true,
-            ),
-          )
-        else if (tracks.isEmpty && !history.hasError)
-          const SliverToBoxAdapter(
-            child: HomeStatus(message: 'No listening history yet'),
-          ),
-        if (history.hasError)
-          SliverToBoxAdapter(
-            child: HomeStatus(
-              message: 'Could not load listening history',
-              action: 'Retry',
-              onPressed: () => ref.invalidate(playbackHistoryProvider),
-            ),
-          ),
-        if (tracks.isNotEmpty)
-          if (source == HomeSource.youtube)
-            HomeTrackSliver(tracks: tracks, previewLimit: 2)
-          else
-            SliverToBoxAdapter(
-              child: HomeArtworkShelf(
-                itemCount: tracks.length,
-                itemBuilder: (context, index, width) {
-                  final track = tracks[index];
-                  return HomeArtworkCard.fromTrack(
-                    key: ValueKey(track.id),
-                    track: track,
-                    width: width,
-                    subtitle: showSource ? HomeSource.labelFor(track) : null,
-                    onTap: () => playHomeTrack(ref, tracks, index),
-                  );
-                },
+            onSeeAll: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => HomeTrackListPage.history(source: source),
               ),
             ),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: HomeArtworkShelf(
+            itemCount: tracks.length.clamp(0, 3),
+            itemBuilder: (context, index, width) {
+              final track = tracks[index];
+              return HomeArtworkCard.fromTrack(
+                key: ValueKey(track.id),
+                track: track,
+                width: width,
+                subtitle: source == HomeSource.all
+                    ? HomeSource.labelFor(track)
+                    : null,
+                onTap: () => playHomeTrack(ref, tracks, index),
+              );
+            },
+          ),
+        ),
       ],
     );
   }

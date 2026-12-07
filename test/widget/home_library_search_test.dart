@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/native.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -27,6 +28,17 @@ class _MusicLibrary extends Mock implements MusicLibraryRepository {}
 class _Playback extends Mock implements PlaybackRepository {}
 
 void main() {
+  setUp(() {
+    const catalog = MethodChannel('musii/youtube_music');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      catalog,
+      (_) async => {'sections': <Object>[]},
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(catalog, null));
+  });
+
   const sampleTrack = Track(
     id: 't_home_1',
     driveFileId: 'df_1',

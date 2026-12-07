@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/core/error/failures.dart';
 import 'package:musii/core/result/result.dart';
 import 'package:musii/features/favorites/data/repositories/album_favorite_repository.dart';
 import 'package:musii/features/favorites/domain/album_favorite.dart';
@@ -15,7 +16,6 @@ import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
 import 'package:musii/features/library/presentation/widgets/artist_detail_view.dart';
 import 'package:musii/features/library/presentation/widgets/home_sections.dart';
-import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
@@ -28,6 +28,14 @@ import 'package:musii/features/youtube_music/presentation/youtube_music_catalog_
 class _Catalog extends Mock implements YouTubeMusicRepository {}
 
 class _Playback extends Mock implements PlaybackRepository {}
+
+class _RestoringAccount extends YouTubeMusicAccountNotifier {
+  _RestoringAccount(this.pending);
+  final Future<YouTubeMusicAccount?> pending;
+
+  @override
+  Future<YouTubeMusicAccount?> build() => pending;
+}
 
 class _AlbumFavorites extends Mock implements AlbumFavoriteRepository {}
 
@@ -61,6 +69,18 @@ Finder _seeAll(String category) => find.descendant(
   matching: find.text('See All'),
 );
 
+YouTubeMusicDiscoveryPage _discovery(
+  List<YouTubeMusicSection> sections, {
+  Map<String, int> ranks = const {},
+  String? nextPage,
+}) => (
+  shelves: [
+    for (final section in sections)
+      (section: section, ranks: ranks, nextPage: null),
+  ],
+  nextPage: nextPage,
+);
+
 void main() {
   late _Catalog catalog;
   late _Playback playback;
@@ -74,15 +94,23 @@ void main() {
   setUp(() {
     catalog = _Catalog();
     playback = _Playback();
-    when(() => catalog.browseHome()).thenAnswer(
-      (_) async => [
-        (
-          title: 'Quick picks',
-          tracks: [_first, _second],
-          collections: const <YouTubeMusicCollection>[],
-        ),
-      ],
-    );
+    for (final feed in [
+      YouTubeDiscoveryFeed.charts,
+      YouTubeDiscoveryFeed.home,
+    ]) {
+      when(() => catalog.browseHome(feed, any()))
+          .thenAnswer((_) async => _discovery([]));
+    }
+    when(() => catalog.browseHome(YouTubeDiscoveryFeed.explore, any()))
+        .thenAnswer(
+          (_) async => _discovery([
+            (
+              title: 'Quick picks',
+              tracks: [_first, _second],
+              collections: const <YouTubeMusicCollection>[],
+            ),
+          ]),
+        );
     when(() => catalog.saveTracks(any())).thenAnswer((_) async {});
     when(
       () => playback.playTrack(
@@ -97,9 +125,14 @@ void main() {
     AuthUser? user,
     YouTubeMusicClient client = const YouTubeMusicClient(),
     AlbumFavoriteRepository? albumFavorites,
+    Future<YouTubeMusicAccount?>? restoreAccount,
   }) => ProviderScope(
     overrides: [
       youtubeMusicClientProvider.overrideWithValue(client),
+      if (restoreAccount != null)
+        youtubeMusicAccountProvider.overrideWith(
+          () => _RestoringAccount(restoreAccount),
+        ),
       if (albumFavorites != null)
         albumFavoriteRepositoryProvider.overrideWithValue(albumFavorites),
       listenBrainzAccountProvider.overrideWith((_) => Stream.value(null)),
@@ -221,13 +254,17 @@ void main() {
 
     await tester.pumpWidget(home(client: const YouTubeMusicClient(channel)));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Sign in to YouTube Music'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Sign in to YouTube Music'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
     expect(find.text('YouTube listener'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.play_circle), findsNothing);
-    final accountPhoto = tester.widget<Image>(find.byType(Image));
+    final accountPhoto = tester.widget<Image>(find.byType(Image).first);
     final photoProvider = (accountPhoto.image as ResizeImage).imageProvider;
     expect(
       (photoProvider as NetworkImage).url,
@@ -235,6 +272,8 @@ void main() {
     );
     expect(find.text(mix.title), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Your Library'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Your Library'));
     await tester.pumpAndSettle();
     expect(find.text('First song'), findsOneWidget);
@@ -253,6 +292,8 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.text(mix.title));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(mix.title));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Second song'));
@@ -275,6 +316,8 @@ void main() {
         .controller!
         .jumpTo(0);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('YouTube listener'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube listener'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sign Out'));
@@ -283,11 +326,11 @@ void main() {
     expect(find.text('Sign in to YouTube Music'), findsOneWidget);
     expect(find.text(mix.title), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('Songs'),
+      find.text('Songs to Explore'),
       170,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Songs'), findsOneWidget);
+    expect(find.text('Songs to Explore'), findsOneWidget);
   });
 
   testWidgets('signed-out YouTube Music filter plays a public recommendation', (
@@ -299,7 +342,7 @@ void main() {
     expect(find.text('Google Drive').first, findsOneWidget);
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
-    expect(find.text('Songs'), findsOneWidget);
+    expect(find.text('Songs to Explore'), findsOneWidget);
     expect(find.byType(CupertinoSearchTextField), findsNothing);
     expect(
       find.byType(CupertinoSlidingSegmentedControl<YouTubeMusicCategory>),
@@ -350,11 +393,12 @@ void main() {
               return const Success(null);
             });
       }
-      when(() => catalog.browseHome()).thenAnswer(
-        (_) async => [
-          (title: 'Featured', tracks: <Track>[], collections: [album]),
-        ],
-      );
+      when(() => catalog.browseHome(YouTubeDiscoveryFeed.explore, any()))
+          .thenAnswer(
+            (_) async => _discovery([
+              (title: 'Featured', tracks: <Track>[], collections: [album]),
+            ]),
+          );
       when(() => catalog.browseAlbum(album)).thenAnswer(
         (_) async => (
           tracks: tracks,
@@ -379,8 +423,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('YouTube Music').first);
       await tester.pumpAndSettle();
-      await tester.tap(_seeAll('Albums'));
-      await tester.pumpAndSettle();
+      expect(_seeAll('Albums to Explore'), findsNothing);
       await tester.tap(find.text(album.title));
       await tester.pumpAndSettle();
       expect(find.text('Album artist'), findsOneWidget);
@@ -440,26 +483,27 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Google Drive'), findsOneWidget);
-    expect(find.text('No listening history yet'), findsOneWidget);
+    expect(find.text('Recently Played'), findsNothing);
 
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
-    expect(find.text('Songs'), findsOneWidget);
+    expect(find.text('Songs to Explore'), findsOneWidget);
 
     await tester.tap(find.text('Google Drive'));
     await tester.pumpAndSettle();
-    expect(find.text('Songs'), findsNothing);
+    expect(find.text('Songs to Explore'), findsNothing);
     expect(find.text('Select Music Folder'), findsOneWidget);
   });
 
   testWidgets('Home playlist loads more songs and plays the visible queue', (
     tester,
   ) async {
-    when(() => catalog.browseHome()).thenAnswer(
-      (_) async => [
-        (title: 'Featured', tracks: <Track>[], collections: [_playlist]),
-      ],
-    );
+    when(() => catalog.browseHome(YouTubeDiscoveryFeed.explore, any()))
+        .thenAnswer(
+          (_) async => _discovery([
+            (title: 'Featured', tracks: <Track>[], collections: [_playlist]),
+          ]),
+        );
     when(() => catalog.browseCollection(_playlist.browseId)).thenAnswer(
       (_) async => (
         sections: [
@@ -489,8 +533,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube Music').first);
     await tester.pumpAndSettle();
-    await tester.tap(_seeAll('Playlists'));
-    await tester.pumpAndSettle();
+    expect(_seeAll('Featured Playlists'), findsNothing);
     await tester.tap(find.text(_playlist.title));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Load More'));
@@ -617,10 +660,10 @@ void main() {
   });
 
   testWidgets(
-    'public Home shelves show all categories with their own See All pages',
+    'fresh All Music orders charts and fallback shelves and pages their own data',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.physicalSize = const Size(393, 1500);
       addTearDown(tester.view.reset);
       const album = (
         browseId: 'MPREb_album',
@@ -636,58 +679,165 @@ void main() {
         subtitle: null,
         artworkUrl: null,
       );
-      when(() => catalog.browseHome()).thenAnswer(
-        (_) async => [
-          (
-            title: 'Regional picks',
-            tracks: [_first, _second],
-            collections: [album, artist, _playlist],
-          ),
-          (title: 'More picks', tracks: [_first], collections: [artist]),
-        ],
+      when(() => catalog.browseHome(YouTubeDiscoveryFeed.charts, any()))
+          .thenAnswer(
+            (_) async => _discovery(
+              [
+                (
+                  title: 'Charts',
+                  tracks: [_first, _first],
+                  collections: [artist, _playlist],
+                ),
+              ],
+              ranks: {_first.youtubeVideoId!: 7},
+              nextPage: 'chart-next',
+            ),
+          );
+      when(
+        () => catalog.browseHome(
+          YouTubeDiscoveryFeed.charts,
+          any(),
+          nextPage: 'chart-next',
+        ),
+      ).thenAnswer(
+        (_) async => _discovery(
+          [
+            (title: '', tracks: [_first, _second], collections: []),
+          ],
+          ranks: {_first.youtubeVideoId!: 7, _second.youtubeVideoId!: 11},
+        ),
       );
+      when(() => catalog.browseHome(YouTubeDiscoveryFeed.explore, any()))
+          .thenAnswer(
+            (_) async => _discovery([
+              (
+                title: 'Regional picks',
+                tracks: [_second],
+                collections: [album, artist],
+              ),
+            ]),
+          );
 
       await tester.pumpWidget(home());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('YouTube Music').first);
-      await tester.pumpAndSettle();
-
-      expect(find.byType(HomeArtworkShelf), findsNWidgets(4));
-      for (final shelf in tester.widgetList<ListView>(find.byType(ListView))) {
-        expect(shelf.scrollDirection, Axis.horizontal);
-      }
       final headings = tester.widgetList<HomeSectionHeader>(
         find.byType(HomeSectionHeader),
       );
       expect(headings.map((heading) => heading.title), [
-        'Recently Played',
-        'Songs',
-        'Albums',
-        'Artists',
-        'Playlists',
+        'Trending on YouTube Music',
+        'Top Songs',
+        'Top Artists',
+        'Albums to Explore',
+        'Trending Playlists',
       ]);
-      for (final (category, title) in [
-        ('Songs', _first.title),
-        ('Albums', album.title),
-        ('Artists', artist.title),
-        ('Playlists', _playlist.title),
-      ]) {
-        await tester.tap(_seeAll(category));
-        await tester.pumpAndSettle();
-        expect(
-          find.widgetWithText(CupertinoNavigationBar, category),
-          findsOneWidget,
-        );
-        expect(find.text(title), findsOneWidget);
-        if (category == 'Songs') {
-          expect(find.byType(SongRow), findsNWidgets(2));
-          expect(find.text('First album'), findsOneWidget);
-        }
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-      }
+      expect(find.text('Recently Played'), findsNothing);
+      expect(find.text('First song'), findsOneWidget);
+      expect(find.text('Second song'), findsNothing);
+      expect(find.text('7'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Musii Jam')).dy,
+        lessThan(tester.getTopLeft(find.text('Top Songs')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Connect Google Drive')).dy,
+        greaterThan(tester.getTopLeft(find.text('Trending Playlists')).dy),
+      );
+      expect(_seeAll('Albums to Explore'), findsNothing);
+
+      tester.view.physicalSize = const Size(393, 740);
+      await tester.pumpAndSettle();
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      scroll.jumpTo(20);
+      await tester.pumpAndSettle();
+      await tester.tap(_seeAll('Top Songs'));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(CupertinoNavigationBar, 'Top Songs'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Load More'));
+      await tester.pumpAndSettle();
+      expect(find.text('First song'), findsOneWidget);
+      expect(find.text('Second song'), findsOneWidget);
+      expect(find.text('11'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(scroll.offset, 20);
     },
   );
+
+  testWidgets('Home retries offline discovery and retains data by region', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 1024);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'IN')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    final restore = Completer<YouTubeMusicAccount?>();
+    final firstResponse = Completer<YouTubeMusicDiscoveryPage>();
+    var indiaAttempts = 0;
+
+    for (final feed in YouTubeDiscoveryFeed.values) {
+      when(() => catalog.browseHome(feed, 'IN')).thenAnswer((_) {
+        if (feed == YouTubeDiscoveryFeed.explore && indiaAttempts++ == 1) {
+          return firstResponse.future;
+        }
+        return Future.error(const NetworkFailure('Offline'));
+      });
+    }
+    when(() => catalog.browseHome(YouTubeDiscoveryFeed.explore, 'US'))
+        .thenAnswer(
+          (_) async => _discovery([
+            (title: 'US recommendations', tracks: [_second], collections: []),
+          ]),
+        );
+
+    await tester.pumpWidget(home(restoreAccount: restore.future));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load YouTube Music discovery'), findsOneWidget);
+    expect(find.text('Sign in to YouTube Music'), findsNothing);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel('Loading YouTube Music discovery'),
+      findsOneWidget,
+    );
+
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'US')];
+    await tester.pumpAndSettle();
+    expect(find.text('Second song'), findsOneWidget);
+    expect(find.text('Sign in to YouTube Music'), findsNothing);
+    firstResponse.complete(
+      _discovery([
+        (title: 'India recommendations', tracks: [_first], collections: []),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Second song'), findsOneWidget);
+    expect(find.text('First song'), findsNothing);
+
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'IN')];
+    await tester.pumpAndSettle();
+    expect(find.text('First song'), findsOneWidget);
+    expect(find.text('Second song'), findsNothing);
+    expect(find.text('Discover on YouTube Music'), findsOneWidget);
+    expect(find.text('Top Songs'), findsNothing);
+    restore.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to YouTube Music'), findsOneWidget);
+
+    final refresh = tester.widget<CupertinoSliverRefreshControl>(
+      find.byType(CupertinoSliverRefreshControl, skipOffstage: false),
+    );
+    await refresh.onRefresh!();
+    await tester.pumpAndSettle();
+    expect(find.text('First song'), findsOneWidget);
+    expect(find.text('Could not refresh Explore'), findsOneWidget);
+    expect(indiaAttempts, 3);
+  });
 
   testWidgets(
     'search discards stale queries and queues paginated results once',

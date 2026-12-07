@@ -13,6 +13,8 @@ abstract class SettingsRepository {
   Future<void> setCrossfadeDurationMs(int ms);
   Future<AppThemeMode> getThemeMode();
   Future<void> setThemeMode(AppThemeMode mode);
+  Future<String?> getHomeSource();
+  Future<void> setHomeSource(String source);
   Future<bool> getInlineLyricsEnabled();
   Future<void> setInlineLyricsEnabled(bool enabled);
 }
@@ -85,6 +87,12 @@ class SettingsRepositoryImpl implements SettingsRepository {
   Future<void> setThemeMode(AppThemeMode mode) async {
     await _setValue('theme_mode', mode.name);
   }
+
+  @override
+  Future<String?> getHomeSource() => _getValue('home_source');
+
+  @override
+  Future<void> setHomeSource(String source) => _setValue('home_source', source);
 
   @override
   Future<bool> getInlineLyricsEnabled() async {

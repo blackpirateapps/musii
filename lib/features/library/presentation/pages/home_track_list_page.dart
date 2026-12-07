@@ -13,21 +13,22 @@ import '../widgets/track_overflow_sheet.dart';
 class HomeTrackListPage extends ConsumerWidget {
   const HomeTrackListPage.history({super.key, required this.source})
     : title = 'Recently Played',
-      driveTracks = null;
+      libraryTracks = null;
 
-  const HomeTrackListPage.drive({
+  const HomeTrackListPage.library({
     super.key,
     required this.title,
-    required this.driveTracks,
-  }) : source = HomeSource.drive;
+    required this.libraryTracks,
+    required this.source,
+  });
 
   final String title;
   final HomeSource source;
-  final StreamProvider<List<Track>>? driveTracks;
+  final StreamProvider<List<Track>>? libraryTracks;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final provider = driveTracks;
+    final provider = libraryTracks;
     final hasTrack = ref.watch(
       playerStateProvider.select((state) => state.value?.currentTrack != null),
     );
@@ -38,9 +39,9 @@ class HomeTrackListPage extends ConsumerWidget {
       final history = ref.watch(homeHistoryProvider(source));
       tracks = history == null ? null : historyTracks(history);
     } else {
-      final drive = ref.watch(provider);
-      state = drive;
-      tracks = drive.value?.where(source.includes).toList();
+      final library = ref.watch(provider);
+      state = library;
+      tracks = library.value?.where(source.includes).toList();
     }
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(

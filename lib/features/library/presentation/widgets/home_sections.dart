@@ -44,8 +44,8 @@ class HomeSectionHeader extends StatelessWidget {
     final action = onSeeAll == null
         ? null
         : CupertinoButton(
-            minimumSize: minimumActionSize,
-            padding: const EdgeInsets.only(left: AppSpacing.xs),
+            minimumSize: minimumActionSize ?? const Size.square(48),
+            padding: const EdgeInsetsDirectional.only(start: AppSpacing.xs),
             onPressed: onSeeAll,
             child: Semantics(
               label: 'See all ${title.toLowerCase()}',
@@ -65,7 +65,9 @@ class HomeSectionHeader extends StatelessWidget {
                   ),
                   const SizedBox(width: AppSpacing.xxs),
                   Icon(
-                    CupertinoIcons.chevron_right,
+                    Directionality.of(context) == TextDirection.rtl
+                        ? CupertinoIcons.chevron_left
+                        : CupertinoIcons.chevron_right,
                     size: 12,
                     color: homeActionColor(context),
                   ),
@@ -198,7 +200,7 @@ class HomeStatus extends StatelessWidget {
               ),
               if (action != null)
                 CupertinoButton(
-                  minimumSize: minimumActionSize,
+                  minimumSize: minimumActionSize ?? const Size.square(48),
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.xxs,
                   ),

@@ -23,6 +23,14 @@ typedef YouTubeAudioStream = ({
   int? fileSize,
 });
 
+enum YouTubeDiscoveryFeed { charts, explore, home }
+
+typedef YouTubeDiscoveryPage = ({
+  List<({YouTubeHomeShelf shelf, Map<String, int> ranks, String? nextPage})>
+  shelves,
+  String? nextPage,
+});
+
 typedef YouTubeHomeShelf = ({
   String title,
   List<YouTubeTrackInfo> tracks,
@@ -54,6 +62,7 @@ class YouTubeMusicClient {
 
   final MethodChannel _channel;
   static final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
+  static final _browseId = RegExp(r'^(?:UC|VL|MPRE)[A-Za-z0-9_-]{2,180}$');
 
   Future<YouTubeTrackInfo> getTrack(String videoId) async {
     final response = await _request('getTrack', {'videoId': videoId});
@@ -89,9 +98,45 @@ class YouTubeMusicClient {
     return _httpsUri(response['photoUrl'])?.toString();
   }
 
-  Future<List<YouTubeHomeShelf>> getHome({String? cookie}) async {
-    final response = await _request('getHome', {'cookie': ?cookie});
-    return _sections(response['sections']);
+  Future<YouTubeDiscoveryPage> getHome(
+    YouTubeDiscoveryFeed feed,
+    String region, {
+    String? nextPage,
+  }) async {
+    final response = await _request('getHome', {
+      'feed': feed.name,
+      'region': region,
+      'nextPage': ?nextPage,
+    });
+    final sections = response['sections'];
+    return (
+      shelves: [
+        if (sections is List)
+          for (final section in sections.whereType<Map>())
+            (
+              shelf: _section(section),
+              ranks: feed == YouTubeDiscoveryFeed.charts
+                  ? _chartRanks(section['tracks'])
+                  : const <String, int>{},
+              nextPage: section['nextPage'] as String?,
+            ),
+      ],
+      nextPage: response['nextPage'] as String?,
+    );
+  }
+
+  Map<String, int> _chartRanks(Object? tracks) {
+    final ranks = <String, int>{};
+    if (tracks is List) {
+      for (final track in tracks.whereType<Map>()) {
+        if (track['videoId'] case final String id) {
+          if (track['rank'] case final int rank when rank > 0) {
+            ranks.putIfAbsent(id, () => rank);
+          }
+        }
+      }
+    }
+    return ranks;
   }
 
   Future<YouTubeBrowsePage> getCollection(
@@ -207,20 +252,19 @@ class YouTubeMusicClient {
     if (sections is! List) return [];
     return sections
         .whereType<Map>()
-        .map((section) {
-          final title = section['title'];
-          return (
-            title: title is String && title.isNotEmpty ? title : '',
-            tracks: _tracks(section['tracks']),
-            collections: _collections(section['collections']),
-          );
-        })
+        .map(_section)
         .where(
           (section) =>
               section.tracks.isNotEmpty || section.collections.isNotEmpty,
         )
         .toList();
   }
+
+  YouTubeHomeShelf _section(Map section) => (
+    title: section['title'] is String ? section['title'] as String : '',
+    tracks: _tracks(section['tracks']),
+    collections: _collections(section['collections']),
+  );
 
   List<YouTubeMusicCollection> _collections(Object? items) {
     if (items is! List) return [];
@@ -233,7 +277,7 @@ class YouTubeMusicClient {
               .where((kind) => kind.name == item['kind'])
               .firstOrNull;
           if (browseId is! String ||
-              browseId.isEmpty ||
+              !_browseId.hasMatch(browseId) ||
               title is! String ||
               title.trim().isEmpty ||
               category == null ||

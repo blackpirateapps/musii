@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musii/app/app.dart';
@@ -12,6 +13,17 @@ import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/queue_page.dart';
 
 void main() {
+  setUp(() {
+    const catalog = MethodChannel('musii/youtube_music');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      catalog,
+      (_) async => {'sections': <Object>[]},
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(catalog, null));
+  });
+
   testWidgets('MusiiApp opens a populated Playing Next sheet', (tester) async {
     const currentTrack = Track(
       id: 'current',

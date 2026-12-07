@@ -11,17 +11,12 @@ import '../pages/library_page.dart';
 import '../providers/home_feed_provider.dart';
 import 'home_artwork_card.dart';
 import 'home_sections.dart';
-import 'drive_library_status.dart';
 
 class HomeDriveShelves extends ConsumerWidget {
-  const HomeDriveShelves({super.key, required this.showSetup});
-
-  final bool showSetup;
+  const HomeDriveShelves({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final favorites = ref.watch(favoriteTracksProvider);
-    final recentTracks = ref.watch(allTracksProvider('recent'));
     final albums = ref.watch(allAlbumsProvider);
     final artists = ref.watch(allArtistsProvider);
     final playlists = ref.watch(drivePlaylistsProvider);
@@ -32,9 +27,8 @@ class HomeDriveShelves extends ConsumerWidget {
 
     return SliverMainAxisGroup(
       slivers: [
-        if (showSetup) const SliverToBoxAdapter(child: DriveLibraryStatus()),
-        _DriveSongs(title: 'Favorites', provider: favoriteTracksProvider),
-        _DriveSongs(
+        HomeLibrarySongs(
+          source: HomeSource.drive,
           title: 'Recently Added',
           provider: allTracksProvider('recent'),
         ),
@@ -89,20 +83,20 @@ class HomeDriveShelves extends ConsumerWidget {
             onTap: () => open(ArtistDetailPage(artistId: artist.id)),
           ),
         ),
-        if (!showSetup &&
-            favorites.value?.any(HomeSource.drive.includes) == false &&
-            recentTracks.value?.any(HomeSource.drive.includes) == false &&
-            albums.value?.isEmpty == true &&
-            artists.value?.isEmpty == true &&
-            playlists.value?.isEmpty == true)
-          const SliverToBoxAdapter(child: DriveLibraryStatus()),
       ],
     );
   }
 }
 
-class _DriveSongs extends ConsumerWidget {
-  const _DriveSongs({required this.title, required this.provider});
+class HomeLibrarySongs extends ConsumerWidget {
+  const HomeLibrarySongs({
+    super.key,
+    required this.source,
+    required this.title,
+    required this.provider,
+  });
+
+  final HomeSource source;
 
   final String title;
   final StreamProvider<List<Track>> provider;
@@ -110,7 +104,7 @@ class _DriveSongs extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tracks = ref.watch(provider);
-    final queue = tracks.value?.where(HomeSource.drive.includes).toList() ?? [];
+    final queue = tracks.value?.where(source.includes).toList() ?? [];
     return _DriveShelf(
       title: title,
       state: tracks,
@@ -118,8 +112,11 @@ class _DriveSongs extends ConsumerWidget {
       onRetry: () => ref.invalidate(provider),
       onSeeAll: () => Navigator.of(context).push(
         CupertinoPageRoute<void>(
-          builder: (_) =>
-              HomeTrackListPage.drive(title: title, driveTracks: provider),
+          builder: (_) => HomeTrackListPage.library(
+            title: title,
+            libraryTracks: provider,
+            source: source,
+          ),
         ),
       ),
       itemBuilder: (track, width) {

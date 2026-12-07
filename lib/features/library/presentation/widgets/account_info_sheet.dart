@@ -5,27 +5,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
-import '../../../authentication/domain/entities/auth_user.dart';
 import '../../../google_drive/presentation/pages/drive_connect_page.dart';
 import '../../../google_drive/presentation/pages/drive_folder_picker_page.dart';
 import '../../../library/domain/entities/sync_progress.dart';
+import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
 import 'sync_progress_sheet.dart';
 
-Future<void> showAccountInfoSheet(
-  BuildContext context,
-  AuthUser? user,
-  WidgetRef ref,
-) async {
-  await showCupertinoModalPopup<void>(
-    context: context,
-    builder: (ctx) => AccountInfoSheet(user: user),
-  );
-}
+Future<void> showAccountInfoSheet(BuildContext context) =>
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (_) => const AccountInfoSheet(),
+    );
 
 class AccountInfoSheet extends ConsumerWidget {
-  final AuthUser? user;
-
-  const AccountInfoSheet({super.key, this.user});
+  const AccountInfoSheet({super.key});
 
   String _formatDate(DateTime? dt) {
     if (dt == null) return 'Never';
@@ -58,6 +51,10 @@ class AccountInfoSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
+    final connection = ref.watch(currentUserProvider);
+    final user = connection.value;
+    final photoUrl = user?.photoUrl;
+    final displayName = user?.displayName;
 
     final allTracks = ref.watch(allTracksProvider(null)).value ?? [];
     final allAlbums = ref.watch(allAlbumsProvider).value ?? [];
@@ -100,6 +97,12 @@ class AccountInfoSheet extends ConsumerWidget {
                 ),
               ),
 
+              const YouTubeMusicAccountTile(
+                showStatus: true,
+                manageAccount: true,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+
               // Profile Header
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
@@ -119,16 +122,15 @@ class AccountInfoSheet extends ConsumerWidget {
                         ),
                       ),
                       child: ClipOval(
-                        child:
-                            (user?.photoUrl != null &&
-                                user!.photoUrl!.isNotEmpty)
+                        child: photoUrl != null && photoUrl.isNotEmpty
                             ? Image.network(
-                                user!.photoUrl!,
+                                photoUrl,
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, _, _) => Center(
                                   child: Text(
-                                    (user?.displayName?.isNotEmpty == true)
-                                        ? user!.displayName![0].toUpperCase()
+                                    (displayName?.isNotEmpty == true)
+                                        ? displayName!.characters.first
+                                              .toUpperCase()
                                         : 'U',
                                     style: const TextStyle(
                                       fontSize: 22,
@@ -330,7 +332,7 @@ class AccountInfoSheet extends ConsumerWidget {
                         },
                         child: const Text('Change Music Folder'),
                       ),
-                    ] else ...[
+                    ] else if (!connection.isLoading) ...[
                       CupertinoButton.filled(
                         onPressed: () {
                           Navigator.pop(context);

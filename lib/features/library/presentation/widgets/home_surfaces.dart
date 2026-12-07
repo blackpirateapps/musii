@@ -41,15 +41,161 @@ class HomeIconButton extends StatelessWidget {
   });
 
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => CupertinoButton(
+    minimumSize: const Size.square(48),
     padding: EdgeInsets.zero,
     onPressed: onPressed,
     child: Semantics(label: label, excludeSemantics: true, child: child),
   );
+}
+
+class HomePlayIcon extends StatelessWidget {
+  const HomePlayIcon({super.key, this.playing = false, this.loading = false});
+
+  final bool playing;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: Color(0xFFCC0B51),
+      shape: BoxShape.circle,
+    ),
+    child: SizedBox.square(
+      dimension: 34,
+      child: Center(
+        child: loading
+            ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+            : Icon(
+                playing ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+                size: 16,
+                color: CupertinoColors.white,
+              ),
+      ),
+    ),
+  );
+}
+
+class HomeActionRow extends StatelessWidget {
+  const HomeActionRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.onPressed,
+  });
+
+  final Widget icon;
+  final String title;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppSpacing.lg,
+      AppSpacing.xs,
+      AppSpacing.lg,
+      0,
+    ),
+    child: HomeSurface(
+      child: CupertinoButton(
+        minimumSize: const Size.square(48),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: 6,
+        ),
+        onPressed: onPressed,
+        child: Row(
+          children: [
+            ExcludeSemantics(child: icon),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: CupertinoColors.label.resolveFrom(context),
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Icon(
+              Directionality.of(context) == TextDirection.rtl
+                  ? CupertinoIcons.chevron_left
+                  : CupertinoIcons.chevron_right,
+              size: 16,
+              color: homeSecondaryColor(context),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class HomeBackdrop extends StatelessWidget {
+  const HomeBackdrop({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
+    return RepaintBoundary(
+      child: ColoredBox(
+        color: dark ? const Color(0xFF121318) : const Color(0xFFFBF8FA),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 520,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.topRight,
+                    radius: 1.15,
+                    colors: dark
+                        ? const [Color(0xFF18243D), Color(0x0018243D)]
+                        : const [Color(0xFFF0EAFB), Color(0x00F0EAFB)],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 490,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.topLeft,
+                    radius: 1.2,
+                    colors: dark
+                        ? const [
+                            Color(0xEF54232F),
+                            Color(0x803C2039),
+                            Color(0x003C2039),
+                          ]
+                        : const [
+                            Color(0xFFFDE1EE),
+                            Color(0xFFFBEAF1),
+                            Color(0x00FBEAF1),
+                          ],
+                    stops: const [0, 0.38, 1],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class TwilightBackdrop extends StatelessWidget {

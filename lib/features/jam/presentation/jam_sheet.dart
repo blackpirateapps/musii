@@ -39,19 +39,33 @@ const _actionStyle = TextStyle(
   letterSpacing: -0.35,
 );
 
+final _openJamSheets = Expando<Future<void>>();
+
 Future<void> showJamSheet(
   BuildContext context,
   JamController controller, {
   bool create = false,
   JamInvite? invite,
-}) {
-  return showCupertinoModalPopup<void>(
+}) async {
+  if (_openJamSheets[controller] case final open?) {
+    if (invite == null) return;
+    await open;
+    if (!context.mounted) return;
+    return showJamSheet(context, controller, invite: invite);
+  }
+  final sheet = showCupertinoModalPopup<void>(
     context: context,
     barrierColor: const Color(0x4D000000),
     semanticsDismissible: true,
     builder: (_) =>
         _JamSheet(controller: controller, create: create, invite: invite),
   );
+  _openJamSheets[controller] = sheet;
+  try {
+    await sheet;
+  } finally {
+    _openJamSheets[controller] = null;
+  }
 }
 
 class _JamSheet extends StatefulWidget {
@@ -216,7 +230,9 @@ class _JamSheetState extends State<_JamSheet> {
       const SizedBox(height: 12),
       CupertinoButton.filled(
         onPressed: jam.busy ? null : _enter,
-        child: Text(_create ? 'Create room' : 'Join room'),
+        child: jam.busy
+            ? const CupertinoActivityIndicator()
+            : Text(_create ? 'Create room' : 'Join room'),
       ),
       if (_invite == null)
         CupertinoButton(

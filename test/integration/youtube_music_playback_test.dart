@@ -111,7 +111,22 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'getHome':
-            return page;
+            final arguments = call.arguments as Map;
+            expect(arguments['region'], 'IN');
+            expect(arguments.containsKey('cookie'), isFalse);
+            return {
+              'sections': [
+                {
+                  'title': 'Songs',
+                  'tracks': [
+                    {...tracks.first, 'rank': 7},
+                    ...tracks.skip(1),
+                  ],
+                  'nextPage': 'songs-next',
+                },
+              ],
+              'nextPage': 'feed-next',
+            };
           case 'getCollection':
             return {
               ...page,
@@ -139,12 +154,22 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-      final home = await repository.browseHome();
-      expect(home.single.tracks.map((track) => track.albumName), [
-        'Resolved Album',
-        null,
-      ]);
-      await repository.saveTracks(home.single.tracks);
+      final home = await repository.browseHome(
+        YouTubeDiscoveryFeed.explore,
+        'IN',
+      );
+      expect(home.shelves.single.ranks, isEmpty);
+      expect(home.shelves.single.nextPage, 'songs-next');
+      expect(home.nextPage, 'feed-next');
+      final charts = await repository.browseHome(
+        YouTubeDiscoveryFeed.charts,
+        'IN',
+      );
+      expect(charts.shelves.single.ranks, {videoId: 7});
+      final homeTracks = home.shelves.single.section.tracks;
+      expect(homeTracks.map((track) => track.albumName), [null, null]);
+      expect(albumRequests, isEmpty);
+      await repository.saveTracks(homeTracks);
 
       final search = await repository.searchSongs('Song');
       expect(search.tracks.map((track) => track.albumName), [
@@ -153,7 +178,6 @@ void main() {
       ]);
       expect(albumRequests, [
         [videoId, unknownId],
-        [unknownId],
       ]);
 
       final album = await repository.browseAlbum((
@@ -175,12 +199,12 @@ void main() {
         'Collection Title',
         'Collection Title',
       ]);
-      final refreshedHome = await repository.browseHome();
-      expect(refreshedHome.single.tracks.map((track) => track.albumName), [
+      final refreshedSearch = await repository.searchSongs('Song');
+      expect(refreshedSearch.tracks.map((track) => track.albumName), [
         'Resolved Album',
         'Collection Title',
       ]);
-      expect(albumRequests, hasLength(2));
+      expect(albumRequests, hasLength(1));
     },
   );
 

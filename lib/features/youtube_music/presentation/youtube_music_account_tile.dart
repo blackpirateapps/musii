@@ -13,12 +13,14 @@ class YouTubeMusicAccountTile extends ConsumerStatefulWidget {
     this.showStatus = false,
     this.manageAccount = false,
     this.compact = false,
+    this.homeSetup = false,
   });
 
   final bool reconnect;
   final bool showStatus;
   final bool manageAccount;
   final bool compact;
+  final bool homeSetup;
 
   @override
   ConsumerState<YouTubeMusicAccountTile> createState() =>
@@ -113,6 +115,21 @@ class _YouTubeMusicAccountTileState
         : account == null || (reconnect && !widget.manageAccount)
         ? () => _changeAccount(signIn: true)
         : () => _showAccountActions(account.name);
+    if (widget.homeSetup) {
+      return HomeActionRow(
+        icon: busy
+            ? const CupertinoActivityIndicator()
+            : Image.asset(
+                'assets/brands/youtube_music.png',
+                width: 26,
+                height: 26,
+                cacheWidth: (26 * MediaQuery.devicePixelRatioOf(context))
+                    .round(),
+              ),
+        title: title,
+        onPressed: action,
+      );
+    }
     if (widget.compact) {
       return Align(
         alignment: AlignmentDirectional.centerStart,

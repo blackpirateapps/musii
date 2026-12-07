@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../recently_played/domain/recent_playback.dart';
 import '../../domain/entities/music_entities.dart';
 
@@ -20,6 +23,50 @@ enum HomeSource {
 
   static String labelFor(Track track) =>
       track.youtubeVideoId != null ? youtube.label : drive.label;
+}
+
+final homeSourceProvider = NotifierProvider<HomeSourceNotifier, HomeSource>(
+  HomeSourceNotifier.new,
+);
+
+class HomeSourceNotifier extends Notifier<HomeSource> {
+  bool _restoring = true;
+  Future<void> _pendingWrite = Future.value();
+
+  @override
+  HomeSource build() {
+    unawaited(_restore());
+    return HomeSource.all;
+  }
+
+  Future<void> _restore() async {
+    try {
+      final name = await ref.read(settingsRepositoryProvider).getHomeSource();
+      if (!ref.mounted || !_restoring) return;
+      for (final source in HomeSource.values) {
+        if (source.name == name) state = source;
+      }
+    } catch (_) {
+      // The default remains usable while storage is unavailable.
+    } finally {
+      _restoring = false;
+    }
+  }
+
+  void select(HomeSource source) {
+    final changed = source != state;
+    if (!changed && !_restoring) return;
+    _restoring = false;
+    if (changed) state = source;
+    final settings = ref.read(settingsRepositoryProvider);
+    _pendingWrite = _pendingWrite.then((_) async {
+      try {
+        await settings.setHomeSource(source.name);
+      } catch (_) {
+        // The selection still applies to this app session.
+      }
+    });
+  }
 }
 
 // The repository supplies one row per canonical ID, ordered by played_at
@@ -51,6 +98,7 @@ final continueListeningProvider = Provider.autoDispose
           (isLoaded || canPlay(active))) {
         return (track: active, resumePosition: null);
       }
+      if (ref.watch(jamControlsProvider).value?.joined == true) return null;
       final history = ref.watch(homeHistoryProvider(source)) ?? [];
       for (final entry in history) {
         if (canPlay(entry.track)) return entry;
