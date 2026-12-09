@@ -522,6 +522,8 @@ Manually dispatch **Build and Release Musii APKs** from **Actions** on the branc
 
 Jam is enabled by the build-time `MUSII_JAM_BASE_URL`. The app-scoped controller in `lib/features/jam` owns membership, clock synchronization, and scheduled transitions. It shares the existing `MusiiAudioHandler` with app and Android media-session actions. The handler routes participant actions through the controller and applies scheduled player updates directly. Solo state is saved before entering and restored paused on exit. The room queue, anchors, and credentials stay outside the Drift playback tables. Jam uses the existing on-device YouTube catalog and stream refresh path. Playback history, Last.fm, and ListenBrainz follow local playback. Entering or leaving a room ends the local ListenBrainz listening session, and room seeks keep the current entry’s session.
 
+The Start and Join setup sheet keeps both drafts in the open modal. Incoming links prefill Join, and typed and pasted links use the shared invite parser. The Jam controller saves the submitted display name and drives the transition to the room. [Setup sheet](../lib/features/jam/presentation/jam_setup_sheet.dart)
+
 Jam playback retains known artwork and album names from the on-device catalog or the solo selection. An uncataloged cover uses the same YouTube thumbnail as the Jam queue. Now Playing and the Android media item share the resolved artwork.
 
 Android shows pending feedback for Jam catalog selection, Next, and Play before a room acknowledgement arrives. The feedback follows accepted commands through the room timeline and yields to local audio loading when the player takes over. Now Playing and the catalog dock announce results through live regions.

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
@@ -15,6 +16,7 @@ import 'package:musii/features/jam/data/jam_controller.dart';
 import 'package:musii/features/jam/data/jam_transport.dart';
 import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/jam/presentation/jam_providers.dart';
+import 'package:musii/features/jam/presentation/jam_sheet.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
@@ -526,6 +528,7 @@ void main() {
     var busy = false;
     var joined = false;
     var connection = JamConnection.offline;
+    String? message = 'The previous Jam ended.';
     when(() => jam.addListener(any())).thenAnswer(
       (call) =>
           updates.addListener(call.positionalArguments.single as VoidCallback),
@@ -537,6 +540,7 @@ void main() {
     );
     when(() => jam.busy).thenAnswer((_) => busy);
     when(() => jam.joined).thenAnswer((_) => joined);
+    when(() => jam.message).thenAnswer((_) => message);
     when(() => jam.connection).thenAnswer((_) => connection);
     when(() => jam.controlsPlayback).thenReturn(false);
     when(() => jam.playbackPending(JamAction.play)).thenReturn(false);
@@ -552,7 +556,15 @@ void main() {
     when(() => transport.baseUrl).thenReturn(Uri.parse('https://jam.example'));
     when(() => jam.transport).thenReturn(transport);
     final created = Completer<bool>();
+    var createAttempts = 0;
     when(() => jam.create('Listener')).thenAnswer((_) {
+      message = null;
+      if (++createAttempts == 2) {
+        joined = true;
+        connection = JamConnection.reconnecting;
+        updates.value++;
+        return Future.value(true);
+      }
       busy = true;
       updates.value++;
       return created.future;
@@ -570,25 +582,90 @@ void main() {
     await tester.tap(find.text('Start a Jam'));
     await tester.tap(find.text('Start a Jam'), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(find.byType(CupertinoTextField), findsOneWidget);
-    await tester.tap(find.text('Create room'));
+    final name = find.byType(CupertinoTextField);
+    final create = find.widgetWithText(CupertinoButton, 'Create room');
+    expect(name, findsOneWidget);
+    expect(
+      tester.widget<CupertinoTextField>(name).controller!.text,
+      'Listener',
+    );
+    expect(find.text('The previous Jam ended.'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('The previous Jam ended.')).dy,
+      lessThan(
+        tester.getTopLeft(find.text('Create a room and invite friends.')).dy,
+      ),
+    );
+    await tester.enterText(name, '');
+    await tester.pump();
+    expect(tester.widget<CupertinoButton>(create).onPressed, isNull);
+    await tester.enterText(name, List.filled(25, 'A').join());
+    await tester.pump();
+    expect(find.text(jamStatusMessage('INVALID_NAME')), findsOneWidget);
+    expect(tester.widget<CupertinoButton>(create).onPressed, isNull);
+    verifyNever(() => jam.create(any()));
+    await tester.enterText(name, 'Listener');
+    await tester.pump();
+    final createSize = tester.getSize(create);
+    expect(
+      tester.widget<CupertinoButton>(create).color,
+      const Color(0xFFC91C62),
+    );
+    await tester.tap(create);
+    await tester.tap(create);
     await tester.pump(const Duration(milliseconds: 100));
     verify(() => jam.create('Listener')).called(1);
-    expect(find.text('Create room'), findsNothing);
+    expect(tester.widget<CupertinoButton>(create).onPressed, isNull);
+    expect(
+      tester.widget<CupertinoButton>(create).disabledColor,
+      const Color(0xFFC91C62),
+    );
+    expect(tester.getSize(create), createSize);
     busy = false;
+    message = 'Creation could not be confirmed.';
     created.complete(false);
     updates.value++;
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Done'));
+    expect(find.text(message!), findsWidgets);
+    expect(
+      tester.widget<CupertinoTextField>(name).controller!.text,
+      'Listener',
+    );
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.text('Up next'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Done'));
+    await tester.pumpAndSettle();
+    joined = false;
+    connection = JamConnection.offline;
+    updates.value++;
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Join a Jam'));
     await tester.pumpAndSettle();
+    final join = find.widgetWithText(CupertinoButton, 'Join room');
+    final url = find.byType(CupertinoTextField).first;
+    expect(find.text('Paste invite link'), findsOneWidget);
+    expect(tester.widget<CupertinoButton>(join).onPressed, isNull);
+    expect(
+      tester.getSemantics(join).flagsCollection.isEnabled,
+      Tristate.isFalse,
+    );
+    expect(
+      tester.widget<CupertinoButton>(join).disabledColor,
+      const Color(0xFF514162),
+    );
+    await tester.enterText(url, 'https://other.example/join');
+    await tester.pump();
+    expect(find.text('Paste a valid Musii Jam invite link.'), findsOneWidget);
+    expect(tester.widget<CupertinoButton>(join).onPressed, isNull);
     await tester.enterText(
-      find.widgetWithText(CupertinoTextField, 'Jam invite link'),
+      url,
       'https://jam.example/join#room=$room&invite=$secret',
     );
-    await tester.tap(find.text('Join room'));
+    await tester.pump();
+    expect(find.text('Paste a valid Musii Jam invite link.'), findsNothing);
+    await tester.tap(join);
     await tester.pumpAndSettle();
     final invite =
         verify(() => jam.join('Listener', captureAny())).captured.single
@@ -610,6 +687,220 @@ void main() {
     expect(find.text('Start a Jam'), findsOneWidget);
     expect(find.text('Join a Jam'), findsOneWidget);
     verifyNever(jam.leave);
+  });
+
+  testWidgets(
+    'Jam setup retains drafts and validates pasted and incoming links',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      final jam = _HomeJam();
+      final transport = _HomeJamTransport();
+      when(() => transport.baseUrl)
+          .thenReturn(Uri.parse('https://jam.example'));
+      when(() => jam.transport).thenReturn(transport);
+      when(() => jam.busy).thenReturn(false);
+      when(() => jam.joined).thenReturn(false);
+      when(() => jam.previousName()).thenAnswer((_) async => 'Listener');
+      when(() => jam.message).thenReturn(jamStatusMessage('INVITE_EXPIRED'));
+      when(() => jam.join(any(), any())).thenAnswer((_) async => false);
+
+      const room = 'abcdefghijklmnopqrstuv';
+      final secret = List.filled(43, 'A').join();
+      final inviteUrl = 'https://jam.example/join#room=$room&invite=$secret';
+      var clipboardReads = 0;
+      String? clipboardText;
+      var clipboardDenied = false;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method != 'Clipboard.getData') return null;
+        clipboardReads++;
+        if (clipboardDenied) throw PlatformException(code: 'denied');
+        return clipboardText == null ? null : {'text': clipboardText};
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      await mount(tester, jam: jam, driveConnected: false, history: []);
+      final start = find.text('Start');
+      final join = find.text('Join');
+      final close = find.bySemanticsLabel('Close Jam setup');
+      final invite = find.byType(CupertinoTextField).first;
+      final name = find.byType(CupertinoTextField).last;
+      final submit = find.widgetWithText(CupertinoButton, 'Join room');
+      String fieldValue(Finder finder) =>
+          tester.widget<CupertinoTextField>(finder).controller!.text;
+
+      await tester.tap(find.text('Join a Jam'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel('Join'))
+            .flagsCollection
+            .isSelected,
+        Tristate.isTrue,
+      );
+      expect(find.bySemanticsLabel(RegExp('Invite link')), findsOneWidget);
+      expect(find.bySemanticsLabel('Display name'), findsOneWidget);
+      expect(clipboardReads, 0);
+      await tester.enterText(name, 'Maya');
+      await tester.enterText(invite, inviteUrl);
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(fieldValue(name), 'Maya');
+      await tester.tap(join);
+      await tester.pumpAndSettle();
+      expect(fieldValue(name), 'Maya');
+      expect(fieldValue(invite), inviteUrl);
+      verifyNever(() => jam.create(any()));
+      verifyNever(() => jam.join(any(), any()));
+
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(clipboardReads, 1);
+      expect(fieldValue(invite), inviteUrl);
+      expect(
+        find.text('Could not paste a link. Enter it manually.'),
+        findsOneWidget,
+      );
+      clipboardDenied = true;
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(clipboardReads, 2);
+      expect(fieldValue(invite), inviteUrl);
+      clipboardDenied = false;
+      clipboardText = 'invalid invite';
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paste a valid Musii Jam invite link.'), findsOneWidget);
+      expect(tester.widget<CupertinoButton>(submit).onPressed, isNull);
+      clipboardText = ' $inviteUrl ';
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(fieldValue(invite), inviteUrl);
+      expect(tester.widget<CupertinoButton>(submit).onPressed, isNotNull);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      verify(() => jam.join('Maya', any())).called(1);
+      final expired = find.text(jamStatusMessage('INVITE_EXPIRED'));
+      expect(expired, findsNWidgets(2));
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(expired, findsOneWidget);
+      await tester.tap(join);
+      await tester.pumpAndSettle();
+      expect(fieldValue(invite), inviteUrl);
+      await tester.enterText(invite, '');
+      await tester.pumpAndSettle();
+      expect(expired, findsOneWidget);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+
+      unawaited(
+        openIncomingJam(
+          tester.element(find.byType(HomePage)),
+          jam,
+          JamInvite(room, secret),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(fieldValue(invite), inviteUrl);
+      expect(fieldValue(name), 'Listener');
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      await tester.tap(join);
+      await tester.pumpAndSettle();
+      expect(fieldValue(invite), inviteUrl);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      final prefilled =
+          verify(() => jam.join('Listener', captureAny())).captured.single
+              as JamInvite;
+      expect((prefilled.roomId, prefilled.secret), (room, secret));
+      final pending = Completer<bool>();
+      when(() => jam.join('Listener', any())).thenAnswer((_) => pending.future);
+      await tester.tap(submit);
+      await tester.pump();
+      expect(tester.widget<CupertinoButton>(submit).onPressed, isNull);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      pending.complete(false);
+      await tester.pump();
+      expect(close, findsNothing);
+      expect(find.text('Musii Jam'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Jam setup scrolls above the keyboard with large text', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+    tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 20);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(highContrast: true);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final jam = _HomeJam();
+    final transport = _HomeJamTransport();
+    when(() => transport.baseUrl).thenReturn(Uri.parse('https://jam.example'));
+    when(() => jam.transport).thenReturn(transport);
+    when(() => jam.busy).thenReturn(false);
+    when(() => jam.joined).thenReturn(false);
+    when(() => jam.previousName()).thenAnswer((_) async => '');
+
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: Builder(
+          builder: (context) => CupertinoPageScaffold(
+            child: Center(
+              child: CupertinoButton(
+                onPressed: () => showJamSheet(context, jam),
+                child: const Text('Show setup'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Show setup'));
+    await tester.pumpAndSettle();
+    final close = find.bySemanticsLabel('Close Jam setup');
+    final invite = find.byType(CupertinoTextField).first;
+    final name = find.byType(CupertinoTextField).last;
+    final action = find.widgetWithText(CupertinoButton, 'Join room');
+    expect(tester.getTopLeft(close).dy, greaterThanOrEqualTo(24));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(tester.testTextInput.isVisible, isFalse);
+    final inviteLabel = find.text('Invite link');
+    await tester.ensureVisible(inviteLabel);
+    await tester.pumpAndSettle();
+    await tester.tap(inviteLabel);
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.view.padding = const FakeViewPadding(top: 24);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+    await tester.pumpAndSettle();
+    final secret = List.filled(43, 'A').join();
+    await tester.enterText(
+      invite,
+      'https://jam.example/join#room=abcdefghijklmnopqrstuv&invite=$secret',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CupertinoTextField>(name).focusNode!.hasFocus, isTrue);
+    await tester.enterText(name, 'Long display name');
+    await tester.ensureVisible(action);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(action).dy, lessThanOrEqualTo(568 - 270));
+    expect(tester.getSize(action).height, greaterThanOrEqualTo(44));
+    expect(tester.widget<CupertinoButton>(action).onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
   });
 
   for (final (width, scale, brightness) in [
