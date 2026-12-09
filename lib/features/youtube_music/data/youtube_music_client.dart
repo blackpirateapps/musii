@@ -25,6 +25,14 @@ typedef YouTubeAudioStream = ({
 
 enum YouTubeDiscoveryFeed { charts, explore, home }
 
+typedef YouTubePlaybackTracking = ({
+  String playback,
+  String watchtime,
+  String? atr,
+});
+
+typedef YouTubeWatchRange = ({int startMs, int endMs});
+
 typedef YouTubeDiscoveryPage = ({
   List<({YouTubeHomeShelf shelf, Map<String, int> ranks, String? nextPage})>
   shelves,
@@ -96,6 +104,46 @@ class YouTubeMusicClient {
   Future<String?> getAccountPhoto(String cookie) async {
     final response = await _request('getAccountProfile', {'cookie': cookie});
     return _httpsUri(response['photoUrl'])?.toString();
+  }
+
+  Future<YouTubePlaybackTracking?> getPlaybackTracking(
+    String videoId,
+    String nonce,
+    String cookie,
+  ) async {
+    final result = await _request('getPlaybackTracking', {
+      'videoId': videoId,
+      'nonce': nonce,
+      'cookie': cookie,
+    });
+    final playback = _nonEmptyText(result['playback']);
+    final watchtime = _nonEmptyText(result['watchtime']);
+    if (playback == null || watchtime == null) return null;
+    return (
+      playback: playback,
+      watchtime: watchtime,
+      atr: _nonEmptyText(result['atr']),
+    );
+  }
+
+  Future<void> reportPlayback(
+    String url,
+    String kind,
+    String nonce,
+    String cookie, {
+    List<YouTubeWatchRange> ranges = const [],
+  }) async {
+    String seconds(int ms) => (ms / 1000).toStringAsFixed(3);
+    await _request('reportPlayback', {
+      'url': url,
+      'kind': kind,
+      'nonce': nonce,
+      'cookie': cookie,
+      if (ranges.isNotEmpty) ...{
+        'start': ranges.map((range) => seconds(range.startMs)).join(','),
+        'end': ranges.map((range) => seconds(range.endMs)).join(','),
+      },
+    });
   }
 
   Future<YouTubeDiscoveryPage> getHome(

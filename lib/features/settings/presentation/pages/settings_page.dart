@@ -16,6 +16,7 @@ import '../../../library/domain/entities/sync_progress.dart';
 import '../../../library/presentation/widgets/sync_progress_sheet.dart';
 import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
+import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
 import '../../domain/entities/app_theme_mode.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -524,6 +525,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     onTap: _showClearCacheConfirm,
                   ),
+                ],
+              ),
+
+              CupertinoListSection.insetGrouped(
+                header: const Text('YOUTUBE MUSIC'),
+                children: const [
+                  YouTubeMusicAccountTile(
+                    showStatus: true,
+                    manageAccount: true,
+                  ),
+                  YouTubeMusicHistoryTile(),
                 ],
               ),
 

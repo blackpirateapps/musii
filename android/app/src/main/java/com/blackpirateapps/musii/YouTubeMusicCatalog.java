@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 final class YouTubeMusicCatalog {
@@ -459,6 +460,19 @@ final class YouTubeMusicCatalog {
     private JsonObject request(String endpoint, String key, Object value, String continuation,
                                String params, YouTubeMusicSession session, String region,
                                boolean regionalCharts) throws IOException, ExtractionException {
+        return request(endpoint, key, value, continuation, params, session, region, regionalCharts, null);
+    }
+
+    Map<String, String> getPlaybackTracking(String videoId, String nonce, YouTubeMusicSession session)
+            throws IOException, ExtractionException {
+        JsonObject response = request("player", "videoId", videoId, null, null, session,
+            country(), false, nonce);
+        return YouTubeMusicHistory.trackingUrls(response);
+    }
+
+    private JsonObject request(String endpoint, String key, Object value, String continuation,
+                               String params, YouTubeMusicSession session, String region,
+                               boolean regionalCharts, String playbackNonce) throws IOException, ExtractionException {
         var body = JsonWriter.string()
             .object()
                 .object("context")
@@ -473,6 +487,15 @@ final class YouTubeMusicCatalog {
         if (key != null && (!"browse".equals(endpoint) || continuation == null)) body.value(key, value);
         if (regionalCharts) {
             body.object("formData").array("selectedValues").value(region).end().end();
+        }
+        if (playbackNonce != null) {
+            body.value("cpn", playbackNonce)
+                .value("contentCheckOk", true)
+                .value("racyCheckOk", true)
+                .object("playbackContext").object("contentPlaybackContext")
+                    .value("html5Preference", "HTML5_PREF_WANTS")
+                    .value("signatureTimestamp", TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis()))
+                .end().end();
         }
         if (params != null) body.value("params", params);
         String url = YouTubeMusicSession.ORIGIN + "/youtubei/v1/" + endpoint + "?prettyPrint=false";

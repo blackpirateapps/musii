@@ -105,6 +105,9 @@ Future<void> bootstrap() async {
   audioHandler.listenBrainzCoordinator = rootContainer.read(
     listenBrainzPlaybackCoordinatorProvider,
   );
+  audioHandler.youtubeMusicHistory = rootContainer.read(
+    youtubeMusicPlaybackHistoryProvider,
+  );
 
   // Start background listening sync watchers.
   rootContainer.read(lastFmSyncServiceProvider);

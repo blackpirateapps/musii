@@ -42,6 +42,7 @@ import '../../features/last_fm/presentation/providers/last_fm_providers.dart';
 import '../../features/listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../features/youtube_music/data/youtube_music_account_repository.dart';
 import '../../features/youtube_music/data/youtube_music_client.dart';
+import '../../features/youtube_music/data/youtube_music_playback_history.dart';
 import '../../features/youtube_music/data/youtube_music_repository.dart';
 import '../../features/youtube_music/domain/youtube_music_account.dart';
 
@@ -310,6 +311,58 @@ final activeYouTubeMusicAccountProvider = Provider<YouTubeMusicAccount?>((ref) {
       : account;
 });
 
+final youtubeMusicHistoryEnabledProvider =
+    AsyncNotifierProvider<YouTubeMusicHistoryEnabledNotifier, bool>(
+      YouTubeMusicHistoryEnabledNotifier.new,
+      retry: (_, _) => null,
+    );
+
+class YouTubeMusicHistoryEnabledNotifier extends AsyncNotifier<bool> {
+  @override
+  Future<bool> build() =>
+      ref.watch(settingsRepositoryProvider).getYouTubeMusicHistoryEnabled();
+
+  Future<void> setEnabled(bool enabled) async {
+    final previous = state.value;
+    if (previous == null || previous == enabled || state.isLoading) return;
+    state = const AsyncLoading();
+    try {
+      await ref
+          .read(settingsRepositoryProvider)
+          .setYouTubeMusicHistoryEnabled(enabled);
+      if (ref.mounted) state = AsyncData(enabled);
+    } catch (_) {
+      if (ref.mounted) state = AsyncData(previous);
+      rethrow;
+    }
+  }
+}
+
+final _youtubeMusicHistoryAccountProvider = Provider<YouTubeMusicAccount?>((
+  ref,
+) {
+  if (ref.watch(youtubeMusicHistoryEnabledProvider).value != true) return null;
+  return ref.watch(activeYouTubeMusicAccountProvider);
+});
+
+final youtubeMusicPlaybackHistoryProvider =
+    Provider<YouTubeMusicPlaybackHistory>((ref) {
+      final history = YouTubeMusicPlaybackHistory(
+        ref.watch(youtubeMusicClientProvider),
+        cookieFor: ref.watch(youtubeMusicAccountRepositoryProvider).cookieFor,
+        onAuthenticationFailure: (account) => ref
+            .read(youtubeMusicExpiredAccountProvider.notifier)
+            .expire(account),
+      );
+      ref.listen(
+        _youtubeMusicHistoryAccountProvider,
+        (_, account) => history.configure(account),
+        fireImmediately: true,
+      );
+      ref.onDispose(() => history.configure(null));
+      return history;
+    });
+
 final youtubeMusicAccountPhotoProvider = FutureProvider.autoDispose
     .family<String?, YouTubeMusicAccount>((ref, account) {
       return ref
@@ -347,6 +400,7 @@ final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
     connectivityService: connectivity,
     lastFmCoordinator: lastFmCoordinator,
     listenBrainzCoordinator: ref.watch(listenBrainzPlaybackCoordinatorProvider),
+    youtubeMusicHistory: ref.watch(youtubeMusicPlaybackHistoryProvider),
     youtubeMusic: ref.watch(youtubeMusicClientProvider),
   );
   return handler;

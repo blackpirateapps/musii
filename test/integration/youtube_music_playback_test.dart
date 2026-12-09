@@ -20,7 +20,9 @@ import 'package:musii/features/playback/data/repositories/playback_repository_im
 import 'package:musii/features/recently_played/data/repositories/recently_played_repository_impl.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_playback_history.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
+import 'package:musii/features/youtube_music/domain/youtube_music_account.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_link.dart';
 
@@ -229,6 +231,7 @@ void main() {
       final lateStream = Completer<Map<String, String>>();
       final albumLookup = Completer<Map<String, String>>();
       final resolving = Completer<void>();
+      final watchtime = Completer<Map<Object?, Object?>>();
       var resolves = 0;
       const freshUrl = 'https://example.com/fresh';
       const retryUrl = 'https://example.com/refreshed';
@@ -236,6 +239,20 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getPlaybackTracking') {
+          expect((call.arguments as Map)['videoId'], videoId);
+          return {
+            'playback': 'https://s.youtube.com/api/stats/playback',
+            'watchtime': 'https://s.youtube.com/api/stats/watchtime',
+          };
+        }
+        if (call.method == 'reportPlayback') {
+          final arguments = call.arguments as Map<Object?, Object?>;
+          if (arguments['kind'] == 'watchtime' && !watchtime.isCompleted) {
+            watchtime.complete(arguments);
+          }
+          return <String, Object?>{};
+        }
         if (call.method == 'getAlbumNames') {
           expect(call.arguments, {
             'videoIds': [videoId],
@@ -360,7 +377,15 @@ void main() {
         youtubeMusic: client,
         player: player,
       );
-      final playback = handler();
+      var elapsed = Duration.zero;
+      final playback = handler()
+        ..youtubeMusicHistory = (YouTubeMusicPlaybackHistory(
+          client,
+          cookieFor: (_) => 'SAPISID=test',
+          onAuthenticationFailure: (_) =>
+              fail('Unexpected authentication failure'),
+          elapsed: () => elapsed,
+        )..configure(const YouTubeMusicAccount('YouTube account')));
       const savedDrivePosition = Duration(seconds: 5);
       await PlaybackRepositoryImpl(audioHandler: playback).playTrack(
         first,
@@ -409,7 +434,13 @@ void main() {
           .called(1);
 
       const resumePosition = Duration(seconds: 9);
+      positions.add(Duration.zero);
+      elapsed = resumePosition;
+      when(() => player.position).thenReturn(resumePosition);
       positions.add(resumePosition);
+      final reported = await watchtime.future;
+      expect(reported['start'], '0.000');
+      expect(reported['end'], '9.000');
       final recovered = playback.snapshotStream.firstWhere(
         (snapshot) =>
             !snapshot.isLoadingTrack && snapshot.position == resumePosition,

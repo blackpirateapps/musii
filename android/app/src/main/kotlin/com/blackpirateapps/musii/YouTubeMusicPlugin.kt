@@ -19,6 +19,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
     private lateinit var channel: MethodChannel
     private lateinit var worker: ExecutorService
     private lateinit var catalogWorker: ExecutorService
+    private lateinit var historyWorker: ExecutorService
     private val resolver = YouTubeMusicResolver()
     private val catalog = YouTubeMusicCatalog()
     private var activity: Activity? = null
@@ -27,6 +28,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         worker = Executors.newFixedThreadPool(2)
         catalogWorker = Executors.newFixedThreadPool(2)
+        historyWorker = Executors.newSingleThreadExecutor()
         channel = MethodChannel(binding.binaryMessenger, "musii/youtube_music")
         channel.setMethodCallHandler(this)
     }
@@ -37,8 +39,9 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
             return
         }
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
-        val needsVideo = isPlayback || call.method == "getLyrics" || call.method == "getTrackCollections"
-        val needsAccount = call.method in setOf("getLibrary", "getMixes", "getAccountProfile")
+        val isHistory = call.method == "getPlaybackTracking" || call.method == "reportPlayback"
+        val needsVideo = isPlayback || call.method in setOf("getLyrics", "getTrackCollections", "getPlaybackTracking")
+        val needsAccount = isHistory || call.method in setOf("getLibrary", "getMixes", "getAccountProfile")
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
                 "getHome", "searchSongs", "searchCollections", "getCollection", "getAlbumNames",
@@ -58,12 +61,30 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
             result.error("invalid_id", "Invalid video ID", null)
             return
         }
-        val executor = if (isPlayback) worker else catalogWorker
+        val nonce = call.argument<String>("nonce")
+        if (isHistory && !YouTubeMusicHistory.validNonce(nonce)) {
+            result.error("invalid_nonce", null, null)
+            return
+        }
+        val executor = when {
+            isPlayback -> worker
+            isHistory -> historyWorker
+            else -> catalogWorker
+        }
         executor.execute {
             val reply = runCatching {
                 when (call.method) {
                     "getTrack" -> resolver.getTrack(videoId!!)
                     "resolveAudio" -> resolver.resolveAudio(videoId!!)
+                    "getPlaybackTracking" -> catalog.getPlaybackTracking(videoId!!, nonce!!, session!!)
+                    "reportPlayback" -> YouTubeMusicHistory.report(
+                        call.argument<String>("url"),
+                        call.argument<String>("kind"),
+                        nonce!!,
+                        call.argument<String>("start"),
+                        call.argument<String>("end"),
+                        session!!,
+                    )
                     "getHome" -> catalog.getHome(
                         call.argument<String>("feed").orEmpty(),
                         call.argument<String>("region"),
@@ -160,5 +181,6 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         channel.setMethodCallHandler(null)
         worker.shutdownNow()
         catalogWorker.shutdownNow()
+        historyWorker.shutdownNow()
     }
 }

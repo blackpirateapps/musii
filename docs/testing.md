@@ -80,11 +80,14 @@ test/
 - Signed-out Home, Drive source switching, personalized Home after sign-in, library pagination, mix playback, sign-out, and paginated search with stale-response handling. [Discovery widget tests](../test/widget/youtube_music_discovery_test.dart)
 - Saved session restoration, sign-out cleanup, and cancelled or rejected sign-in. [Account tests](../test/unit/youtube_music_account_test.dart)
 - Mixed queue restoration, repeated entries, a skip during an in-flight resolution, and retry at the saved position. [Playback integration tests](../test/integration/youtube_music_playback_test.dart)
+- History sharing preference, played ranges across pauses and seeks, report continuation, and account changes. [History tests](../test/unit/youtube_music_playback_history_test.dart)
 - Schema v12 to v13 migration and preservation of Drive track references. [Database migration tests](../test/integration/database_migration_test.dart)
 - LRCLIB lookup, synchronized lyric persistence, local reuse, and plain YouTube Music fallback. [Lyrics loader tests](../test/unit/youtube_music_lyrics_loader_test.dart)
 
 These tests use doubles for platform channels and remote services. A live catalog check covers a signed-out Home load, a result from each category, and a playlist continuation. On Android, play a result, open Lyrics, and test a Drive → YouTube Music → Drive queue with the screen locked. When verifying Last.fm, use the submitted history or successful sync log to confirm delivery.
 
 On Android, sign in from YouTube Music Home with an account that has saved music and personal mixes. Open all four library categories, load another page, and play a mix. Relaunch to verify that the account restores. Sign out from the account tile and check that public discovery returns.
+
+To check history delivery, sign in with YouTube watch history enabled. Turn on **Settings → YouTube Music → Sync listening history**, play a YouTube Music song for at least 30 seconds, and check the same account's History in YouTube Music. Turn the switch off and play a different song to verify that it stays out of YouTube's history. Relaunch Musii and check the switch again.
 
 If Google offers an optional setup prompt during sign-in, tap **Not now**. Check that the dialog returns to Musii once YouTube Music verifies the session. If Google stops on another page, tap **Continue to YouTube Music** and check that the existing WebView session can finish connecting.

@@ -22,6 +22,7 @@ import '../../../playlists/domain/entities/playlist_entities.dart';
 import '../../../recently_played/data/repositories/recently_played_repository_impl.dart';
 import '../../../youtube_music/data/youtube_music_album_lookup.dart';
 import '../../../youtube_music/data/youtube_music_client.dart';
+import '../../../youtube_music/data/youtube_music_playback_history.dart';
 import '../../domain/entities/playback_repository.dart';
 import '../../domain/entities/playback_state.dart';
 
@@ -45,6 +46,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   })?
   _solo;
   ListenBrainzPlaybackCoordinator? listenBrainzCoordinator;
+  YouTubeMusicPlaybackHistory? youtubeMusicHistory;
 
   List<QueueItem> _currentQueue = [];
   int _currentIndex = 0;
@@ -69,6 +71,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     ConnectivityService? connectivityService,
     LastFmPlaybackCoordinator? lastFmCoordinator,
     this.listenBrainzCoordinator,
+    this.youtubeMusicHistory,
     YouTubeMusicClient youtubeMusic = const YouTubeMusicClient(),
     AudioPlayer? player,
   }) : _player = player ?? AudioPlayer(),
@@ -147,8 +150,9 @@ class MusiiAudioHandler extends BaseAudioHandler
       nextCount: _playNextCount,
     );
     final savedPosition = _persistState();
-    _updateListenBrainz(playing: false);
+    _updateListeningPlayback(playing: false);
     listenBrainzCoordinator?.endSession();
+    youtubeMusicHistory?.endSession();
     _jam = delegate;
     _loadGeneration++;
     _loadedTrackId = _loadingTrackId = null;
@@ -170,8 +174,9 @@ class MusiiAudioHandler extends BaseAudioHandler
   Future<void> endJam(JamPlaybackDelegate delegate) async {
     final solo = _solo;
     if (solo == null || _jam != delegate) return;
-    _updateListenBrainz(playing: false);
+    _updateListeningPlayback(playing: false);
     listenBrainzCoordinator?.endSession();
+    youtubeMusicHistory?.endSession();
     _loadGeneration++;
     _loadedTrackId = _loadingTrackId = null;
     _jamEntryId = _jamStartedEntry = _jamCompletedEntry = null;
@@ -255,7 +260,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         _jamCompletedEntry != entryId) {
       unawaited(_recordJamPosition(completed: false));
     }
-    if (seek) await _player.seek(position);
+    if (seek) await _seekPlayer(position);
     if (valid() && playing && !delegate.locallySuspended && !_player.playing) {
       unawaited(_startPlayback());
     }
@@ -463,7 +468,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       } else if (state.processingState == ProcessingState.buffering) {
         jam?.playbackBuffering();
       }
-      _updateListenBrainz(
+      _updateListeningPlayback(
         playing:
             state.playing && state.processingState == ProcessingState.ready,
       );
@@ -493,7 +498,7 @@ class MusiiAudioHandler extends BaseAudioHandler
           detectReplay: _jam == null,
         );
       }
-      _updateListenBrainz(
+      _updateListeningPlayback(
         playing:
             _player.playing &&
             _player.processingState == ProcessingState.ready &&
@@ -512,13 +517,28 @@ class MusiiAudioHandler extends BaseAudioHandler
     });
   }
 
-  void _updateListenBrainz({required bool playing}) {
+  void _updateListeningPlayback({required bool playing}) {
     final track = _snapshot.currentTrack;
     if (track != null) {
       listenBrainzCoordinator?.update(
         track,
         playing: playing,
         duration: _player.duration,
+      );
+    }
+    _updateYouTubeMusicHistory(playing: playing);
+  }
+
+  void _updateYouTubeMusicHistory({required bool playing}) {
+    final track = _snapshot.currentTrack;
+    if (track != null &&
+        _loadedTrackId == track.id &&
+        track.youtubeVideoId != null) {
+      youtubeMusicHistory?.update(
+        track.youtubeVideoId,
+        playing: playing,
+        position: _player.position,
+        speed: _player.speed,
       );
     }
   }
@@ -546,6 +566,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     }
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
+    youtubeMusicHistory?.endSession(completed: true);
     if (current != null) {
       listenBrainzCoordinator?.complete(
         current,
@@ -664,9 +685,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     bool Function()? stillCurrent,
     Future<YouTubeAudioStream?>? prefetched,
   }) async {
-    _updateListenBrainz(playing: false);
+    _updateListeningPlayback(playing: false);
     if (!retryingStream) {
       listenBrainzCoordinator?.endSession();
+      youtubeMusicHistory?.endSession();
     }
     final videoId = targetTrack.youtubeVideoId;
     _cacheRepository.setCurrentlyPlayingTrackId(
@@ -881,7 +903,8 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void _publishLoadFailure([String? message]) {
-    _updateListenBrainz(playing: false);
+    _updateListeningPlayback(playing: false);
+    youtubeMusicHistory?.endSession();
     _loadingTrackId = null;
     _loadedTrackId = null;
     _cacheRepository.setCurrentlyPlayingTrackId(null);
@@ -1002,8 +1025,9 @@ class MusiiAudioHandler extends BaseAudioHandler
       jam.suspendLocally();
       return;
     }
-    _updateListenBrainz(playing: false);
+    _updateListeningPlayback(playing: false);
     listenBrainzCoordinator?.endSession();
+    youtubeMusicHistory?.endSession();
     final stoppedGeneration = ++_loadGeneration;
     _loadedTrackId = null;
     _loadingTrackId = null;
@@ -1032,16 +1056,25 @@ class MusiiAudioHandler extends BaseAudioHandler
         _player.position > const Duration(seconds: 10) &&
         position < const Duration(seconds: 2);
     final generation = _loadGeneration;
-    await _player.seek(position);
+    await _seekPlayer(position, restartsTrack: restartsTrack);
     if (restartsTrack && generation == _loadGeneration) {
       listenBrainzCoordinator?.endSession();
-      _updateListenBrainz(
+      _updateListeningPlayback(
         playing:
             _player.playing && _player.processingState == ProcessingState.ready,
       );
     }
     _lastFmCoordinator?.onPositionUpdated(position, _player.duration);
     _broadcastPlaybackState();
+  }
+
+  Future<void> _seekPlayer(
+    Duration position, {
+    bool restartsTrack = false,
+  }) async {
+    _updateYouTubeMusicHistory(playing: false);
+    if (restartsTrack) youtubeMusicHistory?.endSession();
+    await _player.seek(position);
   }
 
   @override

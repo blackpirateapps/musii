@@ -218,3 +218,61 @@ class _YouTubeMusicProfileAvatar extends ConsumerWidget {
     );
   }
 }
+
+class YouTubeMusicHistoryTile extends ConsumerWidget {
+  const YouTubeMusicHistoryTile({super.key});
+
+  Future<void> _setEnabled(
+    BuildContext context,
+    WidgetRef ref,
+    bool enabled,
+  ) async {
+    try {
+      await ref
+          .read(youtubeMusicHistoryEnabledProvider.notifier)
+          .setEnabled(enabled);
+    } catch (_) {
+      if (!context.mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('Could not save the history setting'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final setting = ref.watch(youtubeMusicHistoryEnabledProvider);
+    final account = ref.watch(activeYouTubeMusicAccountProvider);
+    final enabled = setting.value ?? false;
+    final canChange =
+        !setting.isLoading && !setting.hasError && (account != null || enabled);
+    return CupertinoListTile(
+      title: const Text('Sync listening history'),
+      subtitle: Text(
+        setting.hasError
+            ? 'Tap to reload this setting'
+            : account == null
+            ? 'Sign in to send listens to YouTube Music'
+            : 'Send your listens to YouTube Music',
+      ),
+      onTap: setting.hasError
+          ? () => ref.invalidate(youtubeMusicHistoryEnabledProvider)
+          : null,
+      trailing: CupertinoSwitch(
+        value: enabled,
+        onChanged: canChange
+            ? (enabled) => _setEnabled(context, ref, enabled)
+            : null,
+      ),
+    );
+  }
+}
