@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/database/app_database.dart';
+import 'package:musii/core/storage/secure_credential_store.dart';
 import 'package:musii/features/settings/data/repositories/settings_repository_impl.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_playback_history.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_account.dart';
@@ -30,6 +34,80 @@ void main() {
     await restored.setYouTubeMusicHistoryEnabled(false);
     expect(await settings.getYouTubeMusicHistoryEnabled(), isFalse);
   });
+
+  test(
+    'background playback follows history settings without a widget listener',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      const client = YouTubeMusicClient(channel);
+      final accounts = YouTubeMusicAccountRepository(
+        InMemoryCredentialStore({
+          'youtube_music_session':
+              '{"name":"Listener","cookie":"SAPISID=fixture"}',
+        }),
+        client,
+      );
+      final container = ProviderContainer.test(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          youtubeMusicClientProvider.overrideWithValue(client),
+          youtubeMusicAccountRepositoryProvider.overrideWithValue(accounts),
+        ],
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'getPlaybackTracking' ? tracking : {};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final history = container.read(youtubeMusicPlaybackHistoryProvider);
+      await container.read(youtubeMusicHistoryEnabledProvider.future);
+
+      Future<void> finishShortTrack() async {
+        history.update(
+          videoId,
+          playing: true,
+          position: Duration.zero,
+          speed: 1,
+        );
+        history.update(
+          videoId,
+          playing: false,
+          position: const Duration(milliseconds: 100),
+          speed: 1,
+        );
+        history.endSession(completed: true);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await finishShortTrack();
+      expect(calls, isEmpty);
+
+      final settings = container.read(
+        youtubeMusicHistoryEnabledProvider.notifier,
+      );
+      await settings.setEnabled(true);
+      await container.read(youtubeMusicAccountProvider.future);
+      await container.pump();
+      await finishShortTrack();
+      expect(calls.map((call) => call.method), [
+        'getPlaybackTracking',
+        'reportPlayback',
+        'reportPlayback',
+        'reportPlayback',
+      ]);
+      expect((calls.first.arguments as Map)['cookie'], 'SAPISID=fixture');
+
+      calls.clear();
+      await settings.setEnabled(false);
+      await container.pump();
+      await finishShortTrack();
+      expect(calls, isEmpty);
+    },
+  );
 
   group('playback history', () {
     final messenger =

@@ -356,12 +356,16 @@ final youtubeMusicPlaybackHistoryProvider =
             .read(youtubeMusicExpiredAccountProvider.notifier)
             .expire(account),
       );
-      ref.listen(
+      // Playback outlives widget subscriptions, including when the screen is locked.
+      final accountSubscription = ref.container.listen(
         _youtubeMusicHistoryAccountProvider,
         (_, account) => history.configure(account),
         fireImmediately: true,
       );
-      ref.onDispose(() => history.configure(null));
+      ref.onDispose(() {
+        accountSubscription.close();
+        history.configure(null);
+      });
       return history;
     });
 
