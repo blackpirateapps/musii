@@ -177,6 +177,8 @@ void main() {
         }
         if (request.url.host == 'u6.y.qq.com') {
           expect(request.url.path, '/cgi-bin/musicu.fcg');
+          expect(request.headers['accept-encoding'], 'identity');
+          expect(request.headers['cookie'], isNull);
           final body = jsonDecode(request.url.queryParameters['data']!);
           expect(
             body['req_1']['param']['query'],

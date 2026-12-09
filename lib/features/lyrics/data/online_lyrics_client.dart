@@ -47,7 +47,13 @@ class OnlineLyricsClient {
   static const _userAgent = 'Musii (https://github.com/blackpirateapps/musii)';
   static const _neteaseReferer = 'https://music.163.com/';
   static const _qqReferer = 'https://y.qq.com/portal/player.html';
-  static const _qqLanguage = 'zh-CN,zh;q=0.9';
+  static const _qqWebHeaders = {
+    'Accept-Encoding': 'identity',
+    'Accept-Language': 'zh-CN,zh;q=0.9',
+    'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+  };
 
   final http.Client _http;
   final YouTubeMusicClient _youtube;
@@ -213,7 +219,7 @@ class OnlineLyricsClient {
         await _get(
           Uri.https(host, path, params),
           referer: referer,
-          language: _qqLanguage,
+          headers: _qqWebHeaders,
         ),
       );
       _checkCode(response, 0, 'QQ Music');
@@ -235,7 +241,7 @@ class OnlineLyricsClient {
   Future<Object?> _get(
     Uri uri, {
     String? referer,
-    String? language,
+    Map<String, String> headers = const {},
     bool missingOn404 = false,
   }) async {
     final response = await _http
@@ -244,8 +250,8 @@ class OnlineLyricsClient {
           headers: {
             'User-Agent': _userAgent,
             'Accept': 'application/json',
-            'Accept-Language': ?language,
             'Referer': ?referer,
+            ...headers,
           },
         )
         .timeout(_timeout);
