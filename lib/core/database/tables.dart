@@ -355,6 +355,17 @@ class Lyrics extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+@DataClassName('OnlineLyricRow')
+class OnlineLyrics extends Table {
+  TextColumn get trackId => text()();
+  TextColumn get source => text()();
+  TextColumn get metadataKey => text()();
+  TextColumn get rawText => text()();
+
+  @override
+  Set<Column> get primaryKey => {trackId, source, metadataKey};
+}
+
 @DataClassName('LyricLineRow')
 class LyricLines extends Table {
   TextColumn get id => text()();

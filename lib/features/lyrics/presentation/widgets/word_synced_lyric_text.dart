@@ -11,6 +11,7 @@ class WordSyncedLyricText extends StatelessWidget {
   final TextAlign textAlign;
   final int? nextLineTimestampMs;
   final bool enableSimulatedLineSweep;
+  final Color? inactiveColor;
 
   const WordSyncedLyricText({
     super.key,
@@ -22,6 +23,7 @@ class WordSyncedLyricText extends StatelessWidget {
     this.textAlign = TextAlign.left,
     this.nextLineTimestampMs,
     this.enableSimulatedLineSweep = true,
+    this.inactiveColor,
   });
 
   static int simulatedSweepDurationMs(int startMs, int? nextLineMs) {
@@ -32,9 +34,11 @@ class WordSyncedLyricText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activeColor = isDark ? CupertinoColors.white : CupertinoColors.black;
-    final inactiveColor = isDark
-        ? CupertinoColors.white.withOpacity(0.38)
-        : CupertinoColors.black.withOpacity(0.38);
+    final inactiveColor =
+        this.inactiveColor ??
+        (isDark
+            ? CupertinoColors.white.withOpacity(0.38)
+            : CupertinoColors.black.withOpacity(0.38));
 
     // 1. If no word timing data (standard LRC):
     if (!line.hasWords) {
@@ -99,6 +103,7 @@ class WordSyncedLyricText extends StatelessWidget {
       return RichText(
         text: TextSpan(children: spans),
         textAlign: textAlign,
+        textScaler: MediaQuery.textScalerOf(context),
       );
     }
 
@@ -139,6 +144,7 @@ class WordSyncedLyricText extends StatelessWidget {
     return RichText(
       text: TextSpan(children: spans),
       textAlign: textAlign,
+      textScaler: MediaQuery.textScalerOf(context),
     );
   }
 }

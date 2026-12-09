@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -24,7 +25,8 @@ import '../../features/library/domain/entities/sync_progress.dart';
 import '../../features/metadata/data/datasources/artist_artwork_downloader.dart';
 import '../../features/metadata/data/repositories/metadata_extractor_impl.dart';
 import '../../features/lyrics/data/repositories/lyrics_repository_impl.dart';
-import '../../features/lyrics/data/youtube_music_lyrics_loader.dart';
+import '../../features/lyrics/data/online_lyrics_client.dart';
+import '../../features/lyrics/data/repositories/online_lyrics_repository.dart';
 import '../../features/lyrics/domain/entities/lyric_model.dart';
 import '../../features/lyrics/domain/repositories/lyrics_repository.dart';
 import '../../features/playback/data/repositories/playback_repository_impl.dart';
@@ -452,30 +454,89 @@ final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
   return LyricsRepositoryImpl(database: db);
 });
 
-final youtubeMusicLyricsLoaderProvider = Provider<YouTubeMusicLyricsLoader>((
-  ref,
-) {
+final onlineLyricsRepositoryProvider = Provider<OnlineLyricsRepository>((ref) {
   final httpClient = http.Client();
   ref.onDispose(httpClient.close);
-  return YouTubeMusicLyricsLoader(
-    lyrics: ref.watch(lyricsRepositoryProvider),
-    youtube: ref.watch(youtubeMusicClientProvider),
-    httpClient: httpClient,
+  return OnlineLyricsRepository(
+    ref.watch(appDatabaseProvider),
+    OnlineLyricsClient(httpClient, ref.watch(youtubeMusicClientProvider)),
   );
 });
 
-final youtubeMusicLyricsProvider = FutureProvider.autoDispose
-    .family<void, Track>((ref, track) async {
+typedef LyricsRequest = ({LyricsTrack track, LyricSource? source});
+
+final availableOnlineLyricsSourcesProvider = Provider.autoDispose
+    .family<List<LyricSource>, LyricsTrack>(
+      (ref, track) => onlineLyricSources(
+        track,
+        supportsYouTube:
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+      ),
+    );
+
+final onlineLyricsProvider = FutureProvider.autoDispose
+    .family<TrackLyrics?, LyricsRequest>((ref, request) {
+      final (:track, :source) = request;
+      final available = ref.watch(availableOnlineLyricsSourcesProvider(track));
+      final sources = source == null
+          ? available
+          : available.where((s) => s == source).toList();
+      if (sources.isEmpty) return null;
       final player = ref.read(playerStateProvider).value;
-      await ref
-          .watch(youtubeMusicLyricsLoaderProvider)
-          .load(
+      final duration = player?.currentTrack?.id == track.id
+          ? player?.duration.inMilliseconds ?? 0
+          : 0;
+      var cancelled = false;
+      ref.onDispose(() => cancelled = true);
+      return ref
+          .watch(onlineLyricsRepositoryProvider)
+          .resolve(
             track,
-            playbackDuration: player?.currentTrack?.id == track.id
-                ? player?.duration
-                : null,
+            sources,
+            durationMs: duration > 0 ? duration : track.durationMs,
+            isCancelled: () => cancelled,
           );
+    }, retry: (_, _) => null);
+
+final resolvedLyricsProvider = Provider.autoDispose
+    .family<AsyncValue<TrackLyrics?>, LyricsRequest>((ref, request) {
+      final local = ref.watch(trackLyricsProvider(request.track.id));
+      final stored = local.value;
+      if (stored?.hasLyrics == true &&
+          (request.source == null || stored?.source == request.source)) {
+        return AsyncData(stored);
+      }
+      if (local.isLoading) return const AsyncLoading();
+      if (local.hasError && request.source == null) return local;
+      return ref.watch(onlineLyricsProvider(request));
     });
+
+final lyricsPlaybackItemProvider =
+    Provider<({String? trackId, String? itemId})>(
+      (ref) => ref.watch(
+        playerStateProvider.select(
+          (state) => (
+            trackId: state.value?.currentTrack?.id,
+            itemId: state.value?.currentQueueItem?.id,
+          ),
+        ),
+      ),
+    );
+
+final lyricsSourceSelectionProvider =
+    NotifierProvider<LyricsSourceSelection, LyricSource?>(
+      LyricsSourceSelection.new,
+    );
+
+class LyricsSourceSelection extends Notifier<LyricSource?> {
+  @override
+  LyricSource? build() {
+    ref.watch(lyricsPlaybackItemProvider);
+    return null;
+  }
+
+  void select(LyricSource? source) => state = source;
+}
 
 final trackLyricsProvider = StreamProvider.autoDispose
     .family<TrackLyrics?, String>((ref, trackId) {

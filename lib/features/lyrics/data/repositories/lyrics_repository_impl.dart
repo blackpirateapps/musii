@@ -211,6 +211,9 @@ class LyricsRepositoryImpl implements LyricsRepository {
       await (_database.delete(
         _database.lyrics,
       )..where((tbl) => tbl.id.equals(lyricsId))).go();
+      await (_database.delete(
+        _database.onlineLyrics,
+      )..where((tbl) => tbl.trackId.equals(trackId))).go();
     });
   }
 }

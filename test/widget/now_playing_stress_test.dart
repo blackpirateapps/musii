@@ -12,6 +12,7 @@ import 'package:musii/features/library/presentation/widgets/artwork_backdrop.dar
 import 'package:musii/features/lyrics/domain/entities/lyric_model.dart';
 import 'package:musii/features/lyrics/presentation/pages/lyrics_sheet.dart';
 import 'package:musii/features/lyrics/presentation/widgets/lyric_line_widget.dart';
+import 'package:musii/features/lyrics/presentation/widgets/lyrics_artwork_backdrop.dart';
 import 'package:musii/features/lyrics/presentation/widgets/word_synced_lyric_text.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
@@ -53,6 +54,7 @@ List<LyricLine> _lines(
   int count, {
   int interval = 1000,
   bool wrap = false,
+  bool wordTimed = false,
   String prefix = 'Audit',
 }) => List.generate(count, (index) {
   final label = '$prefix line $index';
@@ -60,6 +62,15 @@ List<LyricLine> _lines(
     timestampMs: index * interval,
     sequence: index,
     text: wrap && index % 3 != 0 ? List.filled(10, label).join(' ') : label,
+    words: wordTimed
+        ? [
+            LyricWord(
+              startMs: index * interval,
+              endMs: (index + 1) * interval,
+              text: label,
+            ),
+          ]
+        : const [],
   );
 });
 
@@ -361,7 +372,7 @@ void main() {
       final fixture = _Fixture(tester);
       await fixture.mount(
         a,
-        lyrics: {a.id: _lyrics(a, _lines(4, interval: 4000))},
+        lyrics: {a.id: _lyrics(a, _lines(4, interval: 4000, wordTimed: true))},
         child: LyricsSheet(track: a),
         playing: true,
         buffering: true,
@@ -479,18 +490,31 @@ void main() {
     await tester.tap(find.byIcon(CupertinoIcons.quote_bubble));
     await tester.pumpAndSettle();
     expect(TickerMode.of(tester.element(playerSlider)), isFalse);
-    expect(find.byType(BackdropFilter), findsNothing);
-    final backdrops = find.byType(ArtworkBackdrop);
-    expect(backdrops, findsNWidgets(2));
-    for (var index = 0; index < 2; index++) {
-      final image = tester.widget<Image>(
-        find.descendant(of: backdrops.at(index), matching: find.byType(Image)),
-      );
-      final provider = image.image as ResizeImage;
-      expect(provider.width, 256);
-      expect(provider.height, 256);
-      expect(provider.policy, ResizeImagePolicy.fit);
-    }
+    final sheet = find.byType(LyricsSheet);
+    expect(
+      find.descendant(of: sheet, matching: find.byType(BackdropFilter)),
+      findsNWidgets(2),
+    );
+    expect(find.byType(LyricsArtworkBackdrop), findsOneWidget);
+    final playerBackdrop = find.byType(ArtworkBackdrop);
+    expect(playerBackdrop, findsOneWidget);
+    final playerImage = tester.widget<Image>(
+      find.descendant(of: playerBackdrop, matching: find.byType(Image)),
+    );
+    final playerProvider = playerImage.image as ResizeImage;
+    expect(playerProvider.width, 256);
+    expect(playerProvider.height, 256);
+    expect(playerProvider.policy, ResizeImagePolicy.fit);
+
+    final thumbnail =
+        tester
+                .widget<Image>(
+                  find.descendant(of: sheet, matching: find.byType(Image)),
+                )
+                .image
+            as ResizeImage;
+    expect(thumbnail.width, 64);
+    expect(thumbnail.height, 64);
   });
 
   testWidgets('player actions are labelled and lyrics respect reduced motion', (
@@ -500,7 +524,7 @@ void main() {
     final fixture = _Fixture(tester);
     await fixture.mount(
       a,
-      lyrics: {a.id: _lyrics(a, _lines(12, interval: 3000))},
+      lyrics: {a.id: _lyrics(a, _lines(12, interval: 3000, wordTimed: true))},
       reduceMotion: true,
       playing: true,
       position: 1000,

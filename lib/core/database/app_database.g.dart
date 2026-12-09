@@ -12206,6 +12206,324 @@ class LyricsCompanion extends UpdateCompanion<LyricRow> {
   }
 }
 
+class $OnlineLyricsTable extends OnlineLyrics
+    with TableInfo<$OnlineLyricsTable, OnlineLyricRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OnlineLyricsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _trackIdMeta = const VerificationMeta(
+    'trackId',
+  );
+  @override
+  late final GeneratedColumn<String> trackId = GeneratedColumn<String>(
+    'track_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _metadataKeyMeta = const VerificationMeta(
+    'metadataKey',
+  );
+  @override
+  late final GeneratedColumn<String> metadataKey = GeneratedColumn<String>(
+    'metadata_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _rawTextMeta = const VerificationMeta(
+    'rawText',
+  );
+  @override
+  late final GeneratedColumn<String> rawText = GeneratedColumn<String>(
+    'raw_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [trackId, source, metadataKey, rawText];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'online_lyrics';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OnlineLyricRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('track_id')) {
+      context.handle(
+        _trackIdMeta,
+        trackId.isAcceptableOrUnknown(data['track_id']!, _trackIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_trackIdMeta);
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceMeta);
+    }
+    if (data.containsKey('metadata_key')) {
+      context.handle(
+        _metadataKeyMeta,
+        metadataKey.isAcceptableOrUnknown(
+          data['metadata_key']!,
+          _metadataKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_metadataKeyMeta);
+    }
+    if (data.containsKey('raw_text')) {
+      context.handle(
+        _rawTextMeta,
+        rawText.isAcceptableOrUnknown(data['raw_text']!, _rawTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_rawTextMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {trackId, source, metadataKey};
+  @override
+  OnlineLyricRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OnlineLyricRow(
+      trackId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}track_id'],
+      )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      metadataKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}metadata_key'],
+      )!,
+      rawText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}raw_text'],
+      )!,
+    );
+  }
+
+  @override
+  $OnlineLyricsTable createAlias(String alias) {
+    return $OnlineLyricsTable(attachedDatabase, alias);
+  }
+}
+
+class OnlineLyricRow extends DataClass implements Insertable<OnlineLyricRow> {
+  final String trackId;
+  final String source;
+  final String metadataKey;
+  final String rawText;
+  const OnlineLyricRow({
+    required this.trackId,
+    required this.source,
+    required this.metadataKey,
+    required this.rawText,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['track_id'] = Variable<String>(trackId);
+    map['source'] = Variable<String>(source);
+    map['metadata_key'] = Variable<String>(metadataKey);
+    map['raw_text'] = Variable<String>(rawText);
+    return map;
+  }
+
+  OnlineLyricsCompanion toCompanion(bool nullToAbsent) {
+    return OnlineLyricsCompanion(
+      trackId: Value(trackId),
+      source: Value(source),
+      metadataKey: Value(metadataKey),
+      rawText: Value(rawText),
+    );
+  }
+
+  factory OnlineLyricRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OnlineLyricRow(
+      trackId: serializer.fromJson<String>(json['trackId']),
+      source: serializer.fromJson<String>(json['source']),
+      metadataKey: serializer.fromJson<String>(json['metadataKey']),
+      rawText: serializer.fromJson<String>(json['rawText']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'trackId': serializer.toJson<String>(trackId),
+      'source': serializer.toJson<String>(source),
+      'metadataKey': serializer.toJson<String>(metadataKey),
+      'rawText': serializer.toJson<String>(rawText),
+    };
+  }
+
+  OnlineLyricRow copyWith({
+    String? trackId,
+    String? source,
+    String? metadataKey,
+    String? rawText,
+  }) => OnlineLyricRow(
+    trackId: trackId ?? this.trackId,
+    source: source ?? this.source,
+    metadataKey: metadataKey ?? this.metadataKey,
+    rawText: rawText ?? this.rawText,
+  );
+  OnlineLyricRow copyWithCompanion(OnlineLyricsCompanion data) {
+    return OnlineLyricRow(
+      trackId: data.trackId.present ? data.trackId.value : this.trackId,
+      source: data.source.present ? data.source.value : this.source,
+      metadataKey: data.metadataKey.present
+          ? data.metadataKey.value
+          : this.metadataKey,
+      rawText: data.rawText.present ? data.rawText.value : this.rawText,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OnlineLyricRow(')
+          ..write('trackId: $trackId, ')
+          ..write('source: $source, ')
+          ..write('metadataKey: $metadataKey, ')
+          ..write('rawText: $rawText')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(trackId, source, metadataKey, rawText);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OnlineLyricRow &&
+          other.trackId == this.trackId &&
+          other.source == this.source &&
+          other.metadataKey == this.metadataKey &&
+          other.rawText == this.rawText);
+}
+
+class OnlineLyricsCompanion extends UpdateCompanion<OnlineLyricRow> {
+  final Value<String> trackId;
+  final Value<String> source;
+  final Value<String> metadataKey;
+  final Value<String> rawText;
+  final Value<int> rowid;
+  const OnlineLyricsCompanion({
+    this.trackId = const Value.absent(),
+    this.source = const Value.absent(),
+    this.metadataKey = const Value.absent(),
+    this.rawText = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OnlineLyricsCompanion.insert({
+    required String trackId,
+    required String source,
+    required String metadataKey,
+    required String rawText,
+    this.rowid = const Value.absent(),
+  }) : trackId = Value(trackId),
+       source = Value(source),
+       metadataKey = Value(metadataKey),
+       rawText = Value(rawText);
+  static Insertable<OnlineLyricRow> custom({
+    Expression<String>? trackId,
+    Expression<String>? source,
+    Expression<String>? metadataKey,
+    Expression<String>? rawText,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (trackId != null) 'track_id': trackId,
+      if (source != null) 'source': source,
+      if (metadataKey != null) 'metadata_key': metadataKey,
+      if (rawText != null) 'raw_text': rawText,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OnlineLyricsCompanion copyWith({
+    Value<String>? trackId,
+    Value<String>? source,
+    Value<String>? metadataKey,
+    Value<String>? rawText,
+    Value<int>? rowid,
+  }) {
+    return OnlineLyricsCompanion(
+      trackId: trackId ?? this.trackId,
+      source: source ?? this.source,
+      metadataKey: metadataKey ?? this.metadataKey,
+      rawText: rawText ?? this.rawText,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (trackId.present) {
+      map['track_id'] = Variable<String>(trackId.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (metadataKey.present) {
+      map['metadata_key'] = Variable<String>(metadataKey.value);
+    }
+    if (rawText.present) {
+      map['raw_text'] = Variable<String>(rawText.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OnlineLyricsCompanion(')
+          ..write('trackId: $trackId, ')
+          ..write('source: $source, ')
+          ..write('metadataKey: $metadataKey, ')
+          ..write('rawText: $rawText, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $LyricLinesTable extends LyricLines
     with TableInfo<$LyricLinesTable, LyricLineRow> {
   @override
@@ -15211,6 +15529,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AppSettingsTable appSettings = $AppSettingsTable(this);
   late final $PlaybackStatesTable playbackStates = $PlaybackStatesTable(this);
   late final $LyricsTable lyrics = $LyricsTable(this);
+  late final $OnlineLyricsTable onlineLyrics = $OnlineLyricsTable(this);
   late final $LyricLinesTable lyricLines = $LyricLinesTable(this);
   late final $LyricWordsTable lyricWords = $LyricWordsTable(this);
   late final $LastFmAccountsTable lastFmAccounts = $LastFmAccountsTable(this);
@@ -15249,6 +15568,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     appSettings,
     playbackStates,
     lyrics,
+    onlineLyrics,
     lyricLines,
     lyricWords,
     lastFmAccounts,
@@ -21674,6 +21994,198 @@ typedef $$LyricsTableProcessedTableManager =
       LyricRow,
       PrefetchHooks Function()
     >;
+typedef $$OnlineLyricsTableCreateCompanionBuilder =
+    OnlineLyricsCompanion Function({
+      required String trackId,
+      required String source,
+      required String metadataKey,
+      required String rawText,
+      Value<int> rowid,
+    });
+typedef $$OnlineLyricsTableUpdateCompanionBuilder =
+    OnlineLyricsCompanion Function({
+      Value<String> trackId,
+      Value<String> source,
+      Value<String> metadataKey,
+      Value<String> rawText,
+      Value<int> rowid,
+    });
+
+class $$OnlineLyricsTableFilterComposer
+    extends Composer<_$AppDatabase, $OnlineLyricsTable> {
+  $$OnlineLyricsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get trackId => $composableBuilder(
+    column: $table.trackId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get metadataKey => $composableBuilder(
+    column: $table.metadataKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get rawText => $composableBuilder(
+    column: $table.rawText,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$OnlineLyricsTableOrderingComposer
+    extends Composer<_$AppDatabase, $OnlineLyricsTable> {
+  $$OnlineLyricsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get trackId => $composableBuilder(
+    column: $table.trackId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get metadataKey => $composableBuilder(
+    column: $table.metadataKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get rawText => $composableBuilder(
+    column: $table.rawText,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$OnlineLyricsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OnlineLyricsTable> {
+  $$OnlineLyricsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get trackId =>
+      $composableBuilder(column: $table.trackId, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<String> get metadataKey => $composableBuilder(
+    column: $table.metadataKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get rawText =>
+      $composableBuilder(column: $table.rawText, builder: (column) => column);
+}
+
+class $$OnlineLyricsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $OnlineLyricsTable,
+          OnlineLyricRow,
+          $$OnlineLyricsTableFilterComposer,
+          $$OnlineLyricsTableOrderingComposer,
+          $$OnlineLyricsTableAnnotationComposer,
+          $$OnlineLyricsTableCreateCompanionBuilder,
+          $$OnlineLyricsTableUpdateCompanionBuilder,
+          (
+            OnlineLyricRow,
+            BaseReferences<_$AppDatabase, $OnlineLyricsTable, OnlineLyricRow>,
+          ),
+          OnlineLyricRow,
+          PrefetchHooks Function()
+        > {
+  $$OnlineLyricsTableTableManager(_$AppDatabase db, $OnlineLyricsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OnlineLyricsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OnlineLyricsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OnlineLyricsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> trackId = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<String> metadataKey = const Value.absent(),
+                Value<String> rawText = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OnlineLyricsCompanion(
+                trackId: trackId,
+                source: source,
+                metadataKey: metadataKey,
+                rawText: rawText,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String trackId,
+                required String source,
+                required String metadataKey,
+                required String rawText,
+                Value<int> rowid = const Value.absent(),
+              }) => OnlineLyricsCompanion.insert(
+                trackId: trackId,
+                source: source,
+                metadataKey: metadataKey,
+                rawText: rawText,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$OnlineLyricsTable, OnlineLyricRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $OnlineLyricsTable,
+                    OnlineLyricRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$OnlineLyricsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $OnlineLyricsTable,
+      OnlineLyricRow,
+      $$OnlineLyricsTableFilterComposer,
+      $$OnlineLyricsTableOrderingComposer,
+      $$OnlineLyricsTableAnnotationComposer,
+      $$OnlineLyricsTableCreateCompanionBuilder,
+      $$OnlineLyricsTableUpdateCompanionBuilder,
+      (
+        OnlineLyricRow,
+        BaseReferences<_$AppDatabase, $OnlineLyricsTable, OnlineLyricRow>,
+      ),
+      OnlineLyricRow,
+      PrefetchHooks Function()
+    >;
 typedef $$LyricLinesTableCreateCompanionBuilder = LyricLinesCompanion Function({
   required String id,
   required String lyricsId,
@@ -23335,6 +23847,8 @@ class $AppDatabaseManager {
       $$PlaybackStatesTableTableManager(_db, _db.playbackStates);
   $$LyricsTableTableManager get lyrics =>
       $$LyricsTableTableManager(_db, _db.lyrics);
+  $$OnlineLyricsTableTableManager get onlineLyrics =>
+      $$OnlineLyricsTableTableManager(_db, _db.onlineLyrics);
   $$LyricLinesTableTableManager get lyricLines =>
       $$LyricLinesTableTableManager(_db, _db.lyricLines);
   $$LyricWordsTableTableManager get lyricWords =>

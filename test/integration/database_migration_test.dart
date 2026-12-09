@@ -380,7 +380,7 @@ void main() {
     });
 
     test(
-      'fresh database creation initializes at schemaVersion 15 with all tables',
+      'fresh database creation initializes at schemaVersion 16 with all tables',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -392,11 +392,12 @@ void main() {
         expect(discoveredFiles, isEmpty);
 
         expect(await db.select(db.pendingListenBrainzListens).get(), isEmpty);
+        expect(await db.select(db.onlineLyrics).get(), isEmpty);
 
         final userVersionResult = await db
             .customSelect('PRAGMA user_version;')
             .getSingle();
-        expect(userVersionResult.read<int>('user_version'), 15);
+        expect(userVersionResult.read<int>('user_version'), 16);
       },
     );
 
@@ -421,7 +422,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 15);
+      expect(uvResult.read<int>('user_version'), 16);
 
       // Verify columns in discovered_files exist and can be inserted/selected
       final now = DateTime.now();
@@ -505,7 +506,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 15);
+      expect(uvResult.read<int>('user_version'), 16);
     });
 
     test('migration from schema v5 (with legacy discovered_files without is_processed) to v13', () async {
@@ -529,7 +530,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 15);
+      expect(uvResult.read<int>('user_version'), 16);
 
       // Ensure newly added columns can be written and read
       final now = DateTime.now();
@@ -598,7 +599,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 15);
+      expect(uvResult.read<int>('user_version'), 16);
     });
 
     test('idempotency: re-running onUpgrade with existing tables/columns does not error', () async {

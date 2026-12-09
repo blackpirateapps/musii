@@ -26,21 +26,17 @@ class AlbumArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final image = trackArtworkImage(artworkPath, artworkUrl);
+    final image = sizedTrackArtworkImage(
+      context,
+      artworkPath,
+      artworkUrl,
+      size,
+    );
     if (image != null) {
-      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-      final targetCacheDim = size.isFinite
-          ? (size * dpr).round().clamp(64, 800)
-          : 800;
-
       return ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
         child: Image(
-          image: ResizeImage.resizeIfNeeded(
-            targetCacheDim,
-            targetCacheDim,
-            image,
-          ),
+          image: image,
           width: size.isFinite ? size : null,
           height: size.isFinite ? size : null,
           fit: BoxFit.cover,
@@ -106,6 +102,19 @@ class AlbumArtwork extends StatelessWidget {
       },
     );
   }
+}
+
+ImageProvider? sizedTrackArtworkImage(
+  BuildContext context,
+  String? path,
+  String? url,
+  double size,
+) {
+  final image = trackArtworkImage(path, url);
+  if (image == null) return null;
+  final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+  final dim = size.isFinite ? (size * dpr).round().clamp(64, 800) : 800;
+  return ResizeImage.resizeIfNeeded(dim, dim, image);
 }
 
 ImageProvider? trackArtworkImage(String? path, String? url) {

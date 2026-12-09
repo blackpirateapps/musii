@@ -107,6 +107,8 @@ enum LyricSource {
   sidecarLrc('sidecar_lrc'),
   lrclib('lrclib'),
   youtubeMusic('youtube_music'),
+  netease('netease'),
+  qqMusic('qq_music'),
   none('none');
 
   final String value;

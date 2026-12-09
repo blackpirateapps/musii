@@ -5,12 +5,16 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
-import '../../../jam/presentation/jam_providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../library/domain/entities/music_entities.dart';
-import '../../../library/presentation/widgets/artwork_backdrop.dart';
+import '../../../library/presentation/widgets/album_artwork.dart';
+import '../../data/online_lyrics_client.dart';
 import '../../domain/entities/lyric_model.dart';
+import '../../domain/services/lrc_parser.dart';
 import '../widgets/lyric_line_widget.dart';
+import '../widgets/lyrics_artwork_backdrop.dart';
+import '../widgets/lyrics_source_picker.dart';
 
 void showLyricsSheet(
   BuildContext context,
@@ -22,9 +26,17 @@ void showLyricsSheet(
     builder: (context) => Consumer(
       builder: (context, ref, child) {
         final displayedTrack = followPlayback
-            ? ref.watch(
-                    playerStateProvider.select((s) => s.value?.currentTrack),
-                  ) ??
+            ? ref
+                      .watch(
+                        playerStateProvider.select((s) {
+                          final current = s.value?.currentTrack;
+                          return (
+                            track: current,
+                            revision: identityHashCode(current),
+                          );
+                        }),
+                      )
+                      .track ??
                   track
             : track;
         return LyricsSheet(
@@ -47,7 +59,10 @@ class LyricsSheet extends ConsumerStatefulWidget {
 
 class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   static const _followDuration = Duration(milliseconds: 300);
-  final ScrollController _scrollController = ScrollController();
+  static const _followAnchor = 0.45;
+  static const _thumbnailSize = 48.0;
+  static const _secondaryText = Color(0xffd8cbe3);
+  final _scrollController = ScrollController(keepScrollOffset: false);
   final _dragDistance = ValueNotifier(0.0);
   final GlobalKey _viewportKey = GlobalKey();
   final Map<int, GlobalKey> _lineKeys = {};
@@ -58,6 +73,8 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   List<LyricLine>? _positionedLines;
   bool _alignmentScheduled = false;
   bool _animateAlignment = false;
+  LyricSource? _previewSource;
+  LyricsRequest? _request;
 
   @override
   void dispose() {
@@ -69,13 +86,15 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   @override
   void didUpdateWidget(LyricsSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.track.id != widget.track.id) {
-      _activeIndex = -1;
-      _positionedLines = null;
-      _userScrolledManually = false;
-      _lineKeys.clear();
-      _anchorIndex = 0;
-    }
+    if (oldWidget.track.id != widget.track.id) _previewSource = null;
+  }
+
+  void _resetPosition() {
+    _activeIndex = -1;
+    _positionedLines = null;
+    _userScrolledManually = false;
+    _lineKeys.clear();
+    _anchorIndex = 0;
   }
 
   GlobalKey _getKeyForIndex(int index) {
@@ -120,7 +139,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
         (position.pixels +
                 rowTop +
                 row.size.height / 2 -
-                viewport.size.height * 0.45)
+                viewport.size.height * _followAnchor)
             .clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((position.pixels - target).abs() < 0.5) return;
     if (animate && !MediaQuery.disableAnimationsOf(context)) {
@@ -158,7 +177,6 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
 
   Widget _buildTimedLyrics(
     List<LyricLine> lines, {
-    required bool isDark,
     required bool isCurrentTrack,
   }) {
     final jam = ref.watch(jamControlsProvider).value;
@@ -171,9 +189,30 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
       final line = lines[index];
       return LyricLineWidget(
         key: _getKeyForIndex(index),
-        line: line,
+        line: line.text.isEmpty
+            ? LyricLine(
+                timestampMs: line.timestampMs,
+                text: '♪',
+                sequence: line.sequence,
+              )
+            : line,
         isActive: index == _activeIndex,
-        isDark: isDark,
+        isDark: true,
+        enableScale: false,
+        enableSimulatedLineSweep: false,
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        activeStyle: const TextStyle(
+          fontSize: 26,
+          fontWeight: FontWeight.w800,
+          height: 1.22,
+          color: CupertinoColors.white,
+        ),
+        inactiveStyle: const TextStyle(
+          fontSize: 19,
+          fontWeight: FontWeight.w500,
+          height: 1.28,
+          color: _secondaryText,
+        ),
         nextLineTimestampMs: index + 1 < lines.length
             ? lines[index + 1].timestampMs
             : null,
@@ -196,7 +235,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
               key: _viewportKey,
               controller: _scrollController,
               center: centerKey,
-              anchor: 0.45,
+              anchor: anchor == 0 ? 0 : _followAnchor,
               physics: const BouncingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
               ),
@@ -224,7 +263,9 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                   ),
                 ),
                 SliverToBoxAdapter(
-                  child: SizedBox(height: constraints.maxHeight * 0.55),
+                  child: SizedBox(
+                    height: constraints.maxHeight * (1 - _followAnchor),
+                  ),
                 ),
               ],
             ),
@@ -235,18 +276,26 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   @override
   Widget build(BuildContext context) {
     final track = widget.track;
-
-    final lyricsAsync = ref.watch(trackLyricsProvider(track.id));
-    final lyrics = lyricsAsync.value;
-    final onlineLyrics = track.youtubeVideoId == null
-        ? null
-        : ref.watch(youtubeMusicLyricsProvider(track));
-
-    final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
-    final isCurrentTrack = ref.watch(
-      playerStateProvider.select((s) => s.value?.currentTrack?.id == track.id),
-    );
-
+    final lookup = lyricsTrack(track);
+    final playbackItem = ref.watch(lyricsPlaybackItemProvider);
+    final isCurrentTrack = playbackItem.trackId == track.id;
+    final selection = isCurrentTrack
+        ? ref.watch(lyricsSourceSelectionProvider)
+        : _previewSource;
+    final stored = ref.watch(trackLyricsProvider(track.id)).value;
+    final sources = {
+      ...ref.watch(availableOnlineLyricsSourcesProvider(lookup)),
+      if (stored?.hasLyrics == true && stored!.source != LyricSource.none)
+        stored.source,
+    }.toList();
+    final selected = sources.contains(selection) ? selection : null;
+    final request = (track: lookup, source: selected);
+    if (request != _request) {
+      _request = request;
+      _resetPosition();
+    }
+    final result = ref.watch(resolvedLyricsProvider(request));
+    final lyrics = result.isLoading ? null : result.value;
     if (!isCurrentTrack) {
       _activeIndex = -1;
       _positionedLines = null;
@@ -283,317 +332,80 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
       }
     }
 
-    final sheet = Container(
-      height: MediaQuery.of(context).size.height * 0.88,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141416) : const Color(0xFFF7F7F8),
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppRadii.sheet),
-        ),
-      ),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(AppRadii.sheet),
-              ),
-              child: ArtworkBackdrop(
-                artworkPath: track.artworkPath,
-                artworkUrl: track.artworkUrl,
-                overlay: BoxDecoration(
-                  color: isDark
-                      ? CupertinoColors.black.withOpacity(0.75)
-                      : CupertinoColors.white.withOpacity(0.85),
-                ),
-              ),
-            ),
-          ),
-
-          // 2. Main Content
-          SafeArea(
-            top: false,
-            child: Column(
-              children: [
-                GestureDetector(
-                  key: const ValueKey('lyrics-drag-handle'),
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (details) {
-                    _dragDistance.value =
-                        (_dragDistance.value + details.delta.dy).clamp(
-                          0,
-                          double.infinity,
-                        );
-                  },
-                  onVerticalDragCancel: () => _dragDistance.value = 0,
-                  onVerticalDragEnd: (details) {
-                    if ((_dragDistance.value >= 96 ||
-                            (details.primaryVelocity ?? 0) > 350) &&
-                        ModalRoute.of(context)?.isCurrent == true &&
-                        Navigator.of(context).canPop()) {
-                      Navigator.of(context).pop();
-                    } else {
-                      _dragDistance.value = 0;
-                    }
-                  },
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 36,
-                    child: Center(
-                      child: Container(
-                        width: 38,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: CupertinoColors.systemGrey.withOpacity(0.4),
-                          borderRadius: BorderRadius.circular(2.5),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Top Header Row
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.lg,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Lyrics',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                color: isDark
-                                    ? CupertinoColors.white
-                                    : CupertinoColors.black,
-                              ),
-                            ),
-                            Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w400,
-                                color: isDark
-                                    ? CupertinoColors.systemGrey
-                                    : CupertinoColors.secondaryLabel,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: isDark
-                                ? CupertinoColors.systemGrey.withOpacity(0.25)
-                                : CupertinoColors.systemGrey5,
-                          ),
-                          child: Icon(
-                            CupertinoIcons.xmark,
-                            semanticLabel: 'Close lyrics',
-                            size: 16,
-                            color: isDark
-                                ? CupertinoColors.white
-                                : CupertinoColors.black,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 8),
-
-                // Body: Sync Lyrics / Plain Lyrics / Empty State
-                Expanded(
-                  child: lyricsAsync.when(
-                    loading: () => const Center(
-                      child: CupertinoActivityIndicator(radius: 14),
-                    ),
-                    error: (err, _) => Center(
-                      child: Text(
-                        'Failed to load lyrics',
-                        style: TextStyle(
-                          color: isDark
-                              ? CupertinoColors.systemGrey
-                              : CupertinoColors.secondaryLabel,
-                        ),
-                      ),
-                    ),
-                    data: (data) {
-                      if (data == null || !data.hasLyrics) {
-                        if (onlineLyrics?.isLoading == true) {
-                          return const Center(
-                            child: CupertinoActivityIndicator(radius: 14),
-                          );
+    final size = MediaQuery.sizeOf(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final sheetHeight = (size.height * 0.91).clamp(0.0, size.height - topInset);
+    final sheet = SizedBox(
+      height: sheetHeight,
+      width: double.infinity,
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            LyricsArtworkBackdrop(track: track, thumbnailSize: _thumbnailSize),
+            SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                children: [
+                  _grabber(),
+                  _header(
+                    track,
+                    LyricsSourcePicker(
+                      key: ValueKey((
+                        track.id,
+                        playbackItem.itemId,
+                        isCurrentTrack,
+                      )),
+                      selected: selected,
+                      sources: sources,
+                      onSelected: (source) {
+                        if (source == selected) return;
+                        if (isCurrentTrack) {
+                          if (ref.read(lyricsPlaybackItemProvider) !=
+                              playbackItem) {
+                            return;
+                          }
+                          ref
+                              .read(lyricsSourceSelectionProvider.notifier)
+                              .select(source);
+                        } else {
+                          setState(() => _previewSource = source);
                         }
-                        if (onlineLyrics?.hasError == true) {
-                          return Center(
-                            child: CupertinoButton(
-                              onPressed: () => ref.invalidate(
-                                youtubeMusicLyricsProvider(track),
-                              ),
-                              child: const Text('Retry Lyrics'),
-                            ),
-                          );
-                        }
-                        return Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                CupertinoIcons.quote_bubble,
-                                size: 52,
-                                color: isDark
-                                    ? CupertinoColors.systemGrey
-                                    : CupertinoColors.systemGrey2,
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              Text(
-                                "Lyrics aren't available for this song.",
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w500,
-                                  color: isDark
-                                      ? CupertinoColors.white
-                                      : CupertinoColors.black,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-
-                      if (!data.isSynchronized) {
-                        // Plain Lyrics Display
-                        return ListView.builder(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.xl,
-                            vertical: AppSpacing.lg,
-                          ),
-                          itemCount: data.lines.length,
-                          itemBuilder: (ctx, i) {
-                            final line = data.lines[i];
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 8.0,
-                              ),
-                              child: Text(
-                                line.text,
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.6,
-                                  color: isDark
-                                      ? CupertinoColors.white
-                                      : CupertinoColors.black,
-                                ),
-                              ),
-                            );
-                          },
-                        );
-                      }
-
-                      return _buildTimedLyrics(
-                        data.lines,
-                        isDark: isDark,
-                        isCurrentTrack: isCurrentTrack,
-                      );
-                    },
+                      },
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-
-          // 3. Floating "Return to current line" button when manually scrolled
-          if (isCurrentTrack &&
-              _userScrolledManually &&
-              lyrics?.isSynchronized == true)
-            Positioned(
-              bottom: 24,
-              right: 24,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0.0, end: 1.0),
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic,
-                builder: (context, val, child) {
-                  return Transform.translate(
-                    offset: Offset(0, 20 * (1 - val)),
-                    child: Opacity(opacity: val, child: child),
-                  );
-                },
-                child: CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  onPressed: () {
-                    setState(() {
-                      _userScrolledManually = false;
-                    });
-                    if (_activeIndex >= 0) {
-                      _scheduleAlignment();
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? CupertinoColors.systemGrey.withOpacity(0.85)
-                          : CupertinoColors.black.withOpacity(0.80),
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: CupertinoColors.black.withOpacity(0.25),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
+                  const SizedBox(height: AppSpacing.sm),
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        Icon(
-                          CupertinoIcons.arrow_down_to_line,
-                          size: 16,
-                          color: CupertinoColors.white,
-                        ),
-                        SizedBox(width: 6),
-                        Text(
-                          'Current line',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: CupertinoColors.white,
+                        KeyedSubtree(
+                          key: ValueKey(request),
+                          child: _body(
+                            result,
+                            lyrics,
+                            request: request,
+                            isCurrentTrack: isCurrentTrack,
                           ),
                         ),
+                        if (isCurrentTrack &&
+                            _userScrolledManually &&
+                            lyrics?.isSynchronized == true)
+                          PositionedDirectional(
+                            bottom: 8,
+                            end: AppSpacing.lg,
+                            child: _returnToLine(),
+                          ),
                       ],
                     ),
                   ),
-                ),
+                ],
               ),
             ),
-        ],
+          ],
+        ),
       ),
     );
     return ValueListenableBuilder<double>(
@@ -603,4 +415,291 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
           Transform.translate(offset: Offset(0, offset), child: child),
     );
   }
+
+  Widget _grabber() => GestureDetector(
+    key: const ValueKey('lyrics-drag-handle'),
+    behavior: HitTestBehavior.opaque,
+    onVerticalDragUpdate: (details) {
+      _dragDistance.value = (_dragDistance.value + details.delta.dy).clamp(
+        0,
+        double.infinity,
+      );
+    },
+    onVerticalDragCancel: () => _dragDistance.value = 0,
+    onVerticalDragEnd: (details) {
+      if ((_dragDistance.value >= 96 || (details.primaryVelocity ?? 0) > 350) &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      } else {
+        _dragDistance.value = 0;
+      }
+    },
+    child: SizedBox(
+      width: double.infinity,
+      height: 28,
+      child: Center(
+        child: Container(
+          width: 37,
+          height: 5,
+          decoration: BoxDecoration(
+            color: const Color(0x80ded6ea),
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _header(Track track, Widget sourcePicker) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+    child: Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: const Text(
+                  'Lyrics',
+                  style: TextStyle(
+                    color: CupertinoColors.white,
+                    fontSize: 29,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.7,
+                  ),
+                ),
+              ),
+            ),
+            CupertinoButton(
+              onPressed: () => Navigator.of(context).pop(),
+              minimumSize: const Size(44, 44),
+              padding: EdgeInsets.zero,
+              child: const LyricsGlass(
+                radius: 24,
+                child: SizedBox.square(
+                  dimension: 44,
+                  child: Icon(
+                    CupertinoIcons.xmark,
+                    semanticLabel: 'Close lyrics',
+                    color: CupertinoColors.white,
+                    size: 18,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final metadata = Row(
+              children: [
+                AlbumArtwork(
+                  key: ValueKey((track.artworkPath, track.artworkUrl)),
+                  artworkPath: track.artworkPath,
+                  artworkUrl: track.artworkUrl,
+                  title: track.title,
+                  artist: track.artistName,
+                  borderRadius: 9,
+                  size: _thumbnailSize,
+                  showPlaceholderWhileLoading: true,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        track.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: CupertinoColors.white,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 17,
+                        ),
+                      ),
+                      if (track.artistName case final String artist
+                          when artist.isNotEmpty)
+                        Text(
+                          artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: _secondaryText,
+                            fontSize: 15,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+            if (constraints.maxWidth < 285 ||
+                MediaQuery.textScalerOf(context).scale(16) > 23) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [metadata, const SizedBox(height: 4), sourcePicker],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: metadata),
+                const SizedBox(width: AppSpacing.sm),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.48,
+                  ),
+                  child: sourcePicker,
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    ),
+  );
+
+  Widget _body(
+    AsyncValue<TrackLyrics?> result,
+    TrackLyrics? lyrics, {
+    required LyricsRequest request,
+    required bool isCurrentTrack,
+  }) {
+    if (result.isLoading) {
+      return Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Semantics(
+            label: 'Loading lyrics',
+            liveRegion: true,
+            child: const CupertinoActivityIndicator(color: _secondaryText),
+          ),
+        ),
+      );
+    }
+    final source = request.source;
+    if (result.hasError) {
+      return _status(
+        source == null
+            ? 'Couldn’t load lyrics.'
+            : 'Couldn’t load lyrics from ${lyricsSourceName(source)}.',
+        retry: () {
+          if (ref.read(trackLyricsProvider(request.track.id)).hasError) {
+            ref.invalidate(trackLyricsProvider(request.track.id));
+          }
+          ref.invalidate(onlineLyricsProvider(request));
+        },
+      );
+    }
+    if (lyrics == null || !lyrics.hasLyrics) {
+      return _status(
+        source == null
+            ? "Lyrics aren't available for this song."
+            : '${lyricsSourceName(source)} has no lyrics for this song.',
+        icon: CupertinoIcons.quote_bubble,
+      );
+    }
+    if (lyrics.isSynchronized && lyrics.lines.isNotEmpty) {
+      return _buildTimedLyrics(lyrics.lines, isCurrentTrack: isCurrentTrack);
+    }
+
+    final raw = lyrics.rawText;
+    final lines = raw == null ? lyrics.lines : LrcParser.parse(raw).lines;
+    return ListView.builder(
+      controller: _scrollController,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        6,
+        AppSpacing.xl,
+        AppSpacing.lg,
+      ),
+      itemCount: lines.length,
+      itemBuilder: (context, index) {
+        final text = lines[index].text;
+        return text.isEmpty
+            ? const SizedBox(height: AppSpacing.sm)
+            : Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Text(
+                  text,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w500,
+                    height: 1.4,
+                    color: _secondaryText,
+                  ),
+                ),
+              );
+      },
+    );
+  }
+
+  Widget _status(String message, {IconData? icon, VoidCallback? retry}) =>
+      SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          children: [
+            if (icon != null) ...[
+              Icon(icon, color: _secondaryText, size: 27),
+              const SizedBox(height: AppSpacing.xs),
+            ],
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: _secondaryText),
+              ),
+            ),
+            if (retry != null)
+              CupertinoButton(
+                onPressed: retry,
+                child: const Text(
+                  'Retry',
+                  style: TextStyle(color: Color(0xffdeb5ff)),
+                ),
+              ),
+          ],
+        ),
+      );
+
+  Widget _returnToLine() => CupertinoButton(
+    padding: EdgeInsets.zero,
+    onPressed: () {
+      setState(() => _userScrolledManually = false);
+      if (_activeIndex >= 0) _scheduleAlignment();
+    },
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xff322942),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              CupertinoIcons.arrow_down_to_line,
+              size: 16,
+              color: CupertinoColors.white,
+            ),
+            SizedBox(width: 6),
+            Text(
+              'Current line',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: CupertinoColors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

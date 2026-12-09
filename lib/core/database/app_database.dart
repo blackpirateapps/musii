@@ -44,6 +44,7 @@ extension TrackAudioVersion on TrackRow {
     AppSettings,
     PlaybackStates,
     Lyrics,
+    OnlineLyrics,
     LyricLines,
     LyricWords,
     LastFmAccounts,
@@ -56,7 +57,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 15;
+  int get schemaVersion => 16;
 
   @override
   MigrationStrategy get migration {
@@ -270,6 +271,9 @@ class AppDatabase extends _$AppDatabase {
         }
         if (from < 15) {
           await _createTableSafely(m, pendingListenBrainzListens);
+        }
+        if (from < 16) {
+          await _createTableSafely(m, onlineLyrics);
         }
       },
       beforeOpen: (details) async {

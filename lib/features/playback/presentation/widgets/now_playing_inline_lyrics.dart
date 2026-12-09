@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../library/domain/entities/music_entities.dart';
+import '../../../lyrics/data/online_lyrics_client.dart';
 import '../../../lyrics/domain/entities/lyric_model.dart';
 import '../../../lyrics/presentation/pages/lyrics_sheet.dart';
 import '../../../lyrics/presentation/widgets/lyric_line_widget.dart';
@@ -275,12 +276,21 @@ class _NowPlayingInlineLyricsState
   Widget build(BuildContext context) {
     final track = widget.track;
     final enabled = ref.watch(inlineLyricsEnabledProvider);
-    if (enabled && !widget.isCompactScreen && track?.youtubeVideoId != null) {
-      ref.watch(youtubeMusicLyricsProvider(track!));
+    final TrackLyrics? lyrics;
+    if (enabled && !widget.isCompactScreen && track != null) {
+      lyrics = track.youtubeVideoId == null
+          ? ref.watch(trackLyricsProvider(track.id)).value
+          : ref
+                .watch(
+                  resolvedLyricsProvider((
+                    track: lyricsTrack(track),
+                    source: null,
+                  )),
+                )
+                .value;
+    } else {
+      lyrics = null;
     }
-    final lyrics = enabled && !widget.isCompactScreen && track != null
-        ? ref.watch(trackLyricsProvider(track.id)).value
-        : null;
     final shouldShow =
         lyrics != null &&
         lyrics.trackId == track?.id &&
@@ -289,10 +299,11 @@ class _NowPlayingInlineLyricsState
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     if (shouldShow) {
+      final lines = lyrics.lines;
       if (!identical(_positionedLyrics, lyrics)) {
         _positionedLyrics = lyrics;
         _currentPosition = ref.read(playbackPositionProvider);
-        _slotData = _calculateSlotData(lyrics.lines, _currentPosition);
+        _slotData = _calculateSlotData(lines, _currentPosition);
       }
 
       ref.listen<Duration>(playbackPositionProvider, (previous, next) {
@@ -300,7 +311,7 @@ class _NowPlayingInlineLyricsState
             track?.id) {
           return;
         }
-        final newSlotData = _calculateSlotData(lyrics.lines, next);
+        final newSlotData = _calculateSlotData(lines, next);
         final remainingMs = newSlotData.targetMs - next.inMilliseconds;
         final isCountdown = remainingMs > 0 && remainingMs <= 3000;
         if (newSlotData != _slotData || isCountdown) {

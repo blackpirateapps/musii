@@ -159,9 +159,11 @@ class _LyricLineWidgetState extends ConsumerState<LyricLineWidget>
       color: inactiveColor,
     );
 
-    final textStyle = widget.isActive
-        ? (widget.activeStyle ?? defaultActiveStyle)
-        : (widget.inactiveStyle ?? defaultInactiveStyle);
+    final textStyle = DefaultTextStyle.of(context).style.merge(
+      widget.isActive
+          ? (widget.activeStyle ?? defaultActiveStyle)
+          : (widget.inactiveStyle ?? defaultInactiveStyle),
+    );
 
     final double scale = widget.enableScale
         ? (widget.isActive ? 1.0 : 0.97)
@@ -191,6 +193,7 @@ class _LyricLineWidgetState extends ConsumerState<LyricLineWidget>
                 textAlign: widget.textAlign,
                 nextLineTimestampMs: widget.nextLineTimestampMs,
                 enableSimulatedLineSweep: widget.enableSimulatedLineSweep,
+                inactiveColor: widget.inactiveStyle?.color,
               ),
             ),
           ),

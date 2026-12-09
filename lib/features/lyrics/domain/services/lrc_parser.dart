@@ -76,10 +76,14 @@ class LrcParser {
     final List<_RawLineWithWords> timedLines = [];
     final List<String> plainLines = [];
     bool foundAnyTimestamp = false;
+    var plainStanzaBreak = false;
 
     for (final line in rawLines) {
       final trimmed = line.trim();
-      if (trimmed.isEmpty) continue;
+      if (trimmed.isEmpty) {
+        plainStanzaBreak = plainLines.isNotEmpty;
+        continue;
+      }
 
       // 1. Check for metadata tag e.g. [offset:+500] or [ti:Title]
       final tagMatch = _tagPattern.firstMatch(trimmed);
@@ -124,6 +128,8 @@ class LrcParser {
         }
       } else {
         // 4. Plain text line
+        if (plainStanzaBreak) plainLines.add('');
+        plainStanzaBreak = false;
         plainLines.add(trimmed);
       }
     }

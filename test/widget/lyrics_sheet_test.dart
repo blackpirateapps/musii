@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import 'package:musii/features/lyrics/domain/entities/lyric_model.dart';
 import 'package:musii/features/lyrics/domain/services/lrc_parser.dart';
 import 'package:musii/features/lyrics/presentation/pages/lyrics_sheet.dart';
 import 'package:musii/features/lyrics/presentation/widgets/lyric_line_widget.dart';
+import 'package:musii/features/lyrics/presentation/widgets/lyrics_artwork_backdrop.dart';
 import 'package:musii/features/lyrics/presentation/widgets/word_synced_lyric_text.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
@@ -144,6 +146,184 @@ void main() {
         sequence: 5,
       ),
     ],
+  );
+
+  test(
+    'artwork palette ignores transparent pixels and preserves grayscale',
+    () {
+      final transparent = ByteData(4)..setUint32(0, 0xff000000);
+      expect(LyricsArtworkPalette.fromPixels(transparent), isNull);
+      final gray = ByteData(4)..setUint32(0, 0xa0a0a0ff);
+      final palette = LyricsArtworkPalette.fromPixels(gray)!;
+      for (final color in [palette.base, palette.midtone, palette.accent]) {
+        expect(color.r, color.g);
+        expect(color.g, color.b);
+      }
+      final red = ByteData(4)..setUint32(0, 0xf02020ff);
+      expect(
+        LyricsArtworkPalette.fromPixels(red)?.accent.r,
+        greaterThan(palette.accent.r),
+      );
+    },
+  );
+
+  testWidgets(
+    'source menu keeps selection for the playing item and ignores stale results',
+    (tester) async {
+      final player = StreamController<PlayerStateSnapshot>.broadcast();
+      addTearDown(player.close);
+      final lateLrclib = Completer<TrackLyrics?>();
+      final lrclib = Completer<TrackLyrics?>();
+      final netease = Completer<TrackLyrics?>();
+      var lrclibCalls = 0;
+      final nextTrack = testTrack.copyWith(
+        id: 'track_2',
+        title: 'Another song',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            trackLyricsProvider.overrideWith(
+              (ref, id) => Stream.value(testLyrics),
+            ),
+            playerStateProvider.overrideWith((ref) => player.stream),
+            onlineLyricsProvider.overrideWith((ref, request) {
+              if (request.source == LyricSource.lrclib) {
+                return (++lrclibCalls == 1 ? lateLrclib : lrclib).future;
+              }
+              return netease.future;
+            }),
+          ],
+          child: CupertinoApp(
+            home: Consumer(
+              builder: (context, ref, child) {
+                ref.watch(playerStateProvider);
+                return CupertinoButton(
+                  onPressed: () =>
+                      showLyricsSheet(context, testTrack, followPlayback: true),
+                  child: const Text('Open lyrics'),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      player.add(
+        const PlayerStateSnapshot(
+          currentTrack: testTrack,
+          position: Duration(seconds: 12),
+        ),
+      );
+      await tester.pump();
+
+      final pill = find.byKey(const ValueKey('lyrics-source-button'));
+      final menu = find.text('Lyrics Source');
+      Future<void> settleRoute() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        await tester.pump();
+      }
+
+      Future<void> choose(String label) async {
+        await tester.tap(pill);
+        await settleRoute();
+        expect(menu, findsOneWidget);
+        await tester.tap(find.text(label).last);
+        await settleRoute();
+      }
+
+      await tester.tap(find.text('Open lyrics'));
+      await settleRoute();
+      expect(
+        find.descendant(of: pill, matching: find.text('Automatic')),
+        findsOneWidget,
+      );
+      await tester.tap(pill);
+      await settleRoute();
+      await tester.binding.handlePopRoute();
+      await settleRoute();
+      expect(menu, findsNothing);
+      expect(pill, findsOneWidget);
+
+      await choose('LRCLIB');
+      expect(find.text('First intro line'), findsNothing);
+      await choose('NetEase');
+      await choose('LRCLIB');
+      netease.complete(
+        const TrackLyrics(
+          id: 'late-netease',
+          trackId: 'track_1',
+          source: LyricSource.netease,
+          isSynchronized: false,
+          rawText: 'Stale NetEase lyrics',
+        ),
+      );
+      lateLrclib.complete(
+        const TrackLyrics(
+          id: 'late-lrclib',
+          trackId: 'track_1',
+          source: LyricSource.lrclib,
+          isSynchronized: false,
+          rawText: 'Stale LRCLIB lyrics',
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Stale NetEase lyrics'), findsNothing);
+      expect(find.text('Stale LRCLIB lyrics'), findsNothing);
+
+      lrclib.complete(
+        const TrackLyrics(
+          id: 'current-lrclib',
+          trackId: 'track_1',
+          source: LyricSource.lrclib,
+          isSynchronized: true,
+          lines: [
+            LyricLine(timestampMs: 1000, text: 'Earlier'),
+            LyricLine(timestampMs: 11000, text: 'Current provider lyric'),
+          ],
+        ),
+      );
+      await settleRoute();
+      expect(
+        tester
+            .widgetList<LyricLineWidget>(find.byType(LyricLineWidget))
+            .singleWhere((row) => row.isActive)
+            .line
+            .text,
+        'Current provider lyric',
+      );
+
+      await tester.tap(find.byIcon(CupertinoIcons.xmark));
+      await settleRoute();
+      await tester.tap(find.text('Open lyrics'));
+      await settleRoute();
+      expect(
+        find.descendant(of: pill, matching: find.text('LRCLIB')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byIcon(CupertinoIcons.xmark));
+      await settleRoute();
+      player.add(PlayerStateSnapshot(currentTrack: nextTrack));
+      await settleRoute();
+      player.add(const PlayerStateSnapshot(currentTrack: testTrack));
+      await settleRoute();
+      await tester.tap(find.text('Open lyrics'));
+      await settleRoute();
+      expect(
+        find.descendant(of: pill, matching: find.text('Automatic')),
+        findsOneWidget,
+      );
+
+      player.add(PlayerStateSnapshot(currentTrack: nextTrack));
+      await settleRoute();
+      expect(find.text('Another song'), findsOneWidget);
+      expect(
+        find.descendant(of: pill, matching: find.text('Automatic')),
+        findsOneWidget,
+      );
+    },
   );
 
   testWidgets(
@@ -358,6 +538,10 @@ v1:<00:20.282>Searching <00:20.554>is <00:20.802>so <00:21.119>wrong <00:21.748>
       // Perform a drag gesture on the ListView to trigger user manual scroll
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
       await tester.pumpAndSettle();
+      final scroll = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView),
+      );
+      final manualOffset = scroll.controller!.offset;
 
       // "Current line" floating button should now be visible
       expect(find.text('Current line'), findsOneWidget);
@@ -373,9 +557,7 @@ v1:<00:20.282>Searching <00:20.554>is <00:20.802>so <00:21.119>wrong <00:21.748>
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
 
-      // Active state updates internally
-      final rows = find.byType(LyricLineWidget);
-      expect(tester.widget<LyricLineWidget>(rows.at(2)).isActive, isTrue);
+      expect(scroll.controller!.offset, manualOffset);
 
       // Button is still visible since user has not returned
       expect(find.text('Current line'), findsOneWidget);
@@ -388,6 +570,10 @@ v1:<00:20.282>Searching <00:20.554>is <00:20.802>so <00:21.119>wrong <00:21.748>
 
       // Button should now be dismissed / hidden
       expect(find.text('Current line'), findsNothing);
+      final rows = tester.widgetList<LyricLineWidget>(
+        find.byType(LyricLineWidget),
+      );
+      expect(rows.singleWhere((row) => row.isActive).line.timestampMs, 10000);
 
       await playerController.close();
     },
@@ -502,6 +688,7 @@ v1:<00:20.282>Searching <00:20.554>is <00:20.802>so <00:21.119>wrong <00:21.748>
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            onlineLyricsProvider.overrideWith((ref, request) async => null),
             trackLyricsProvider('track_1')
                 .overrideWith((ref) => Stream.value(null)),
             playerStateProvider.overrideWith(
