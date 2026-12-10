@@ -251,16 +251,6 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       return false;
     }
 
-    final current = _audio.currentSnapshot.currentTrack;
-    final position = current == null
-        ? null
-        : _audio.verifiedJamPosition(current);
-    final initial = JamEntry.trackPayload(
-      current,
-      durationMs: current?.durationMs == 0 && position != null
-          ? _audio.jamDuration?.inMilliseconds
-          : null,
-    );
     _busy = true;
     _report(null);
     try {
@@ -271,14 +261,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     try {
       final reply = await transport.post(
         invite == null ? '' : '/${invite.roomId}/join',
-        data: {
-          'displayName': normalized,
-          if (invite != null) 'invite': invite.secret,
-          if (invite == null && initial != null) ...{
-            'initialTrack': initial,
-            'positionMs': position?.inMilliseconds ?? 0,
-          },
-        },
+        data: invite == null
+            ? await _creationPayload(normalized)
+            : {'displayName': normalized, 'invite': invite.secret},
       );
       if (_disposed) return false;
       final member = JamMembership.fromJson(reply);
@@ -291,7 +276,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       _inviteUrl = reply['inviteUrl'] as String?;
       _inviteExpires = _now + 29 * 60_000;
       _inviteVersion = room.inviteVersion;
-      await _enter(member, room);
+      await _enter(member, room, creating: invite == null);
       return true;
     } catch (error) {
       if (error is JamApiError && error.code != 'INTERNAL_ERROR') {
@@ -310,7 +295,64 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
   }
 
-  Future<void> _enter(JamMembership membership, JamSnapshot? room) async {
+  Future<JamJson> _creationPayload(String name) async {
+    final upcoming = _audio.currentSnapshot.upNextItems;
+    final deadline = _now + 4000;
+    final prepared = <String, JamJson>{};
+    const batchSize = 8;
+    for (
+      var start = 0;
+      start < upcoming.length && prepared.length < jamMaxQueueEntries;
+      start += batchSize
+    ) {
+      await Future.wait(
+        upcoming.skip(start).take(batchSize).map((item) async {
+          final payload = await _collectionTrackPayload(item.track, deadline);
+          if (payload != null) prepared[item.id] = payload;
+        }),
+      );
+    }
+
+    final playback = _audio.currentSnapshot;
+    final current = playback.currentTrack;
+    final position = current == null
+        ? null
+        : _audio.verifiedJamPosition(current);
+    final initial = JamEntry.trackPayload(
+      current,
+      durationMs: current?.durationMs == 0 && position != null
+          ? _audio.jamDuration?.inMilliseconds
+          : null,
+    );
+    final queue = <JamJson>[];
+    final payload = <String, dynamic>{
+      'displayName': name,
+      if (initial != null) ...{
+        'initialTrack': initial,
+        'positionMs': position?.inMilliseconds ?? 0,
+        'initialPlaying': position != null && playback.isPlaying,
+      },
+      'initialQueue': queue,
+    };
+    for (final item in playback.upNextItems) {
+      final track = prepared[item.id] ?? JamEntry.trackPayload(item.track);
+      if (track == null) continue;
+      queue.add(track);
+      if (utf8.encode(jsonEncode(payload)).length > jamMessageBytes) {
+        queue.removeLast();
+        break;
+      }
+      if (queue.length == jamMaxQueueEntries) break;
+    }
+    if (queue.isEmpty) payload.remove('initialQueue');
+    return payload;
+  }
+
+  Future<void> _enter(
+    JamMembership membership,
+    JamSnapshot? room, {
+    bool creating = false,
+  }) async {
     _session++;
     _catalogNoticeTimer?.cancel();
     _catalogNotice = _transportNotice = null;
@@ -322,7 +364,14 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     chat.start(membership.memberId);
     try {
       _soloTrack = _audio.currentSnapshot.currentTrack;
-      await _audio.beginJam(this);
+      final continued = await _audio.beginJam(
+        this,
+        createdRoom: creating ? room : null,
+      );
+      if (room?.active case final anchor? when continued) {
+        _entry = anchor.entryId;
+        _appliedPositionSync = anchor.positionSyncId;
+      }
     } catch (_) {
       _playerMessage = 'The local audio player could not start.';
     }

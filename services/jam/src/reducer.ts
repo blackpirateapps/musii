@@ -354,7 +354,7 @@ function fitsQueue(room: Room) {
   return encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length <= queueBudget;
 }
 
-function addCollection(room: Room, sender: Member, tracks: Track[], play: boolean, now: number) {
+export function addCollection(room: Room, sender: Member, tracks: Track[], play: boolean, now: number) {
   const head = room.queue[0];
   if (play) {
     const entry = attributedEntry(tracks[0], sender);

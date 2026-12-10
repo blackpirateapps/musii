@@ -84,6 +84,45 @@ async function attach(mf: Miniflare, session: Session, selectedTicket?: string) 
 
 const snapshot = (msg: ServerMessage): msg is Snapshot => msg.type === 'room_snapshot';
 
+test('creation carries over active playback and the queue while joining keeps the room state', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const [fixture, next, guestSong] = fixtures;
+  const current = { ...fixture, durationMs: 20_000 };
+  const positionMs = 12_000;
+  const created = await post(mf, '', {
+    displayName: 'Host', initialTrack: current, positionMs, initialPlaying: true, initialQueue: [next, next],
+  });
+  assert.equal(created.status, 201);
+  const host = await created.json() as Session;
+  assert.equal(host.snapshot.active?.playing, true);
+  assert.equal(host.snapshot.active.positionMs, positionMs);
+  assert.equal(host.snapshot.currentTrack?.videoId, current.videoId);
+  assert.deepEqual(host.snapshot.queue.map((entry) => entry.videoId), [next.videoId, next.videoId]);
+  const [first, second] = host.snapshot.queue.map((entry) => entry.entryId);
+  assert.notEqual(first, second);
+
+  const leader = await attach(mf, host);
+  await leader.until(snapshot);
+  const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
+  const joined = await post(mf, '/' + host.roomId + '/join', {
+    displayName: 'Guest', invite, initialTrack: guestSong, initialPlaying: false, initialQueue: [guestSong],
+  });
+  assert.equal(joined.status, 200);
+  const guest = await joined.json() as Session;
+  assert.deepEqual(guest.snapshot.active, host.snapshot.active);
+  assert.deepEqual(guest.snapshot.queue, host.snapshot.queue);
+  const listener = await attach(mf, guest);
+  assert.deepEqual((await listener.until(snapshot)).currentTrack, host.snapshot.currentTrack);
+
+  const end = host.snapshot.active.effectiveAtServerMs + current.durationMs - positionMs;
+  await setClock(mf, host, end, true);
+  const advanced = await listener.until((event): event is Snapshot => snapshot(event) && event.active?.entryId === first);
+  assert.equal(advanced.active?.playing, true);
+  assert.equal(advanced.currentTrack?.videoId, next.videoId);
+  assert.deepEqual(advanced.queue.map((entry) => entry.entryId), [second]);
+});
+
 test('shared song offers an app-only destination and validates the video ID', async (t) => {
   const mf = worker();
   t.after(() => mf.dispose());

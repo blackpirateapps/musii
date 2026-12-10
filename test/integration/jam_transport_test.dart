@@ -22,7 +22,7 @@ class _Transport extends Mock implements JamTransport {}
 
 void main() {
   test(
-    'room creation sends a seed only for an eligible YouTube track',
+    'room creation seeds the playing song and eligible Up Next occurrences',
     () async {
       const youtube = Track(
         id: 'youtube_djV11Xbc914',
@@ -44,8 +44,16 @@ void main() {
         final audio = _Audio();
         final transport = _Transport();
         final reply = Completer<JamJson>();
-        when(() => audio.currentSnapshot)
-            .thenReturn(PlayerStateSnapshot(currentTrack: track));
+        when(() => audio.currentSnapshot).thenReturn(
+          PlayerStateSnapshot(
+            currentTrack: track,
+            isPlaying: track != null,
+            queue: track == youtube
+                ? [drive, youtube, youtube, drive, youtube]
+                : [],
+            queueIndex: track == youtube ? 1 : 0,
+          ),
+        );
         if (track != null) {
           when(() => audio.verifiedJamPosition(track))
               .thenReturn(const Duration(seconds: 12));
@@ -72,6 +80,11 @@ void main() {
           if (track == youtube) {
             expect(data['initialTrack']['videoId'], youtube.youtubeVideoId);
             expect(data['positionMs'], 12000);
+            expect(data['initialPlaying'], isTrue);
+            expect(data['initialQueue'], [
+              JamEntry.trackPayload(youtube),
+              JamEntry.trackPayload(youtube),
+            ]);
           } else {
             expect(data.keys, ['displayName']);
           }
@@ -96,6 +109,8 @@ void main() {
       final invite = List.filled(43, 'B').join();
       final token = List.filled(43, 'C').join();
       final assignmentId = jamId();
+      const initialVideo = 'dQw4w9WgXcQ';
+      const initialEntry = 'host-song';
       final membership = <String, dynamic>{
         'roomId': roomId,
         'memberId': guest,
@@ -110,9 +125,22 @@ void main() {
         'chat': true,
         'collectionPlayback': true,
         'songTurn': null,
-        'active': null,
+        'active': {
+          'transitionId': 'host-start',
+          'entryId': initialEntry,
+          'videoId': initialVideo,
+          'positionMs': 12000,
+          'effectiveAtServerMs': DateTime.now().millisecondsSinceEpoch,
+          'playing': true,
+          'durationMs': 213000,
+        },
         'pending': null,
-        'currentTrack': null,
+        'currentTrack': {
+          'entryId': initialEntry,
+          'videoId': initialVideo,
+          'title': 'Host song',
+          'durationMs': 213000,
+        },
         'queue': [],
         'members': [
           {
@@ -251,7 +279,7 @@ void main() {
               } else if (data['type'] == 'chat_send') {
                 // The service commits this frame. The client misses the broadcast and ACK.
                 chatSent.complete(data);
-              } else {
+              } else if (data['type'] == 'command') {
                 received.add(data);
                 if (!enqueue.isCompleted) enqueue.complete();
                 if (data['action'] == 'playTrack' &&
@@ -324,7 +352,13 @@ void main() {
       );
       when(() => catalog.resolveTrackDurationMs('djV11Xbc914'))
           .thenAnswer((_) async => 228000);
-      when(() => audio.currentSnapshot).thenReturn(const PlayerStateSnapshot());
+      when(() => audio.currentSnapshot).thenReturn(
+        const PlayerStateSnapshot(
+          currentTrack: selection,
+          queue: [selection, selection],
+          isPlaying: true,
+        ),
+      );
       final jam = JamController(
         transport: JamTransport(origin),
         storage: store,
@@ -332,9 +366,48 @@ void main() {
         catalog: catalog,
       );
       addTearDown(jam.dispose);
-      when(() => audio.beginJam(jam)).thenAnswer((_) async {});
+      when(() => audio.beginJam(jam, createdRoom: null))
+          .thenAnswer((_) async => false);
       when(() => audio.endJam(jam)).thenAnswer((_) async {});
       when(() => audio.updateJamControls()).thenReturn(null);
+      when(() => audio.jamReady).thenReturn(false);
+      when(() => audio.jamLoaded).thenReturn(true);
+      when(() => audio.jamPosition).thenReturn(Duration.zero);
+      when(() => audio.jamDuration).thenReturn(const Duration(seconds: 213));
+      when(() => catalog.savedTrackArtwork('youtube_$initialVideo'))
+          .thenAnswer((_) async => null);
+      when(() => catalog.saveTracks(any(), preserveExisting: true))
+          .thenAnswer((_) async {});
+      registerFallbackValue(selection);
+      registerFallbackValue(Duration.zero);
+      registerFallbackValue(() => true);
+      Track? joinedTrack;
+      when(
+        () => audio.prepareJamTrack(
+          jam,
+          initialEntry,
+          any(),
+          position: any(named: 'position'),
+          stillCurrent: any(named: 'stillCurrent'),
+        ),
+      ).thenAnswer((call) async {
+        joinedTrack = call.positionalArguments[2] as Track;
+      });
+      final joinedPlayback = Completer<Duration>();
+      when(
+        () => audio.followJam(
+          jam,
+          initialEntry,
+          position: any(named: 'position'),
+          seek: any(named: 'seek'),
+          playing: true,
+          stillCurrent: any(named: 'stillCurrent'),
+        ),
+      ).thenAnswer((call) async {
+        if (!joinedPlayback.isCompleted) {
+          joinedPlayback.complete(call.namedArguments[#position] as Duration);
+        }
+      });
       when(() => audio.prefetchJamTrack('djV11Xbc914')).thenAnswer(
         (_) async => (
           uri: Uri.parse('https://example.test/song'),
@@ -364,6 +437,13 @@ void main() {
 
       expect(await jam.join('Guest', JamInvite(roomId, invite)), isTrue);
       await connected();
+      verify(() => audio.beginJam(jam, createdRoom: null)).called(1);
+      expect(
+        await joinedPlayback.future.timeout(const Duration(seconds: 3)),
+        greaterThanOrEqualTo(const Duration(seconds: 12)),
+      );
+      expect(joinedTrack?.youtubeVideoId, initialVideo);
+      expect(received, isEmpty);
       expect(jam.host, isFalse);
       expect(jam.controlsPlayback, isFalse);
       await chatReady();
@@ -484,11 +564,6 @@ void main() {
           albumName: 'Hunting High and Low',
         ),
       );
-      when(() => catalog.saveTracks(any(), preserveExisting: true))
-          .thenAnswer((_) async {});
-      registerFallbackValue(selection);
-      registerFallbackValue(Duration.zero);
-      registerFallbackValue(() => true);
       final prepared = <Track>[];
       when(
         () => audio.prepareJamTrack(

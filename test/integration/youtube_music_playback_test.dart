@@ -735,5 +735,47 @@ void main() {
     ]);
     expect(handler.currentSnapshot.isPlaying, isFalse);
     expect(handler.currentSnapshot.position, soloPosition);
+
+    await handler.loadAndPlayTrack(solo, queue: [solo, jamTrack]);
+    when(() => player.playing).thenReturn(true);
+    playerStates.add(PlayerState(true, ProcessingState.ready));
+    final queueBeforeHosting = handler.currentSnapshot.queueItems;
+    final createdRoom = JamSnapshot.fromJson({
+      'clockEpoch': 'clock',
+      'revision': 1,
+      'playbackRevision': 1,
+      'active': {
+        'transitionId': 'start',
+        'entryId': 'seed',
+        'videoId': videoId,
+        'effectiveAtServerMs': 1000,
+        'positionMs': soloPosition.inMilliseconds,
+        'playing': true,
+        'durationMs': solo.durationMs,
+      },
+      'queue': [],
+      'members': [],
+    });
+    clearInteractions(player);
+    expect(await handler.beginJam(delegate, createdRoom: createdRoom), isTrue);
+    await handler.followJam(
+      delegate,
+      'seed',
+      position: soloPosition,
+      seek: false,
+      playing: true,
+      stillCurrent: () => true,
+    );
+    expect(handler.currentSnapshot.currentTrack?.id, solo.id);
+    expect(handler.currentSnapshot.isPlaying, isTrue);
+    expect(handler.currentSnapshot.queueItems, queueBeforeHosting);
+    verifyNever(() => player.pause());
+    verifyNever(() => player.stop());
+    verifyNever(() => player.play());
+    verifyNever(
+      () =>
+          player.setUrl(any(), initialPosition: any(named: 'initialPosition')),
+    );
+    await handler.endJam(delegate);
   });
 }

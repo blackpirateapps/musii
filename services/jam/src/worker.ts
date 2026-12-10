@@ -2,10 +2,10 @@ import { DurableObject } from 'cloudflare:workers';
 import { RoomChat } from './chat';
 import {
   type Ack, type ServerMessage, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ChatErrorCode, chatBody, chatClientId, isTurnAction, maxMembers, maxMessageBytes, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ChatErrorCode, chatBody, chatClientId, isTurnAction, maxMembers, maxMessageBytes, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
-  type Member, type Room, type State, advance, anchor, commandOutcome, deadline, end,
+  type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
   attributedEntry, bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, removeMembers, setSongTurn, snapshot, takeRateSlot,
 } from './reducer';
 
@@ -224,6 +224,11 @@ export class JamRoom extends DurableObject<Env> {
     const data = await body(request);
     const name = displayName(data.displayName);
     const position = data.positionMs === undefined ? 0 : whole(data.positionMs);
+    const initialPlaying = data.initialPlaying ?? false;
+    const initialQueue = data.initialQueue ?? [];
+    if (typeof initialPlaying !== 'boolean' || !Array.isArray(initialQueue) || initialQueue.length > maxQueueEntries) {
+      throw new RequestError('INVALID_REQUEST');
+    }
     const credential = id(32);
     const host = member('host', name, await digest(credential), now);
     const initial = data.initialTrack == null ? null : attributedEntry(track(data.initialTrack), host);
@@ -231,9 +236,10 @@ export class JamRoom extends DurableObject<Env> {
       roomId, clockEpoch: id(), revision: 1, playbackRevision: initial ? 1 : 0,
       createdAt: now, activityAt: now,
       invite: null, songTurn: null,
-      members: [host], active: initial ? anchor(initial, position, now, false) : null,
+      members: [host], active: initial ? anchor(initial, position, now, initialPlaying && position < initial.durationMs) : null,
       currentTrack: initial, pending: null, natural: false, queue: [], outcomes: [],
     };
+    if (initialQueue.length) addCollection(room, host, initialQueue.map(track), false, now);
     const secret = await this.issueInvite(host, credential, now);
     await this.commit(room);
     return json({
