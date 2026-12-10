@@ -1,0 +1,157 @@
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/core/database/app_database.dart';
+import 'package:musii/core/error/failures.dart';
+import 'package:musii/core/storage/secure_credential_store.dart';
+import 'package:musii/features/library/presentation/providers/library_feed_provider.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
+import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('test/youtube_music_library');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  const album = (
+    category: YouTubeMusicCategory.albums,
+    browseId: 'MPRE_album',
+    title: 'Album',
+    subtitle: 'Artist',
+    artworkUrl: 'https://lh3.googleusercontent.com/cover',
+  );
+  const artist = (
+    category: YouTubeMusicCategory.artists,
+    browseId: 'UC_artist',
+    title: 'Artist',
+    subtitle: null,
+    artworkUrl: null,
+  );
+  const playlist = (
+    category: YouTubeMusicCategory.playlists,
+    browseId: 'VLplaylist',
+    title: 'Playlist',
+    subtitle: null,
+    artworkUrl: null,
+  );
+  const playlistId = 'OLAK5uy_album';
+
+  test(
+    'saves locally and mirrors each type only when account sync is enabled',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          youtubeMusicAccountRepositoryProvider.overrideWithValue(
+            YouTubeMusicAccountRepository(
+              InMemoryCredentialStore({
+                'youtube_music_session':
+                    '{"name":"Listener","cookie":"SAPISID=fixture"}',
+              }),
+              const YouTubeMusicClient(channel),
+            ),
+          ),
+          youtubeMusicClientProvider.overrideWithValue(
+            const YouTubeMusicClient(channel),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final calls = <Map>[];
+      var fail = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'setCollectionInLibrary');
+        calls.add(call.arguments as Map);
+        if (fail) throw PlatformException(code: 'network');
+        return <String, Object>{};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final action = container.read(updateYouTubeCollectionProvider);
+      final repository = container.read(youtubeMusicRepositoryProvider);
+      await action(album, saved: true, albumPlaylistId: playlistId);
+      expect(calls, isEmpty);
+      final localAlbums = await repository
+          .watchSavedCollections(album.category)
+          .first;
+      expect(localAlbums.single.collection, album);
+      final duplicate = (
+        browseId: 'VL$playlistId',
+        category: album.category,
+        title: album.title,
+        subtitle: album.subtitle,
+        artworkUrl: album.artworkUrl,
+      );
+      expect(mergeSavedYouTubeCollections(localAlbums, [duplicate]), [album]);
+
+      final settings = container.read(settingsRepositoryProvider);
+      await settings.setYouTubeMusicHistoryEnabled(true);
+      await action(album, saved: false, albumPlaylistId: playlistId);
+      await action(artist, saved: true);
+      fail = true;
+      await expectLater(
+        action(playlist, saved: true),
+        throwsA(isA<NetworkFailure>()),
+      );
+      expect(
+        await repository.watchSavedCollections(playlist.category).first,
+        isEmpty,
+      );
+      fail = false;
+      await action(playlist, saved: true);
+      expect(calls, [
+        {
+          'kind': 'albums',
+          'browseId': album.browseId,
+          'albumPlaylistId': playlistId,
+          'saved': false,
+          'cookie': 'SAPISID=fixture',
+        },
+        {
+          'kind': 'artists',
+          'browseId': artist.browseId,
+          'saved': true,
+          'cookie': 'SAPISID=fixture',
+        },
+        for (var attempt = 0; attempt < 2; attempt++)
+          {
+            'kind': 'playlists',
+            'browseId': playlist.browseId,
+            'saved': true,
+            'cookie': 'SAPISID=fixture',
+          },
+      ]);
+      expect(
+        await repository.watchSavedCollections(album.category).first,
+        isEmpty,
+      );
+      expect(
+        (await repository.watchSavedCollections(artist.category).first)
+            .single
+            .collection,
+        artist,
+      );
+      expect(
+        (await repository.watchSavedCollections(playlist.category).first)
+            .single
+            .collection,
+        playlist,
+      );
+      await container.read(youtubeMusicAccountProvider.notifier).signOut();
+      await action(album, saved: true, albumPlaylistId: playlistId);
+      expect(calls, hasLength(4));
+      expect(
+        (await repository.watchSavedCollections(album.category).first)
+            .single
+            .collection,
+        album,
+      );
+    },
+  );
+}

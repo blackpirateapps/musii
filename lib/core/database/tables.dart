@@ -168,6 +168,19 @@ class Favorites extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+class YouTubeLibraryCollections extends Table {
+  TextColumn get category => text()();
+  TextColumn get browseId => text()();
+  TextColumn get albumPlaylistId => text().nullable()();
+  TextColumn get title => text()();
+  TextColumn get subtitle => text().nullable()();
+  TextColumn get artworkUrl => text().nullable()();
+  DateTimeColumn get addedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {category, browseId};
+}
+
 @DataClassName('AlbumFavoriteRow')
 class AlbumFavorites extends Table {
   TextColumn get source => text()();

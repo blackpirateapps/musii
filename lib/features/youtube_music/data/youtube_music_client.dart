@@ -243,6 +243,27 @@ class YouTubeMusicClient {
     );
   }
 
+  Future<void> setCollectionInLibrary(
+    YouTubeMusicCollection collection, {
+    required bool saved,
+    required String cookie,
+    String? albumPlaylistId,
+  }) async {
+    try {
+      await _request('setCollectionInLibrary', {
+        'kind': collection.category.name,
+        'browseId': collection.browseId,
+        'albumPlaylistId': ?albumPlaylistId,
+        'saved': saved,
+        'cookie': cookie,
+      });
+    } on PlaybackFailure {
+      throw const NetworkFailure(
+        'Could not sync this collection with YouTube Music.',
+      );
+    }
+  }
+
   Future<YouTubeBrowsePage> getLibrary(
     YouTubeMusicCategory category,
     String cookie, {

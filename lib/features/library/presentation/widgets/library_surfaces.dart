@@ -511,12 +511,14 @@ class LibraryAccountStatus extends ConsumerWidget {
     required this.category,
     required this.feed,
     this.landing = false,
+    this.hasSavedCollections = false,
   });
 
   final YouTubeMusicAccount? account;
   final YouTubeMusicCategory category;
   final AsyncValue<LibraryAccountPage>? feed;
   final bool landing;
+  final bool hasSavedCollections;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -562,7 +564,10 @@ class LibraryAccountStatus extends ConsumerWidget {
         ),
       );
     }
-    if (data != null && data.tracks.isEmpty && data.collections.isEmpty) {
+    if (!hasSavedCollections &&
+        data != null &&
+        data.tracks.isEmpty &&
+        data.collections.isEmpty) {
       return HomeStatus(
         message: 'No ${category.label.toLowerCase()} saved on YouTube Music.',
       );

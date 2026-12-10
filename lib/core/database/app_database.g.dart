@@ -6443,6 +6443,492 @@ class AlbumFavoritesCompanion extends UpdateCompanion<AlbumFavoriteRow> {
   }
 }
 
+class $YouTubeLibraryCollectionsTable extends YouTubeLibraryCollections
+    with TableInfo<$YouTubeLibraryCollectionsTable, YouTubeLibraryCollection> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $YouTubeLibraryCollectionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _categoryMeta = const VerificationMeta(
+    'category',
+  );
+  @override
+  late final GeneratedColumn<String> category = GeneratedColumn<String>(
+    'category',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _browseIdMeta = const VerificationMeta(
+    'browseId',
+  );
+  @override
+  late final GeneratedColumn<String> browseId = GeneratedColumn<String>(
+    'browse_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _albumPlaylistIdMeta = const VerificationMeta(
+    'albumPlaylistId',
+  );
+  @override
+  late final GeneratedColumn<String> albumPlaylistId = GeneratedColumn<String>(
+    'album_playlist_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _subtitleMeta = const VerificationMeta(
+    'subtitle',
+  );
+  @override
+  late final GeneratedColumn<String> subtitle = GeneratedColumn<String>(
+    'subtitle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _artworkUrlMeta = const VerificationMeta(
+    'artworkUrl',
+  );
+  @override
+  late final GeneratedColumn<String> artworkUrl = GeneratedColumn<String>(
+    'artwork_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _addedAtMeta = const VerificationMeta(
+    'addedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> addedAt = GeneratedColumn<DateTime>(
+    'added_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    category,
+    browseId,
+    albumPlaylistId,
+    title,
+    subtitle,
+    artworkUrl,
+    addedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'you_tube_library_collections';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<YouTubeLibraryCollection> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('category')) {
+      context.handle(
+        _categoryMeta,
+        category.isAcceptableOrUnknown(data['category']!, _categoryMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_categoryMeta);
+    }
+    if (data.containsKey('browse_id')) {
+      context.handle(
+        _browseIdMeta,
+        browseId.isAcceptableOrUnknown(data['browse_id']!, _browseIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_browseIdMeta);
+    }
+    if (data.containsKey('album_playlist_id')) {
+      context.handle(
+        _albumPlaylistIdMeta,
+        albumPlaylistId.isAcceptableOrUnknown(
+          data['album_playlist_id']!,
+          _albumPlaylistIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('subtitle')) {
+      context.handle(
+        _subtitleMeta,
+        subtitle.isAcceptableOrUnknown(data['subtitle']!, _subtitleMeta),
+      );
+    }
+    if (data.containsKey('artwork_url')) {
+      context.handle(
+        _artworkUrlMeta,
+        artworkUrl.isAcceptableOrUnknown(data['artwork_url']!, _artworkUrlMeta),
+      );
+    }
+    if (data.containsKey('added_at')) {
+      context.handle(
+        _addedAtMeta,
+        addedAt.isAcceptableOrUnknown(data['added_at']!, _addedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_addedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {category, browseId};
+  @override
+  YouTubeLibraryCollection map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return YouTubeLibraryCollection(
+      category: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}category'],
+      )!,
+      browseId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}browse_id'],
+      )!,
+      albumPlaylistId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}album_playlist_id'],
+      ),
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      subtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}subtitle'],
+      ),
+      artworkUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artwork_url'],
+      ),
+      addedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}added_at'],
+      )!,
+    );
+  }
+
+  @override
+  $YouTubeLibraryCollectionsTable createAlias(String alias) {
+    return $YouTubeLibraryCollectionsTable(attachedDatabase, alias);
+  }
+}
+
+class YouTubeLibraryCollection extends DataClass
+    implements Insertable<YouTubeLibraryCollection> {
+  final String category;
+  final String browseId;
+  final String? albumPlaylistId;
+  final String title;
+  final String? subtitle;
+  final String? artworkUrl;
+  final DateTime addedAt;
+  const YouTubeLibraryCollection({
+    required this.category,
+    required this.browseId,
+    this.albumPlaylistId,
+    required this.title,
+    this.subtitle,
+    this.artworkUrl,
+    required this.addedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['category'] = Variable<String>(category);
+    map['browse_id'] = Variable<String>(browseId);
+    if (!nullToAbsent || albumPlaylistId != null) {
+      map['album_playlist_id'] = Variable<String>(albumPlaylistId);
+    }
+    map['title'] = Variable<String>(title);
+    if (!nullToAbsent || subtitle != null) {
+      map['subtitle'] = Variable<String>(subtitle);
+    }
+    if (!nullToAbsent || artworkUrl != null) {
+      map['artwork_url'] = Variable<String>(artworkUrl);
+    }
+    map['added_at'] = Variable<DateTime>(addedAt);
+    return map;
+  }
+
+  YouTubeLibraryCollectionsCompanion toCompanion(bool nullToAbsent) {
+    return YouTubeLibraryCollectionsCompanion(
+      category: Value(category),
+      browseId: Value(browseId),
+      albumPlaylistId: albumPlaylistId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(albumPlaylistId),
+      title: Value(title),
+      subtitle: subtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(subtitle),
+      artworkUrl: artworkUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artworkUrl),
+      addedAt: Value(addedAt),
+    );
+  }
+
+  factory YouTubeLibraryCollection.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return YouTubeLibraryCollection(
+      category: serializer.fromJson<String>(json['category']),
+      browseId: serializer.fromJson<String>(json['browseId']),
+      albumPlaylistId: serializer.fromJson<String?>(json['albumPlaylistId']),
+      title: serializer.fromJson<String>(json['title']),
+      subtitle: serializer.fromJson<String?>(json['subtitle']),
+      artworkUrl: serializer.fromJson<String?>(json['artworkUrl']),
+      addedAt: serializer.fromJson<DateTime>(json['addedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'category': serializer.toJson<String>(category),
+      'browseId': serializer.toJson<String>(browseId),
+      'albumPlaylistId': serializer.toJson<String?>(albumPlaylistId),
+      'title': serializer.toJson<String>(title),
+      'subtitle': serializer.toJson<String?>(subtitle),
+      'artworkUrl': serializer.toJson<String?>(artworkUrl),
+      'addedAt': serializer.toJson<DateTime>(addedAt),
+    };
+  }
+
+  YouTubeLibraryCollection copyWith({
+    String? category,
+    String? browseId,
+    Value<String?> albumPlaylistId = const Value.absent(),
+    String? title,
+    Value<String?> subtitle = const Value.absent(),
+    Value<String?> artworkUrl = const Value.absent(),
+    DateTime? addedAt,
+  }) => YouTubeLibraryCollection(
+    category: category ?? this.category,
+    browseId: browseId ?? this.browseId,
+    albumPlaylistId: albumPlaylistId.present
+        ? albumPlaylistId.value
+        : this.albumPlaylistId,
+    title: title ?? this.title,
+    subtitle: subtitle.present ? subtitle.value : this.subtitle,
+    artworkUrl: artworkUrl.present ? artworkUrl.value : this.artworkUrl,
+    addedAt: addedAt ?? this.addedAt,
+  );
+  YouTubeLibraryCollection copyWithCompanion(
+    YouTubeLibraryCollectionsCompanion data,
+  ) {
+    return YouTubeLibraryCollection(
+      category: data.category.present ? data.category.value : this.category,
+      browseId: data.browseId.present ? data.browseId.value : this.browseId,
+      albumPlaylistId: data.albumPlaylistId.present
+          ? data.albumPlaylistId.value
+          : this.albumPlaylistId,
+      title: data.title.present ? data.title.value : this.title,
+      subtitle: data.subtitle.present ? data.subtitle.value : this.subtitle,
+      artworkUrl: data.artworkUrl.present
+          ? data.artworkUrl.value
+          : this.artworkUrl,
+      addedAt: data.addedAt.present ? data.addedAt.value : this.addedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('YouTubeLibraryCollection(')
+          ..write('category: $category, ')
+          ..write('browseId: $browseId, ')
+          ..write('albumPlaylistId: $albumPlaylistId, ')
+          ..write('title: $title, ')
+          ..write('subtitle: $subtitle, ')
+          ..write('artworkUrl: $artworkUrl, ')
+          ..write('addedAt: $addedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    category,
+    browseId,
+    albumPlaylistId,
+    title,
+    subtitle,
+    artworkUrl,
+    addedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is YouTubeLibraryCollection &&
+          other.category == this.category &&
+          other.browseId == this.browseId &&
+          other.albumPlaylistId == this.albumPlaylistId &&
+          other.title == this.title &&
+          other.subtitle == this.subtitle &&
+          other.artworkUrl == this.artworkUrl &&
+          other.addedAt == this.addedAt);
+}
+
+class YouTubeLibraryCollectionsCompanion
+    extends UpdateCompanion<YouTubeLibraryCollection> {
+  final Value<String> category;
+  final Value<String> browseId;
+  final Value<String?> albumPlaylistId;
+  final Value<String> title;
+  final Value<String?> subtitle;
+  final Value<String?> artworkUrl;
+  final Value<DateTime> addedAt;
+  final Value<int> rowid;
+  const YouTubeLibraryCollectionsCompanion({
+    this.category = const Value.absent(),
+    this.browseId = const Value.absent(),
+    this.albumPlaylistId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.subtitle = const Value.absent(),
+    this.artworkUrl = const Value.absent(),
+    this.addedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  YouTubeLibraryCollectionsCompanion.insert({
+    required String category,
+    required String browseId,
+    this.albumPlaylistId = const Value.absent(),
+    required String title,
+    this.subtitle = const Value.absent(),
+    this.artworkUrl = const Value.absent(),
+    required DateTime addedAt,
+    this.rowid = const Value.absent(),
+  }) : category = Value(category),
+       browseId = Value(browseId),
+       title = Value(title),
+       addedAt = Value(addedAt);
+  static Insertable<YouTubeLibraryCollection> custom({
+    Expression<String>? category,
+    Expression<String>? browseId,
+    Expression<String>? albumPlaylistId,
+    Expression<String>? title,
+    Expression<String>? subtitle,
+    Expression<String>? artworkUrl,
+    Expression<DateTime>? addedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (category != null) 'category': category,
+      if (browseId != null) 'browse_id': browseId,
+      if (albumPlaylistId != null) 'album_playlist_id': albumPlaylistId,
+      if (title != null) 'title': title,
+      if (subtitle != null) 'subtitle': subtitle,
+      if (artworkUrl != null) 'artwork_url': artworkUrl,
+      if (addedAt != null) 'added_at': addedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  YouTubeLibraryCollectionsCompanion copyWith({
+    Value<String>? category,
+    Value<String>? browseId,
+    Value<String?>? albumPlaylistId,
+    Value<String>? title,
+    Value<String?>? subtitle,
+    Value<String?>? artworkUrl,
+    Value<DateTime>? addedAt,
+    Value<int>? rowid,
+  }) {
+    return YouTubeLibraryCollectionsCompanion(
+      category: category ?? this.category,
+      browseId: browseId ?? this.browseId,
+      albumPlaylistId: albumPlaylistId ?? this.albumPlaylistId,
+      title: title ?? this.title,
+      subtitle: subtitle ?? this.subtitle,
+      artworkUrl: artworkUrl ?? this.artworkUrl,
+      addedAt: addedAt ?? this.addedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (category.present) {
+      map['category'] = Variable<String>(category.value);
+    }
+    if (browseId.present) {
+      map['browse_id'] = Variable<String>(browseId.value);
+    }
+    if (albumPlaylistId.present) {
+      map['album_playlist_id'] = Variable<String>(albumPlaylistId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (subtitle.present) {
+      map['subtitle'] = Variable<String>(subtitle.value);
+    }
+    if (artworkUrl.present) {
+      map['artwork_url'] = Variable<String>(artworkUrl.value);
+    }
+    if (addedAt.present) {
+      map['added_at'] = Variable<DateTime>(addedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('YouTubeLibraryCollectionsCompanion(')
+          ..write('category: $category, ')
+          ..write('browseId: $browseId, ')
+          ..write('albumPlaylistId: $albumPlaylistId, ')
+          ..write('title: $title, ')
+          ..write('subtitle: $subtitle, ')
+          ..write('artworkUrl: $artworkUrl, ')
+          ..write('addedAt: $addedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $RecentlyPlayedTable extends RecentlyPlayed
     with TableInfo<$RecentlyPlayedTable, RecentlyPlayedData> {
   @override
@@ -15517,6 +16003,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $PlaylistTracksTable playlistTracks = $PlaylistTracksTable(this);
   late final $FavoritesTable favorites = $FavoritesTable(this);
   late final $AlbumFavoritesTable albumFavorites = $AlbumFavoritesTable(this);
+  late final $YouTubeLibraryCollectionsTable youTubeLibraryCollections =
+      $YouTubeLibraryCollectionsTable(this);
   late final $RecentlyPlayedTable recentlyPlayed = $RecentlyPlayedTable(this);
   late final $PlaybackQueueTable playbackQueue = $PlaybackQueueTable(this);
   late final $CacheEntriesTable cacheEntries = $CacheEntriesTable(this);
@@ -15558,6 +16046,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     playlistTracks,
     favorites,
     albumFavorites,
+    youTubeLibraryCollections,
     recentlyPlayed,
     playbackQueue,
     cacheEntries,
@@ -19075,6 +19564,279 @@ typedef $$AlbumFavoritesTableProcessedTableManager =
         BaseReferences<_$AppDatabase, $AlbumFavoritesTable, AlbumFavoriteRow>,
       ),
       AlbumFavoriteRow,
+      PrefetchHooks Function()
+    >;
+typedef $$YouTubeLibraryCollectionsTableCreateCompanionBuilder =
+    YouTubeLibraryCollectionsCompanion Function({
+      required String category,
+      required String browseId,
+      Value<String?> albumPlaylistId,
+      required String title,
+      Value<String?> subtitle,
+      Value<String?> artworkUrl,
+      required DateTime addedAt,
+      Value<int> rowid,
+    });
+typedef $$YouTubeLibraryCollectionsTableUpdateCompanionBuilder =
+    YouTubeLibraryCollectionsCompanion Function({
+      Value<String> category,
+      Value<String> browseId,
+      Value<String?> albumPlaylistId,
+      Value<String> title,
+      Value<String?> subtitle,
+      Value<String?> artworkUrl,
+      Value<DateTime> addedAt,
+      Value<int> rowid,
+    });
+
+class $$YouTubeLibraryCollectionsTableFilterComposer
+    extends Composer<_$AppDatabase, $YouTubeLibraryCollectionsTable> {
+  $$YouTubeLibraryCollectionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get category => $composableBuilder(
+    column: $table.category,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get browseId => $composableBuilder(
+    column: $table.browseId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get albumPlaylistId => $composableBuilder(
+    column: $table.albumPlaylistId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get subtitle => $composableBuilder(
+    column: $table.subtitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$YouTubeLibraryCollectionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $YouTubeLibraryCollectionsTable> {
+  $$YouTubeLibraryCollectionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get category => $composableBuilder(
+    column: $table.category,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get browseId => $composableBuilder(
+    column: $table.browseId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get albumPlaylistId => $composableBuilder(
+    column: $table.albumPlaylistId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get subtitle => $composableBuilder(
+    column: $table.subtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$YouTubeLibraryCollectionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $YouTubeLibraryCollectionsTable> {
+  $$YouTubeLibraryCollectionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get category =>
+      $composableBuilder(column: $table.category, builder: (column) => column);
+
+  GeneratedColumn<String> get browseId =>
+      $composableBuilder(column: $table.browseId, builder: (column) => column);
+
+  GeneratedColumn<String> get albumPlaylistId => $composableBuilder(
+    column: $table.albumPlaylistId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get subtitle =>
+      $composableBuilder(column: $table.subtitle, builder: (column) => column);
+
+  GeneratedColumn<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get addedAt =>
+      $composableBuilder(column: $table.addedAt, builder: (column) => column);
+}
+
+class $$YouTubeLibraryCollectionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $YouTubeLibraryCollectionsTable,
+          YouTubeLibraryCollection,
+          $$YouTubeLibraryCollectionsTableFilterComposer,
+          $$YouTubeLibraryCollectionsTableOrderingComposer,
+          $$YouTubeLibraryCollectionsTableAnnotationComposer,
+          $$YouTubeLibraryCollectionsTableCreateCompanionBuilder,
+          $$YouTubeLibraryCollectionsTableUpdateCompanionBuilder,
+          (
+            YouTubeLibraryCollection,
+            BaseReferences<
+              _$AppDatabase,
+              $YouTubeLibraryCollectionsTable,
+              YouTubeLibraryCollection
+            >,
+          ),
+          YouTubeLibraryCollection,
+          PrefetchHooks Function()
+        > {
+  $$YouTubeLibraryCollectionsTableTableManager(
+    _$AppDatabase db,
+    $YouTubeLibraryCollectionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$YouTubeLibraryCollectionsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$YouTubeLibraryCollectionsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$YouTubeLibraryCollectionsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> category = const Value.absent(),
+                Value<String> browseId = const Value.absent(),
+                Value<String?> albumPlaylistId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String?> subtitle = const Value.absent(),
+                Value<String?> artworkUrl = const Value.absent(),
+                Value<DateTime> addedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => YouTubeLibraryCollectionsCompanion(
+                category: category,
+                browseId: browseId,
+                albumPlaylistId: albumPlaylistId,
+                title: title,
+                subtitle: subtitle,
+                artworkUrl: artworkUrl,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String category,
+                required String browseId,
+                Value<String?> albumPlaylistId = const Value.absent(),
+                required String title,
+                Value<String?> subtitle = const Value.absent(),
+                Value<String?> artworkUrl = const Value.absent(),
+                required DateTime addedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => YouTubeLibraryCollectionsCompanion.insert(
+                category: category,
+                browseId: browseId,
+                albumPlaylistId: albumPlaylistId,
+                title: title,
+                subtitle: subtitle,
+                artworkUrl: artworkUrl,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $YouTubeLibraryCollectionsTable,
+                    YouTubeLibraryCollection
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $YouTubeLibraryCollectionsTable,
+                    YouTubeLibraryCollection
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$YouTubeLibraryCollectionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $YouTubeLibraryCollectionsTable,
+      YouTubeLibraryCollection,
+      $$YouTubeLibraryCollectionsTableFilterComposer,
+      $$YouTubeLibraryCollectionsTableOrderingComposer,
+      $$YouTubeLibraryCollectionsTableAnnotationComposer,
+      $$YouTubeLibraryCollectionsTableCreateCompanionBuilder,
+      $$YouTubeLibraryCollectionsTableUpdateCompanionBuilder,
+      (
+        YouTubeLibraryCollection,
+        BaseReferences<
+          _$AppDatabase,
+          $YouTubeLibraryCollectionsTable,
+          YouTubeLibraryCollection
+        >,
+      ),
+      YouTubeLibraryCollection,
       PrefetchHooks Function()
     >;
 typedef $$RecentlyPlayedTableCreateCompanionBuilder =
@@ -23827,6 +24589,11 @@ class $AppDatabaseManager {
       $$FavoritesTableTableManager(_db, _db.favorites);
   $$AlbumFavoritesTableTableManager get albumFavorites =>
       $$AlbumFavoritesTableTableManager(_db, _db.albumFavorites);
+  $$YouTubeLibraryCollectionsTableTableManager get youTubeLibraryCollections =>
+      $$YouTubeLibraryCollectionsTableTableManager(
+        _db,
+        _db.youTubeLibraryCollections,
+      );
   $$RecentlyPlayedTableTableManager get recentlyPlayed =>
       $$RecentlyPlayedTableTableManager(_db, _db.recentlyPlayed);
   $$PlaybackQueueTableTableManager get playbackQueue =>

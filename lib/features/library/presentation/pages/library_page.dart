@@ -211,8 +211,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final remote = account == null
         ? null
         : ref.watch(libraryAccountFeedProvider((account, remoteCategory)));
+    final saved = showRemote
+        ? ref.watch(savedYouTubeCollectionsProvider(remoteCategory)).value ??
+              const []
+        : const <SavedYouTubeMusicCollection>[];
+    final collections = mergeSavedYouTubeCollections(
+      saved,
+      remote?.asData?.value.collections ?? [],
+    );
     final remoteCollections = filterAndSortLibraryItems(
-      remote?.asData?.value.collections ?? const <YouTubeMusicCollection>[],
+      collections,
       filter: _filter,
       sort: switch (sort) {
         LibrarySort.nameAscending || LibrarySort.nameDescending => sort,
@@ -658,14 +666,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 collections: remoteCollections,
                 account: account,
               ),
-            if (remote?.asData?.value.collections.isNotEmpty == true &&
-                remoteCollections.isEmpty)
+            if (collections.isNotEmpty && remoteCollections.isEmpty)
               _localNoMatches,
             SliverToBoxAdapter(
               child: LibraryAccountStatus(
                 account: account,
                 category: remoteCategory,
                 feed: remote,
+                hasSavedCollections: saved.isNotEmpty,
               ),
             ),
           ],

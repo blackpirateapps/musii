@@ -112,6 +112,92 @@ class YouTubeMusicRepository {
     );
   }
 
+  Stream<List<SavedYouTubeMusicCollection>> watchSavedCollections(
+    YouTubeMusicCategory category,
+  ) =>
+      (_database.select(_database.youTubeLibraryCollections)
+            ..where((table) => table.category.equals(category.name))
+            ..orderBy([
+              (table) => OrderingTerm.desc(table.addedAt),
+              (table) => OrderingTerm.asc(table.browseId),
+            ]))
+          .watch()
+          .map(
+            (rows) => [
+              for (final row in rows)
+                (
+                  collection: (
+                    category: category,
+                    browseId: row.browseId,
+                    title: row.title,
+                    subtitle: row.subtitle,
+                    artworkUrl: row.artworkUrl,
+                  ),
+                  albumPlaylistId: row.albumPlaylistId,
+                ),
+            ],
+          );
+
+  Future<void> setCollectionSaved(
+    YouTubeMusicCollection collection, {
+    required bool saved,
+    String? albumPlaylistId,
+    YouTubeMusicAccount? syncAccount,
+  }) async {
+    if (collection.category == YouTubeMusicCategory.songs) {
+      throw const ValidationFailure('Select an album, playlist, or artist.');
+    }
+    if (syncAccount != null) {
+      await _client.setCollectionInLibrary(
+        collection,
+        saved: saved,
+        albumPlaylistId: albumPlaylistId,
+        cookie: _accounts.cookieFor(syncAccount),
+      );
+    }
+
+    final table = _database.youTubeLibraryCollections;
+    try {
+      await _database.transaction(() async {
+        final browseId = collection.browseId;
+        final matches = _database.delete(table)
+          ..where((row) {
+            var identity = row.browseId.equals(browseId);
+            if (albumPlaylistId != null) {
+              identity |=
+                  row.albumPlaylistId.equals(albumPlaylistId) |
+                  row.browseId.equals('VL$albumPlaylistId');
+            } else if (collection.category == YouTubeMusicCategory.albums &&
+                browseId.startsWith('VLOLAK5uy_')) {
+              identity |= row.albumPlaylistId.equals(browseId.substring(2));
+            }
+            return row.category.equals(collection.category.name) & identity;
+          });
+        await matches.go();
+        if (saved) {
+          await _database
+              .into(table)
+              .insert(
+                YouTubeLibraryCollectionsCompanion.insert(
+                  category: collection.category.name,
+                  browseId: browseId,
+                  albumPlaylistId: Value(albumPlaylistId),
+                  title: collection.title,
+                  subtitle: Value(collection.subtitle),
+                  artworkUrl: Value(collection.artworkUrl),
+                  addedAt: DateTime.now(),
+                ),
+              );
+        }
+      });
+    } catch (error) {
+      throw DatabaseFailure(
+        'Could not update your Musii library.',
+        cause: error,
+      );
+    }
+  }
+
   Future<YouTubeMusicBrowsePage> browseLibrary(
     YouTubeMusicAccount account,
     YouTubeMusicCategory category, {

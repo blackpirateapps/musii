@@ -41,7 +41,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
         val isHistory = call.method == "getPlaybackTracking" || call.method == "reportPlayback"
         val needsVideo = isPlayback || call.method in setOf("getLyrics", "getTrackCollections", "getPlaybackTracking")
-        val needsAccount = isHistory || call.method in setOf("getLibrary", "getMixes", "getAccountProfile")
+        val needsAccount = isHistory || call.method in setOf("getLibrary", "getMixes", "getAccountProfile", "setCollectionInLibrary")
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
                 "getHome", "searchSongs", "searchCollections", "getCollection", "getAlbumNames",
@@ -98,6 +98,13 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                     "getLibrary" -> catalog.getLibrary(
                         call.argument<String>("kind").orEmpty(),
                         call.argument<String>("nextPage"),
+                        session!!,
+                    )
+                    "setCollectionInLibrary" -> catalog.setCollectionInLibrary(
+                        call.argument<String>("kind").orEmpty(),
+                        call.argument<String>("browseId").orEmpty(),
+                        call.argument<String>("albumPlaylistId"),
+                        call.argument<Boolean>("saved") ?: error("Missing collection state"),
                         session!!,
                     )
                     "getMixes" -> catalog.getMixes(call.argument<String>("nextPage"), session!!)

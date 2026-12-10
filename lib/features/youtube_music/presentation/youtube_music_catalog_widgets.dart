@@ -7,6 +7,7 @@ import '../../../core/error/failures.dart';
 import '../../favorites/domain/album_favorite.dart';
 import '../../jam/presentation/jam_providers.dart';
 import '../../library/domain/entities/music_entities.dart';
+import '../../library/presentation/providers/library_feed_provider.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
 import '../../library/presentation/widgets/album_detail_view.dart';
 import '../../library/presentation/widgets/artist_collection_grid.dart';
@@ -385,6 +386,19 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
       saveTracks: ref.read(youtubeMusicRepositoryProvider).saveTracks,
       footer: _footer(isEmpty: _albumTracks.isEmpty),
       canFavorite: _albumLoaded,
+      libraryAction: !_albumLoaded
+          ? null
+          : _CollectionLibraryButton(
+              collection: (
+                browseId: browseId,
+                category: collection.category,
+                title: header?.title ?? collection.title,
+                subtitle: artist ?? collection.subtitle,
+                artworkUrl: header?.artworkUrl ?? collection.artworkUrl,
+              ),
+              albumPlaylistId: playlistId,
+              compact: true,
+            ),
     );
   }
 
@@ -477,6 +491,11 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
           ? null
           : () => _playArtistTracks(queue, 0, shuffle: true),
       slivers: [
+        SliverToBoxAdapter(
+          child: Center(
+            child: _CollectionLibraryButton(collection: collection),
+          ),
+        ),
         for (final (index, section) in _sections.indexed)
           ..._artistSection(section, primarySongs: index == firstSongSection),
         SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
@@ -594,6 +613,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                       ),
                       if (collection.subtitle case final subtitle?)
                         Text(subtitle, textAlign: TextAlign.center),
+                      _CollectionLibraryButton(collection: collection),
                     ],
                   ),
                 ),
@@ -607,6 +627,120 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CollectionLibraryButton extends ConsumerStatefulWidget {
+  const _CollectionLibraryButton({
+    required this.collection,
+    this.albumPlaylistId,
+    this.compact = false,
+  });
+
+  final YouTubeMusicCollection collection;
+  final String? albumPlaylistId;
+  final bool compact;
+
+  @override
+  ConsumerState<_CollectionLibraryButton> createState() =>
+      _CollectionLibraryButtonState();
+}
+
+class _CollectionLibraryButtonState
+    extends ConsumerState<_CollectionLibraryButton> {
+  bool _saving = false;
+
+  Future<void> _setSaved(bool saved) async {
+    setState(() => _saving = true);
+    try {
+      await ref.read(updateYouTubeCollectionProvider)(
+        widget.collection,
+        saved: saved,
+        albumPlaylistId: widget.albumPlaylistId,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: Text(
+            saved
+                ? 'Could Not Add to Library'
+                : 'Could Not Remove from Library',
+          ),
+          content: Text(youtubeMusicErrorMessage(error)),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = savedYouTubeCollectionsProvider(
+      widget.collection.category,
+    );
+    final entries = ref.watch(provider);
+    final saved =
+        entries.value?.any(
+          (entry) => matchesSavedYouTubeCollection(
+            entry,
+            widget.collection,
+            albumPlaylistId: widget.albumPlaylistId,
+          ),
+        ) ??
+        false;
+    final label = entries.hasError
+        ? 'Reload library state'
+        : saved
+        ? 'Remove from Library'
+        : 'Add to Library';
+    final icon = Icon(
+      entries.hasError
+          ? CupertinoIcons.refresh
+          : saved
+          ? CupertinoIcons.check_mark
+          : CupertinoIcons.plus,
+      size: widget.compact ? 20 : 18,
+    );
+    return CupertinoButton(
+      minimumSize: const Size.square(44),
+      padding: widget.compact ? EdgeInsets.zero : null,
+      onPressed: _saving || entries.isLoading
+          ? null
+          : entries.hasError
+          ? () => ref.invalidate(provider)
+          : () => _setSaved(!saved),
+      child: _saving || entries.isLoading
+          ? const CupertinoActivityIndicator()
+          : Semantics(
+              label: label,
+              excludeSemantics: true,
+              child: widget.compact
+                  ? icon
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        icon,
+                        const SizedBox(width: 6),
+                        Text(
+                          entries.hasError
+                              ? 'Retry Library'
+                              : saved
+                              ? 'In Library'
+                              : label,
+                        ),
+                      ],
+                    ),
+            ),
     );
   }
 }

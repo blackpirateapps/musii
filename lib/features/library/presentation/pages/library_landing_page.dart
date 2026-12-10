@@ -69,9 +69,18 @@ class _LibraryLandingPageState extends ConsumerState<LibraryLandingPage> {
             libraryAccountFeedProvider((account, YouTubeMusicCategory.albums)),
           );
     final savedPage = remote?.asData?.value;
+    final local = includeYouTube
+        ? ref
+              .watch(
+                savedYouTubeCollectionsProvider(YouTubeMusicCategory.albums),
+              )
+              .value
+        : null;
     final saved = [
-      for (final collection
-          in savedPage?.collections ?? const <YouTubeMusicCollection>[])
+      for (final collection in mergeSavedYouTubeCollections(
+        local ?? [],
+        savedPage?.collections ?? [],
+      ))
         LibraryAlbum.youtube(collection),
     ];
     final titles = driveAlbums?.value ?? [];
@@ -160,7 +169,9 @@ class _LibraryLandingPageState extends ConsumerState<LibraryLandingPage> {
         if (saved.isNotEmpty)
           _AlbumShelf(
             key: ValueKey(('saved', account)),
-            title: 'Saved on YouTube Music',
+            title: local?.isNotEmpty == true
+                ? 'Saved Albums'
+                : 'Saved on YouTube Music',
             albums: saved.take(_shelfLimit).toList(),
             account: account,
             onSeeAll: saved.length > _shelfLimit || savedPage?.nextPage != null

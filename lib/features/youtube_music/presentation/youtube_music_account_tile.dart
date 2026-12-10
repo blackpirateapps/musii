@@ -236,7 +236,7 @@ class YouTubeMusicHistoryTile extends ConsumerWidget {
       await showCupertinoDialog<void>(
         context: context,
         builder: (context) => CupertinoAlertDialog(
-          title: const Text('Could not save the history setting'),
+          title: const Text('Could not save the sync setting'),
           actions: [
             CupertinoDialogAction(
               onPressed: () => Navigator.pop(context),
@@ -256,13 +256,13 @@ class YouTubeMusicHistoryTile extends ConsumerWidget {
     final canChange =
         !setting.isLoading && !setting.hasError && (account != null || enabled);
     return CupertinoListTile(
-      title: const Text('Sync listening history'),
+      title: const Text('Sync with YouTube Music'),
       subtitle: Text(
         setting.hasError
             ? 'Tap to reload this setting'
             : account == null
-            ? 'Sign in to send listens to YouTube Music'
-            : 'Send your listens to YouTube Music',
+            ? 'Sign in to sync listens and library changes'
+            : 'Sync listens and library changes with your account',
       ),
       onTap: setting.hasError
           ? () => ref.invalidate(youtubeMusicHistoryEnabledProvider)

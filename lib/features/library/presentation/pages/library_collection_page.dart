@@ -265,6 +265,13 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
         ? null
         : ref.watch(libraryAccountFeedProvider((account, widget.category)));
     final page = feed?.asData?.value;
+    final savedAlbums = includeYouTube && !_songs
+        ? ref
+              .watch(
+                savedYouTubeCollectionsProvider(YouTubeMusicCategory.albums),
+              )
+              .value
+        : null;
     final sortOptions = _sortOptions;
     final sort = sortOptions.contains(_sort)
         ? _sort
@@ -276,7 +283,10 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
         ? const <LibraryAlbum>[]
         : _sortedAlbums(
             driveAlbums?.value ?? [],
-            page?.collections ?? [],
+            mergeSavedYouTubeCollections(
+              savedAlbums ?? [],
+              page?.collections ?? [],
+            ),
             _recent
                 ? driveAlbumAdditionDates(driveTracks?.value ?? [])
                 : const {},
@@ -534,6 +544,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
               account: account,
               category: widget.category,
               feed: feed,
+              hasSavedCollections: savedAlbums?.isNotEmpty == true,
             ),
           ),
         ],

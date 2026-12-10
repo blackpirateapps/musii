@@ -27,6 +27,7 @@ class AlbumDetailView extends ConsumerStatefulWidget {
     this.onArtist,
     this.saveTracks,
     this.footer,
+    this.libraryAction,
     this.canFavorite = true,
   });
 
@@ -35,6 +36,7 @@ class AlbumDetailView extends ConsumerStatefulWidget {
   final VoidCallback? onArtist;
   final Future<void> Function(List<Track>)? saveTracks;
   final Widget? footer;
+  final Widget? libraryAction;
   final bool canFavorite;
 
   @override
@@ -314,6 +316,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
               ),
             ),
           const Spacer(),
+          ?widget.libraryAction,
           _ToolbarButton(
             label: _favoriteLabel(favorite == true),
             icon: favorite == true

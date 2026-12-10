@@ -136,6 +136,63 @@ class LibraryAccountFeedNotifier extends AsyncNotifier<LibraryAccountPage> {
   }
 }
 
+final savedYouTubeCollectionsProvider = StreamProvider.autoDispose
+    .family<List<SavedYouTubeMusicCollection>, YouTubeMusicCategory>(
+      (ref, category) => ref
+          .watch(youtubeMusicRepositoryProvider)
+          .watchSavedCollections(category),
+    );
+
+final updateYouTubeCollectionProvider = Provider((ref) {
+  return (
+    YouTubeMusicCollection collection, {
+    required bool saved,
+    String? albumPlaylistId,
+  }) async {
+    final settings = ref.read(settingsRepositoryProvider);
+    final enabled = await settings.getYouTubeMusicHistoryEnabled();
+    final account = enabled
+        ? await ref.read(youtubeMusicAccountProvider.future)
+        : null;
+    if (account != null &&
+        !identical(account, ref.read(activeYouTubeMusicAccountProvider))) {
+      throw const AuthenticationFailure(
+        'Reconnect YouTube Music to sync your library.',
+      );
+    }
+    try {
+      await ref
+          .read(youtubeMusicRepositoryProvider)
+          .setCollectionSaved(
+            collection,
+            saved: saved,
+            albumPlaylistId: albumPlaylistId,
+            syncAccount: account,
+          );
+    } on AuthenticationFailure {
+      if (account != null) {
+        ref.read(youtubeMusicExpiredAccountProvider.notifier).expire(account);
+      }
+      rethrow;
+    } finally {
+      if (account != null) {
+        ref.invalidate(
+          libraryAccountFeedProvider((account, collection.category)),
+        );
+      }
+    }
+  };
+});
+
+List<YouTubeMusicCollection> mergeSavedYouTubeCollections(
+  List<SavedYouTubeMusicCollection> saved,
+  List<YouTubeMusicCollection> remote,
+) => [
+  for (final item in saved) item.collection,
+  for (final item in remote)
+    if (!saved.any((entry) => matchesSavedYouTubeCollection(entry, item))) item,
+];
+
 String libraryTrackIdentity(Track track) => track.youtubeVideoId == null
     ? 'drive:${track.id}'
     : 'youtube:${track.youtubeVideoId}';

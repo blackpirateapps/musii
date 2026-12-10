@@ -15,3 +15,21 @@ typedef YouTubeMusicCollection = ({
   String? subtitle,
   String? artworkUrl,
 });
+
+typedef SavedYouTubeMusicCollection = ({
+  YouTubeMusicCollection collection,
+  String? albumPlaylistId,
+});
+
+bool matchesSavedYouTubeCollection(
+  SavedYouTubeMusicCollection saved,
+  YouTubeMusicCollection collection, {
+  String? albumPlaylistId,
+}) =>
+    saved.collection.category == collection.category &&
+    (saved.collection.browseId == collection.browseId ||
+        (saved.albumPlaylistId != null &&
+            (saved.albumPlaylistId == albumPlaylistId ||
+                collection.browseId == 'VL${saved.albumPlaylistId}')) ||
+        (albumPlaylistId != null &&
+            saved.collection.browseId == 'VL$albumPlaylistId'));

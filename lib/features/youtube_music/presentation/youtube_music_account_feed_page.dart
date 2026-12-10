@@ -5,6 +5,7 @@ import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/error/failures.dart';
 import '../../library/domain/entities/music_entities.dart';
+import '../../library/presentation/providers/library_feed_provider.dart';
 import '../../library/presentation/widgets/empty_state.dart';
 import '../../library/presentation/widgets/library_list_controls.dart';
 import '../domain/youtube_music_account.dart';
@@ -109,10 +110,22 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.mixes) _load();
   }
 
   Future<void> _load() async {
+    if (!widget.mixes) {
+      final provider = libraryAccountFeedProvider((
+        widget.account,
+        widget.category,
+      ));
+      if (ref.read(provider).hasError) {
+        ref.invalidate(provider);
+      } else {
+        await ref.read(provider.notifier).loadMore();
+      }
+      return;
+    }
     if (_loading) return;
     setState(() {
       _loading = true;
@@ -121,13 +134,10 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
     final nextPage = _nextPage;
     try {
       final repository = ref.read(youtubeMusicRepositoryProvider);
-      final page = await (widget.mixes
-          ? repository.browseMixes(widget.account, nextPage: nextPage)
-          : repository.browseLibrary(
-              widget.account,
-              widget.category,
-              nextPage: nextPage,
-            ));
+      final page = await repository.browseMixes(
+        widget.account,
+        nextPage: nextPage,
+      );
       if (!mounted) return;
       setState(() {
         for (final section in page.sections) {
@@ -160,16 +170,35 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
 
   @override
   Widget build(BuildContext context) {
-    final error = _error;
+    final feed = widget.mixes
+        ? null
+        : ref.watch(
+            libraryAccountFeedProvider((widget.account, widget.category)),
+          );
+    final page = feed?.value;
+    final error = widget.mixes ? _error : feed?.error ?? page?.pageError;
+    final loading = widget.mixes
+        ? _loading
+        : feed!.isLoading || page?.loadingMore == true;
+    final nextPage = widget.mixes ? _nextPage : page?.nextPage;
     final category = widget.mixes
         ? YouTubeMusicCategory.playlists
         : widget.category;
     final songs = category == YouTubeMusicCategory.songs;
-    final allCollections = _collections.values
-        .where((item) => item.category == category)
-        .toList();
+    final saved = widget.mixes || songs
+        ? const <SavedYouTubeMusicCollection>[]
+        : ref.watch(savedYouTubeCollectionsProvider(category)).value ??
+              const [];
+    final allCollections = widget.mixes
+        ? _collections.values
+              .where((item) => item.category == category)
+              .toList()
+        : mergeSavedYouTubeCollections(saved, page?.collections ?? []);
+    final allTracks = widget.mixes
+        ? _tracks.values.toList()
+        : page?.tracks ?? <Track>[];
     final tracks = filterAndSortLibraryItems<Track>(
-      _tracks.values.toList(),
+      allTracks,
       filter: _filter,
       sort: _sort,
       name: (track) => track.title,
@@ -193,7 +222,7 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
       name: (collection) => collection.title,
       searchFields: (collection) => [collection.title, collection.subtitle],
     );
-    final hasItems = songs ? _tracks.isNotEmpty : allCollections.isNotEmpty;
+    final hasItems = songs ? allTracks.isNotEmpty : allCollections.isNotEmpty;
     final hasMatches = songs ? tracks.isNotEmpty : collections.isNotEmpty;
     return SliverMainAxisGroup(
       slivers: [
@@ -227,7 +256,7 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
               subtitle: 'Try a different filter.',
             ),
           ),
-        if (_loading)
+        if (loading)
           const SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.all(AppSpacing.lg),
@@ -248,7 +277,7 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
               onAction: _load,
             ),
           )
-        else if (_nextPage != null)
+        else if (nextPage != null)
           SliverToBoxAdapter(
             child: CupertinoButton(
               onPressed: _load,

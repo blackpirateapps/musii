@@ -191,6 +191,37 @@ final class YouTubeMusicCatalog {
         return browsePage(browse(id, continuation, session));
     }
 
+    Map<String, Object> setCollectionInLibrary(String category, String browseId,
+            String albumPlaylistId, boolean saved, YouTubeMusicSession session)
+            throws IOException, ExtractionException {
+        if (!BROWSE_ID.matcher(browseId).matches()) {
+            throw new IllegalArgumentException("Invalid music browse ID");
+        }
+
+        if ("artists".equals(category) && browseId.startsWith("UC")) {
+            request(saved ? "subscription/subscribe" : "subscription/unsubscribe",
+                "channelIds", List.of(browseId), null, null, session);
+        } else {
+            String playlistId = switch (category) {
+                case "playlists" -> browseId.startsWith("VL") ? browseId.substring(2) : "";
+                case "albums" -> {
+                    if (albumPlaylistId != null) yield albumPlaylistId;
+                    if (browseId.startsWith("VLOLAK5uy_")) yield browseId.substring(2);
+                    Object id = albumHeader(browse(browseId, null, session)).get("playlistId");
+                    yield id instanceof String value ? value : "";
+                }
+                default -> "";
+            };
+            if (!playlistId.matches("[A-Za-z0-9_-]{2,180}")
+                    || ("albums".equals(category) && !playlistId.startsWith("OLAK5uy_"))) {
+                throw new ContentNotAvailableException("This collection cannot be synced");
+            }
+            request(saved ? "like/like" : "like/removelike",
+                "target", Map.of("playlistId", playlistId), null, null, session);
+        }
+        return Collections.emptyMap();
+    }
+
     Map<String, Object> getMixes(String continuation, YouTubeMusicSession session)
             throws IOException, ExtractionException {
         return browsePage(browse("FEmusic_mixed_for_you", continuation, session));
@@ -288,6 +319,20 @@ final class YouTubeMusicCatalog {
             if (id.startsWith("OLAK5uy_")) {
                 result.put("playlistId", id);
                 break;
+            }
+        }
+        if (!result.containsKey("playlistId")) {
+            for (Object value : header.getObject("menu").getObject("menuRenderer")
+                    .getArray("topLevelButtons")) {
+                if (!(value instanceof JsonObject item)) continue;
+                JsonObject navigation = item.getObject("buttonRenderer")
+                    .getObject("navigationEndpoint");
+                String id = navigation.getObject("watchPlaylistEndpoint").getString("playlistId", "");
+                if (id.isEmpty()) id = navigation.getObject("watchEndpoint").getString("playlistId", "");
+                if (id.startsWith("OLAK5uy_")) {
+                    result.put("playlistId", id);
+                    break;
+                }
             }
         }
         return result;
@@ -516,7 +561,10 @@ final class YouTubeMusicCatalog {
             throw new YouTubeMusicSession.Rejected();
         }
         if (status >= 500) throw new IOException("YouTube Music service unavailable");
-        String json = YoutubeParsingHelper.getValidJsonResponseBody(response);
+        boolean libraryWrite = endpoint.startsWith("like/") || endpoint.startsWith("subscription/");
+        if (libraryWrite && status == 204) return new JsonObject();
+        String json = libraryWrite ? response.responseBody()
+            : YoutubeParsingHelper.getValidJsonResponseBody(response);
         try {
             JsonObject parsed = JsonParser.object().from(json);
             if (session != null && parsed.getObject("responseContext")

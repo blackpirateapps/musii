@@ -380,7 +380,30 @@ void main() {
     });
 
     test(
-      'fresh database creation initializes at schemaVersion 16 with all tables',
+      'migration from v16 creates the local YouTube Music library',
+      () async {
+        final file = createDbFile('v16_to_v17.sqlite');
+        final previous = AppDatabase(NativeDatabase(file));
+        await previous.customStatement(
+          'DROP TABLE you_tube_library_collections',
+        );
+        await previous.customStatement('PRAGMA user_version = 16');
+        await previous.close();
+
+        final db = AppDatabase(NativeDatabase(file));
+        addTearDown(db.close);
+        expect(await db.select(db.youTubeLibraryCollections).get(), isEmpty);
+        expect(
+          (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+            'user_version',
+          ),
+          17,
+        );
+      },
+    );
+
+    test(
+      'fresh database creation initializes at schemaVersion 17 with all tables',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -397,7 +420,7 @@ void main() {
         final userVersionResult = await db
             .customSelect('PRAGMA user_version;')
             .getSingle();
-        expect(userVersionResult.read<int>('user_version'), 16);
+        expect(userVersionResult.read<int>('user_version'), 17);
       },
     );
 
@@ -422,7 +445,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 16);
+      expect(uvResult.read<int>('user_version'), 17);
 
       // Verify columns in discovered_files exist and can be inserted/selected
       final now = DateTime.now();
@@ -506,7 +529,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 16);
+      expect(uvResult.read<int>('user_version'), 17);
     });
 
     test('migration from schema v5 (with legacy discovered_files without is_processed) to v13', () async {
@@ -530,7 +553,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 16);
+      expect(uvResult.read<int>('user_version'), 17);
 
       // Ensure newly added columns can be written and read
       final now = DateTime.now();
@@ -599,7 +622,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 16);
+      expect(uvResult.read<int>('user_version'), 17);
     });
 
     test('idempotency: re-running onUpgrade with existing tables/columns does not error', () async {
