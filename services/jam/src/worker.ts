@@ -37,6 +37,33 @@ function errorResponse(error: unknown): Response {
   return error instanceof RequestError ? json({ code: error.code }, error.status) : json({ code: 'INTERNAL_ERROR' }, 500);
 }
 
+function songLinkPage(videoId: string, head: boolean) {
+  return new Response(head ? null : `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#191116">
+<title>Open shared song in Musii</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #191116; color: #fff3f7; }
+  body { min-height: 100dvh; margin: 0; display: grid; place-items: center; }
+  main { box-sizing: border-box; max-width: 440px; padding: 28px; text-align: center; }
+  a { color: #ffb0c5; }
+  .open { display: inline-block; padding: 13px 25px; border-radius: 24px; background: #ef5b87; color: #240c14; font-weight: 700; text-decoration: none; }
+</style>
+<main>
+  <h1>Open shared song</h1>
+  <p><a class="open" href="musii://song/${videoId}">Open Musii</a></p>
+  <p><a href="https://github.com/blackpirateapps/musii/releases/latest">Get Musii for Android</a></p>
+</main>
+</html>`, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+    },
+  });
+}
+
 async function body(request: Request) {
   const reader = request.body?.getReader();
   if (!reader) throw new RequestError('INVALID_REQUEST');
@@ -91,6 +118,14 @@ export default {
       }
       if (url.pathname === '/join') {
         return env.ASSETS.fetch(new Request(new URL('/', url), request));
+      }
+      if (url.pathname.startsWith('/song/')) {
+        const match = /^\/song\/([A-Za-z0-9_-]{11})$/.exec(url.pathname);
+        if (!match) throw new RequestError('NOT_FOUND', 404);
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          throw new RequestError('METHOD_NOT_ALLOWED', 405);
+        }
+        return songLinkPage(match[1], request.method === 'HEAD');
       }
       if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 

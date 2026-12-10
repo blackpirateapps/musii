@@ -1,6 +1,32 @@
 final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
+const _songLinkHost = 'jam.blackpiratex.com';
+
+bool isYouTubeVideoId(String id) => _videoId.hasMatch(id);
+
+Uri? musiiSongLink(String? videoId) =>
+    videoId != null && isYouTubeVideoId(videoId)
+    ? Uri.https(_songLinkHost, '/song/$videoId')
+    : null;
+
+String? musiiSongVideoId(String input) {
+  final uri = Uri.tryParse(input.trim());
+  if (uri == null || uri.userInfo.isNotEmpty || uri.hasPort) return null;
+  final segments = uri.pathSegments;
+  final isAppLink =
+      uri.scheme == 'https' &&
+      uri.host == _songLinkHost &&
+      segments.length == 2 &&
+      segments.first == 'song';
+  final isBrowserFallback =
+      uri.scheme == 'musii' && uri.host == 'song' && segments.length == 1;
+  if (!isAppLink && !isBrowserFallback) return null;
+  final id = segments.last;
+  return isYouTubeVideoId(id) ? id : null;
+}
 
 String? youtubeVideoIdFromLink(String input) {
+  final sharedId = musiiSongVideoId(input);
+  if (sharedId != null) return sharedId;
   final uri = Uri.tryParse(input.trim());
   if (uri == null ||
       uri.scheme != 'https' ||
@@ -22,5 +48,5 @@ String? youtubeVideoIdFromLink(String input) {
         id = uri.queryParameters['v'];
       }
   }
-  return id != null && _videoId.hasMatch(id) ? id : null;
+  return id != null && isYouTubeVideoId(id) ? id : null;
 }

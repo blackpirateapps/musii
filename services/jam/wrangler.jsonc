@@ -9,7 +9,7 @@
   "assets": {
     "binding": "ASSETS",
     "directory": "./dist",
-    "run_worker_first": ["/api/*", "/.well-known/assetlinks.json", "/join"]
+    "run_worker_first": ["/api/*", "/.well-known/assetlinks.json", "/join", "/song/*"]
   },
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "JamRoom" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["JamRoom"] }],

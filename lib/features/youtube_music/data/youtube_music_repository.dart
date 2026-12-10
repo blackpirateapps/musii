@@ -254,14 +254,21 @@ class YouTubeMusicRepository {
     }
 
     try {
-      final details = await _client.getTrack(videoId);
-      final albums = await _resolveAlbums([details]);
-      final track = _toTrack(details, albums[videoId]);
+      final track = await loadSong(videoId);
       await saveTracks([track]);
       return Result.success(track);
     } on AppFailure catch (failure) {
       return Result.failure(failure);
     }
+  }
+
+  Future<Track> loadSong(String videoId) async {
+    if (!isYouTubeVideoId(videoId)) {
+      throw const ValidationFailure('This song link is invalid.');
+    }
+    final details = await _client.getTrack(videoId);
+    final albums = await _resolveAlbums([details]);
+    return _toTrack(details, albums[videoId]);
   }
 
   Future<int> resolveTrackDurationMs(String videoId) async =>

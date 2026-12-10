@@ -19,8 +19,10 @@ import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
 import '../../../lyrics/presentation/pages/lyrics_sheet.dart';
 import '../../../playlists/domain/entities/playlist.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
+import '../../../youtube_music/domain/youtube_music_link.dart';
 import '../../../youtube_music/presentation/youtube_music_catalog_widgets.dart';
 import '../../../youtube_music/presentation/youtube_music_search_sliver.dart';
+import '../../../youtube_music/presentation/youtube_music_song_sharing.dart';
 import '../../domain/entities/music_entities.dart';
 import '../pages/album_detail_page.dart';
 import '../pages/artist_detail_page.dart';
@@ -375,6 +377,15 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
             title: 'Remove from Playlist',
             leading: const Icon(CupertinoIcons.text_badge_minus, size: 23),
             onPressed: () => _run(remove),
+          ),
+        ],
+        if (musiiSongLink(_track.youtubeVideoId) case final link?) ...[
+          const _SheetDivider(),
+          _SheetRow(
+            title: 'Share Song',
+            leading: const Icon(CupertinoIcons.share, size: 22),
+            onPressed: () =>
+                _run(() => showYouTubeSongShare(widget.origin, link)),
           ),
         ],
         const _SheetDivider(),

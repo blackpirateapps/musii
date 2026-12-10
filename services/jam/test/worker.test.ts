@@ -84,6 +84,24 @@ async function attach(mf: Miniflare, session: Session, selectedTicket?: string) 
 
 const snapshot = (msg: ServerMessage): msg is Snapshot => msg.type === 'room_snapshot';
 
+test('shared song offers an app-only destination and validates the video ID', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const url = testOrigin + '/song/dQw4w9WgXcQ';
+  const page = await mf.dispatchFetch(url);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('Content-Type') ?? '', /text\/html/);
+  const markup = await page.text();
+  assert.match(markup, /href="musii:\/\/song\/dQw4w9WgXcQ"/);
+  assert.doesNotMatch(markup, /youtube\.com|youtu\.be/);
+  assert.equal((await mf.dispatchFetch(url, { method: 'POST' })).status, 405);
+  const head = await mf.dispatchFetch(url, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  assert.equal((await mf.dispatchFetch(testOrigin + '/song/dQw4w9WgXcQ/extra')).status, 404);
+  assert.equal((await mf.dispatchFetch(testOrigin + '/song/invalid')).status, 404);
+});
+
 test('collection commands preserve order and enforce playback permissions on the wire', async (t) => {
   const mf = worker();
   t.after(() => mf.dispose());

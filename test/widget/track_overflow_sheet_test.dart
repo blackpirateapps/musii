@@ -16,6 +16,7 @@ import 'package:musii/features/playlists/domain/repositories/playlist_repository
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
+import 'package:musii/features/youtube_music/presentation/youtube_music_song_sharing.dart';
 
 class _ListenBrainz extends Mock implements ListenBrainzApi {}
 
@@ -120,6 +121,29 @@ void main() {
     expect(find.text('Favorited'), findsOneWidget);
     expect(find.text('Connect'), findsNothing);
     verify(() => listenBrainz.getStats(_query)).called(1);
+  });
+
+  testWidgets('Share Song sends the Musii Worker link to Android', (
+    tester,
+  ) async {
+    final shares = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(songLinksPlatform, (call) async {
+      expect(call.method, 'share');
+      shares.add(call.arguments as String);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(songLinksPlatform, null),
+    );
+
+    await openMenu(tester);
+    await tester.ensureVisible(find.text('Share Song'));
+    await tester.tap(find.text('Share Song'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share Link'));
+    await tester.pumpAndSettle();
+    expect(shares, ['https://jam.blackpiratex.com/song/dQw4w9WgXcQ']);
   });
 
   testWidgets('Connect opens ListenBrainz settings from an album track', (

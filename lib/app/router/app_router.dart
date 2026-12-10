@@ -22,6 +22,7 @@ import '../../features/playback/presentation/widgets/mini_player.dart';
 import '../../features/playlists/presentation/pages/playlist_detail_page.dart';
 import '../../features/search/presentation/pages/search_page.dart';
 import '../../features/settings/presentation/pages/settings_page.dart';
+import '../../features/youtube_music/presentation/youtube_music_link_page.dart';
 import '../../features/last_fm/presentation/pages/last_fm_settings_page.dart';
 import '../../features/last_fm/presentation/pages/pending_scrobbles_page.dart';
 import '../../features/last_fm/presentation/pages/scrobble_history_page.dart';
@@ -51,6 +52,14 @@ final appRouter = GoRouter(
       parentNavigatorKey: rootNavigatorKey,
       pageBuilder: (context, state) =>
           const CupertinoPage(fullscreenDialog: true, child: NowPlayingPage()),
+    ),
+
+    GoRoute(
+      path: '/song/:videoId',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => YouTubeMusicLinkPage.shared(
+        videoId: state.pathParameters['videoId']!,
+      ),
     ),
 
     // Stateful Nested Shell for 4 primary tabs

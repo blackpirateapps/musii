@@ -92,6 +92,29 @@ void main() {
     expect(youtubeVideoIdFromLink('https://youtu.be/invalid'), isNull);
   });
 
+  test('Musii song links keep the Worker host and validate the video ID', () {
+    const videoId = 'dQw4w9WgXcQ';
+    const worker = 'https://jam.blackpiratex.com';
+    final link = musiiSongLink(videoId).toString();
+    expect(link, '$worker/song/$videoId');
+    expect(musiiSongVideoId(link), videoId);
+    expect(youtubeVideoIdFromLink(link), videoId);
+    expect(musiiSongVideoId('musii://song/$videoId'), videoId);
+    expect(musiiSongLink('invalid'), isNull);
+    for (final invalid in [
+      'https://music.youtube.com/watch?v=$videoId',
+      'https://jam.blackpiratex.com.example/song/$videoId',
+      'https://example@jam.blackpiratex.com/song/$videoId',
+      'https://jam.blackpiratex.com:444/song/$videoId',
+      '$worker/song/$videoId/extra',
+      '$worker/join/$videoId',
+      '$worker/song/invalid',
+      'musii://join/$videoId',
+    ]) {
+      expect(musiiSongVideoId(invalid), isNull, reason: invalid);
+    }
+  });
+
   test(
     'catalog fills missing albums by video ID and reuses saved names',
     () async {
