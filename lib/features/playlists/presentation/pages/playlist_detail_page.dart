@@ -3,8 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
-import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../../library/presentation/widgets/empty_state.dart';
+import '../../../library/presentation/widgets/playlist_card.dart';
 import '../../../library/presentation/widgets/song_row.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../../domain/entities/playlist_entities.dart';
@@ -116,94 +116,6 @@ class PlaylistDetailPage extends ConsumerWidget {
             final tracks = entries.map((entry) => entry.track).toList();
             final artworkSize = MediaQuery.of(context).size.width * 0.50;
 
-            Widget artworkWidget;
-            if (playlist.artworkPath != null &&
-                playlist.artworkPath!.isNotEmpty) {
-              artworkWidget = AlbumArtwork(
-                artworkPath: playlist.artworkPath,
-                size: artworkSize,
-                borderRadius: 16.0,
-              );
-            } else {
-              final distinctArts = <String>[];
-              for (final t in tracks) {
-                final p = t.artworkPath;
-                if (p != null && p.isNotEmpty && !distinctArts.contains(p)) {
-                  distinctArts.add(p);
-                  if (distinctArts.length == 4) break;
-                }
-              }
-
-              if (distinctArts.isEmpty) {
-                artworkWidget = AlbumArtwork(
-                  title: playlist.name,
-                  size: artworkSize,
-                  borderRadius: 16.0,
-                );
-              } else if (distinctArts.length < 4) {
-                artworkWidget = AlbumArtwork(
-                  artworkPath: distinctArts.first,
-                  size: artworkSize,
-                  borderRadius: 16.0,
-                );
-              } else {
-                artworkWidget = SizedBox(
-                  width: artworkSize,
-                  height: artworkSize,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16.0),
-                    child: Column(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: AlbumArtwork(
-                                  artworkPath: distinctArts[0],
-                                  size: double.infinity,
-                                  borderRadius: 0,
-                                ),
-                              ),
-                              const SizedBox(width: 2),
-                              Expanded(
-                                child: AlbumArtwork(
-                                  artworkPath: distinctArts[1],
-                                  size: double.infinity,
-                                  borderRadius: 0,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: AlbumArtwork(
-                                  artworkPath: distinctArts[2],
-                                  size: double.infinity,
-                                  borderRadius: 0,
-                                ),
-                              ),
-                              const SizedBox(width: 2),
-                              Expanded(
-                                child: AlbumArtwork(
-                                  artworkPath: distinctArts[3],
-                                  size: double.infinity,
-                                  borderRadius: 0,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-            }
-
             return CustomScrollView(
               physics: const BouncingScrollPhysics(),
               slivers: [
@@ -229,7 +141,11 @@ class PlaylistDetailPage extends ConsumerWidget {
                                 ),
                               ],
                             ),
-                            child: artworkWidget,
+                            child: PlaylistArtwork(
+                              playlist: playlist,
+                              tracks: tracks,
+                              size: artworkSize,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 32),

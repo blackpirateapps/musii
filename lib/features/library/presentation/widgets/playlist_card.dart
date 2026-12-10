@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
+import '../../domain/entities/music_entities.dart';
 import '../../../playlists/domain/entities/playlist.dart';
 import 'album_artwork.dart';
 
@@ -21,105 +22,11 @@ class PlaylistCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
-    Widget artworkWidget;
-    if (playlist.artworkPath != null && playlist.artworkPath!.isNotEmpty) {
-      artworkWidget = AlbumArtwork(
-        artworkPath: playlist.artworkPath,
-        size: double.infinity,
-        borderRadius: 16.0,
-      );
-    } else {
-      final tracksAsync = ref.watch(playlistTracksProvider(playlist.id));
-      artworkWidget = tracksAsync.when(
-        data: (tracks) {
-          final distinctArts = <String>[];
-          for (final t in tracks) {
-            final p = t.artworkPath;
-            if (p != null && p.isNotEmpty && !distinctArts.contains(p)) {
-              distinctArts.add(p);
-              if (distinctArts.length == 4) break;
-            }
-          }
-
-          if (distinctArts.isEmpty) {
-            return AlbumArtwork(
-              title: playlist.name,
-              size: double.infinity,
-              borderRadius: 16.0,
-            );
-          }
-
-          if (distinctArts.length < 4) {
-            return AlbumArtwork(
-              artworkPath: distinctArts.first,
-              size: double.infinity,
-              borderRadius: 16.0,
-            );
-          }
-
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(16.0),
-            child: Column(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: AlbumArtwork(
-                          artworkPath: distinctArts[0],
-                          size: double.infinity,
-                          borderRadius: 0,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      Expanded(
-                        child: AlbumArtwork(
-                          artworkPath: distinctArts[1],
-                          size: double.infinity,
-                          borderRadius: 0,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: AlbumArtwork(
-                          artworkPath: distinctArts[2],
-                          size: double.infinity,
-                          borderRadius: 0,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      Expanded(
-                        child: AlbumArtwork(
-                          artworkPath: distinctArts[3],
-                          size: double.infinity,
-                          borderRadius: 0,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-        loading: () => AlbumArtwork(
-          title: playlist.name,
-          size: double.infinity,
-          borderRadius: 16.0,
-        ),
-        error: (e, st) => AlbumArtwork(
-          title: playlist.name,
-          size: double.infinity,
-          borderRadius: 16.0,
-        ),
-      );
-    }
+    final hasCover = playlist.artworkPath?.isNotEmpty == true;
+    final tracks = hasCover
+        ? const <Track>[]
+        : ref.watch(playlistTracksProvider(playlist.id)).asData?.value ??
+              const <Track>[];
 
     return CupertinoButton(
       padding: EdgeInsets.zero,
@@ -129,7 +36,10 @@ class PlaylistCard extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          AspectRatio(aspectRatio: artworkAspectRatio, child: artworkWidget),
+          AspectRatio(
+            aspectRatio: artworkAspectRatio,
+            child: PlaylistArtwork(playlist: playlist, tracks: tracks),
+          ),
           const SizedBox(height: 12),
           Text(
             playlist.name,
@@ -156,6 +66,88 @@ class PlaylistCard extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class PlaylistArtwork extends StatelessWidget {
+  const PlaylistArtwork({
+    super.key,
+    required this.playlist,
+    required this.tracks,
+    this.size = double.infinity,
+  });
+
+  final Playlist playlist;
+  final List<Track> tracks;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    const radius = 16.0;
+    final customPath = playlist.artworkPath;
+    if (customPath != null && customPath.isNotEmpty) {
+      return AlbumArtwork(
+        artworkPath: customPath,
+        title: playlist.name,
+        size: size,
+        borderRadius: radius,
+      );
+    }
+
+    final covers = <({String? path, String? url})>{};
+    for (final track in tracks) {
+      if (track.artworkPath case final path? when path.isNotEmpty) {
+        covers.add((path: path, url: null));
+      } else if (track.artworkUrl case final url? when url.isNotEmpty) {
+        covers.add((path: null, url: url));
+      }
+      if (covers.length == 4) break;
+    }
+
+    if (covers.length < 4) {
+      final cover = covers.firstOrNull;
+      return AlbumArtwork(
+        artworkPath: cover?.path,
+        artworkUrl: cover?.url,
+        title: playlist.name,
+        size: size,
+        borderRadius: radius,
+      );
+    }
+
+    final tiles = [
+      for (final cover in covers)
+        Expanded(
+          child: AlbumArtwork(
+            artworkPath: cover.path,
+            artworkUrl: cover.url,
+            size: double.infinity,
+            borderRadius: 0,
+          ),
+        ),
+    ];
+    return SizedBox(
+      width: size.isFinite ? size : null,
+      height: size.isFinite ? size : null,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Column(
+          children: [
+            Expanded(
+              child: Row(
+                children: [tiles[0], const SizedBox(width: 2), tiles[1]],
+              ),
+            ),
+            const SizedBox(height: 2),
+            Expanded(
+              child: Row(
+                children: [tiles[2], const SizedBox(width: 2), tiles[3]],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -97,8 +97,16 @@ class YouTubeMusicRepository {
       result.page.sections,
       albumTitle: result.header?.title ?? album.title,
     );
+    final artworkUrl = result.header?.artworkUrl ?? album.artworkUrl;
     return (
-      tracks: [for (final section in sections) ...section.tracks],
+      tracks: [
+        for (final section in sections)
+          for (final track in section.tracks)
+            if (track.artworkUrl == null && artworkUrl != null)
+              track.copyWith(artworkUrl: artworkUrl)
+            else
+              track,
+      ],
       nextPage: result.page.nextPage,
       header: result.header,
     );

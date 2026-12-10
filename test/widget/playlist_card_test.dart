@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/library/presentation/widgets/album_artwork.dart';
 import 'package:musii/features/library/presentation/widgets/playlist_card.dart';
 import 'package:musii/features/playlists/domain/entities/playlist.dart';
 
@@ -148,6 +149,41 @@ void main() {
         expect(find.byType(Image), findsOneWidget);
       },
     );
+
+    testWidgets('uses the YouTube Music cover for a saved track', (
+      tester,
+    ) async {
+      const track = Track(
+        id: 'youtube_abcdefghijk',
+        youtubeVideoId: 'abcdefghijk',
+        sourceId: 'source_youtube_music',
+        title: 'Song',
+        normalizedTitle: 'song',
+        artworkUrl: 'https://lh3.googleusercontent.com/cover',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            playlistTracksProvider(samplePlaylist.id)
+                .overrideWith((ref) => Stream.value([track])),
+          ],
+          child: CupertinoApp(
+            home: Center(
+              child: SizedBox(
+                width: 160,
+                child: PlaylistCard(
+                  playlist: samplePlaylist.copyWith(trackCount: 1),
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final cover = tester.widget<AlbumArtwork>(find.byType(AlbumArtwork));
+      expect(cover.artworkUrl, track.artworkUrl);
+    });
 
     testWidgets('renders 2x2 collage when playlist has 4+ distinct tracks', (
       tester,

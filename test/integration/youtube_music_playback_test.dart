@@ -207,6 +207,10 @@ void main() {
         'Collection Title',
         'Collection Title',
       ]);
+      expect(
+        album.tracks.first.artworkUrl,
+        'https://lh3.googleusercontent.com/cover',
+      );
       final refreshedSearch = await repository.searchSongs('Song');
       expect(refreshedSearch.tracks.map((track) => track.albumName), [
         'Resolved Album',

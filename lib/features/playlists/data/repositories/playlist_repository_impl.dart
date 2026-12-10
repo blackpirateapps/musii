@@ -58,8 +58,10 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
       isPinnedOffline: row.isPinnedOffline,
       artworkPath:
           row.artworkPath ??
-          _resolveArtworkPath(row.albumName, row.albumArtist) ??
-          _resolveArtworkPath(row.albumName, row.artistName),
+          (row.driveFileId == null
+              ? null
+              : _resolveArtworkPath(row.albumName, row.albumArtist) ??
+                    _resolveArtworkPath(row.albumName, row.artistName)),
     );
   }
 

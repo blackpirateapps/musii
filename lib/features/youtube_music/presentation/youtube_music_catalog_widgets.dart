@@ -283,7 +283,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
             category: collection.category,
             title: _albumHeader?.title ?? collection.title,
             subtitle: collection.subtitle,
-            artworkUrl: collection.artworkUrl,
+            artworkUrl: _albumHeader?.artworkUrl ?? collection.artworkUrl,
           ),
           nextPage: continuation,
           account: widget.account,
