@@ -20,15 +20,22 @@ class _Drive extends Mock implements GoogleDriveRepository {}
 class _Catalog extends Mock implements YouTubeMusicClient {}
 
 void main() {
+  final fs = AppFileSystem.instance;
+  late Directory folder;
+  setUpAll(() async {
+    folder = await Directory.systemTemp.createTemp('musii_download_test_');
+    await fs.initialize(baseDir: folder);
+  });
+  tearDown(() async {
+    await for (final file in fs.audioCacheDir.list()) {
+      await file.delete();
+    }
+  });
+  tearDownAll(() => folder.delete(recursive: true));
+
   test(
     'stream cache evicts old audio and preserves offline downloads',
     () async {
-      final folder = await Directory.systemTemp.createTemp(
-        'musii_stream_cache_',
-      );
-      addTearDown(() => folder.delete(recursive: true));
-      final fs = AppFileSystem.instance;
-      await fs.initialize(baseDir: folder);
       final database = AppDatabase(NativeDatabase.memory());
       addTearDown(database.close);
       final settings = SettingsRepositoryImpl(database: database);
@@ -112,12 +119,6 @@ void main() {
   test(
     'YouTube download retries incomplete audio and pins only a complete file',
     () async {
-      final folder = await Directory.systemTemp.createTemp(
-        'musii_download_test_',
-      );
-      addTearDown(() => folder.delete(recursive: true));
-      final fs = AppFileSystem.instance;
-      await fs.initialize(baseDir: folder);
       final database = AppDatabase(NativeDatabase.memory());
       addTearDown(database.close);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

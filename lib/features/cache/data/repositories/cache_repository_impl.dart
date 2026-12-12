@@ -573,7 +573,10 @@ class CacheRepositoryImpl implements CacheRepository {
                     tbl.isPinnedOffline.equals(false) &
                     tbl.state.equals('cached'),
               )
-              ..orderBy([(tbl) => OrderingTerm.asc(tbl.lastAccessedAt)]))
+              ..orderBy([
+                (tbl) => OrderingTerm.asc(tbl.lastAccessedAt),
+                (tbl) => OrderingTerm.asc(tbl.rowId),
+              ]))
             .get();
 
     for (final entry in candidates) {
@@ -615,7 +618,7 @@ class CacheRepositoryImpl implements CacheRepository {
           ..orderBy([
             OrderingTerm.asc(entries.lastAccessedAt),
             OrderingTerm.asc(entries.downloadedAt),
-            OrderingTerm.asc(entries.id),
+            OrderingTerm.asc(entries.rowId),
           ]);
     if (incomingTrackId != null) {
       selection.where(entries.trackId.equals(incomingTrackId).not());

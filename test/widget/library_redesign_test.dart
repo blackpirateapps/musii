@@ -214,9 +214,7 @@ void main() {
           ),
           playbackHistoryProvider.overrideWith((_) => Stream.value([])),
           favoriteTracksProvider.overrideWith((_) => Stream.value(favorites)),
-          downloadedCollectionsProvider.overrideWith(
-            (_) => Stream.value(downloads),
-          ),
+          downloadedCollectionsProvider.overrideWith((_) async => downloads),
           allTracksProvider('recent')
               .overrideWith((_) => Stream.value(driveTracks)),
           allTracksProvider(null)

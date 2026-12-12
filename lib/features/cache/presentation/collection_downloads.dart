@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:drift/drift.dart' show OrderingTerm, Value;
+import 'package:drift/drift.dart' show OrderingTerm, TableUpdateQuery, Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/bootstrap/providers.dart';
@@ -40,12 +40,17 @@ typedef DownloadedCollection = ({
 });
 
 final downloadedCollectionsProvider =
-    StreamProvider.autoDispose<List<DownloadedCollection>>((ref) {
+    FutureProvider.autoDispose<List<DownloadedCollection>>((ref) async {
       final db = ref.watch(appDatabaseProvider);
-      return (db.select(db.downloadedCollections)
-            ..orderBy([(row) => OrderingTerm.asc(row.title)]))
-          .watch()
-          .map((rows) => rows.map(_restoreCollection).toList());
+      final table = db.downloadedCollections;
+      final changes = db
+          .tableUpdates(TableUpdateQuery.onTable(table))
+          .listen((_) => ref.invalidateSelf());
+      ref.onDispose(changes.cancel);
+      final rows = await (db.select(
+        table,
+      )..orderBy([(row) => OrderingTerm.asc(row.title)])).get();
+      return rows.map(_restoreCollection).toList();
     }, retry: (_, _) => null);
 
 DownloadedCollection _restoreCollection(DownloadedCollectionRow row) {

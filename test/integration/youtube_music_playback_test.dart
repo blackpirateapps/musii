@@ -404,9 +404,9 @@ void main() {
         ),
       ).thenAnswer((_) async => const Duration(seconds: 23));
 
+      registerFallbackValue(first);
       final cache = _DriveCache();
       final connectivity = _Connectivity();
-      registerFallbackValue(first);
       when(() => cache.getOrDownloadTrack(any())).thenAnswer((call) async {
         final track = call.positionalArguments.single as Track;
         expect(track.driveFileId, isNotNull);

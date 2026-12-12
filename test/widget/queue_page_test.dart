@@ -19,6 +19,12 @@ class MockPlaybackRepository extends Mock implements PlaybackRepository {}
 
 class MockFavoriteRepository extends Mock implements FavoriteRepository {}
 
+final _availabilityFixture = StreamProvider.autoDispose
+    .family<
+      Map<String, LocalAudioAvailability>,
+      Stream<Map<String, LocalAudioAvailability>>
+    >((ref, stream) => stream);
+
 void main() {
   const trackA = Track(
     id: 'track_a',
@@ -77,7 +83,9 @@ void main() {
       overrides: [
         lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
         playerStateProvider.overrideWith((ref) => Stream.value(snapshot)),
-        localAudioAvailabilityProvider.overrideWith((_) => availability),
+        localAudioAvailabilityProvider.overrideWith(
+          (ref) => ref.watch(_availabilityFixture(availability)).value ?? {},
+        ),
         playbackRepositoryProvider.overrideWithValue(mockPlayback),
         favoriteRepositoryProvider.overrideWithValue(mockFavorite),
         playlistsProvider.overrideWith((ref) => Stream.value(<Playlist>[])),

@@ -881,7 +881,10 @@ void main() {
         find.widgetWithText(SearchSourceHeading, 'Google Drive'),
         findsNothing,
       );
-      expect(find.text('YouTube Music'), findsOneWidget);
+      expect(
+        find.widgetWithText(SearchSourceHeading, 'YouTube Music'),
+        findsOneWidget,
+      );
       await tester.tap(find.text('View All'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Load More Songs'));
