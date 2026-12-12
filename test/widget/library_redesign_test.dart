@@ -157,6 +157,7 @@ void main() {
     String location = '/library',
     List<Track> driveTracks = const [_driveSong, _otherSong],
     List<Album> driveAlbums = const [_driveAlbum],
+    List<Track> favorites = const [],
     YouTubeMusicAccount? account = _owner,
     PlayerStateSnapshot player = const PlayerStateSnapshot(),
     Size size = const Size(400, 865),
@@ -207,7 +208,7 @@ void main() {
             ),
           ),
           playbackHistoryProvider.overrideWith((_) => Stream.value([])),
-          favoriteTracksProvider.overrideWith((_) => Stream.value([])),
+          favoriteTracksProvider.overrideWith((_) => Stream.value(favorites)),
           allTracksProvider('recent')
               .overrideWith((_) => Stream.value(driveTracks)),
           allTracksProvider(null)
@@ -254,6 +255,28 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Library Favorites shows local favorites across sources', (
+    tester,
+  ) async {
+    await mount(tester, account: null, favorites: [_driveSong, _youtubeSong]);
+    await _tap(tester, find.text('Favorites'));
+    expect(_song('drive:drive_song'), findsOneWidget);
+    expect(_song('youtube:YTMfixture1'), findsOneWidget);
+    expect(_song('drive:drive_other'), findsNothing);
+
+    await _tap(tester, _chip('YouTube Music'));
+    expect(_song('drive:drive_song'), findsNothing);
+    await _tap(tester, _song('youtube:YTMfixture1'));
+    verify(
+      () => playback.playCollection(
+        [_youtubeSong],
+        startIndex: 0,
+        shuffle: false,
+      ),
+    ).called(1);
+    verifyNever(() => catalog.browseLibrary(any(), any()));
+  });
 
   testWidgets('Downloads opens pinned YouTube songs while signed out', (
     tester,
