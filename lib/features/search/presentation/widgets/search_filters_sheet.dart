@@ -55,9 +55,9 @@ class _SearchFiltersSheetState extends State<SearchFiltersSheet> {
                         CupertinoButton(
                           padding: EdgeInsets.zero,
                           onPressed: () => Navigator.pop(context),
-                          child: const Semantics(
+                          child: Semantics(
                             label: 'Close filters',
-                            child: Icon(CupertinoIcons.xmark_circle_fill),
+                            child: const Icon(CupertinoIcons.xmark_circle_fill),
                           ),
                         ),
                       ],
@@ -68,6 +68,8 @@ class _SearchFiltersSheetState extends State<SearchFiltersSheet> {
                       ),
                       header: const Text('Result types'),
                       decoration: BoxDecoration(
+                        color: CupertinoColors.secondarySystemGroupedBackground
+                            .resolveFrom(context),
                         borderRadius: BorderRadius.circular(18),
                       ),
                       children: [
@@ -93,8 +95,9 @@ class _SearchFiltersSheetState extends State<SearchFiltersSheet> {
                                     )
                                   : null,
                               onTap: () => setState(() {
-                                if (!_selected.add(category))
+                                if (!_selected.add(category)) {
                                   _selected.remove(category);
+                                }
                               }),
                             ),
                           ),

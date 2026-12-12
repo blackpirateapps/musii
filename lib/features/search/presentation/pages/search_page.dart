@@ -9,7 +9,7 @@ import '../../../library/presentation/widgets/empty_state.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../../youtube_music/presentation/youtube_music_link_page.dart';
 import '../../../youtube_music/presentation/youtube_music_search_provider.dart';
-import '../data/repositories/search_repository_impl.dart';
+import '../../data/repositories/search_repository_impl.dart';
 import '../widgets/search_filters_sheet.dart';
 import '../widgets/search_sections.dart';
 
@@ -390,8 +390,9 @@ class _Results extends ConsumerWidget {
           if (driveError)
             _retry('Google Drive search is unavailable', () {
               ref.invalidate(searchResultsProvider);
-              if (drivePlaylists != null)
+              if (drivePlaylists != null) {
                 ref.invalidate(drivePlaylistsProvider);
+              }
             }),
         ],
         if (driveLoading) const _Progress(),

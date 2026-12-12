@@ -659,9 +659,9 @@ class _MusicSourcesPage extends ConsumerWidget {
           ],
         ),
 
-        _SettingsSection(
+        const _SettingsSection(
           title: 'YouTube Music',
-          children: const [
+          children: [
             YouTubeMusicAccountTile(showStatus: true, manageAccount: true),
             YouTubeMusicHistoryTile(),
           ],
@@ -838,7 +838,12 @@ class _SettingsSection extends StatelessWidget {
                 ),
               ),
             ),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(
+          context,
+        ),
+        borderRadius: BorderRadius.circular(24),
+      ),
       children: children,
     );
   }
