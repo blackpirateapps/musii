@@ -142,6 +142,7 @@ Located in `lib/features/lyrics/`:
   - **Repaint boundaries** isolate active row paint from the rest of the sheet.
 - **Cupertino Lyrics Sheet (`LyricsSheet`)**:
   - Now Playing follows the live track. A library preview stays on the selected track and uses playback controls when that track is current.
+  - The lyrics sheet and Now Playing resolve the same source for the current queue item. Choosing another source updates both, and moving to another queue item resets the choice to Automatic. Previews of other tracks keep their own selection.
   - The lazy timed list anchors directly at off-screen rows and aligns their measured center near 45% of the viewport. Adjacent lines can animate. Seeks and dense updates can jump directly.
   - Manual scrolling pauses auto-follow. **Current line** restores following without seeking. Tapping a timed line seeks when its track is playing.
 

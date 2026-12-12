@@ -288,8 +288,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
       if (stored?.hasLyrics == true && stored!.source != LyricSource.none)
         stored.source,
     }.toList();
-    final selected = sources.contains(selection) ? selection : null;
-    final request = (track: lookup, source: selected);
+    final request = (track: lookup, source: selection);
     if (request != _request) {
       _request = request;
       _resetPosition();
@@ -358,10 +357,10 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                         playbackItem.itemId,
                         isCurrentTrack,
                       )),
-                      selected: selected,
+                      selected: selection,
                       sources: sources,
                       onSelected: (source) {
-                        if (source == selected) return;
+                        if (source == selection) return;
                         if (isCurrentTrack) {
                           if (ref.read(lyricsPlaybackItemProvider) !=
                               playbackItem) {

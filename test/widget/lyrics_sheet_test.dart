@@ -14,7 +14,13 @@ import 'package:musii/features/lyrics/presentation/widgets/lyrics_artwork_backdr
 import 'package:musii/features/lyrics/presentation/widgets/word_synced_lyric_text.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
+import 'package:musii/features/playback/presentation/widgets/now_playing_inline_lyrics.dart';
 import 'package:musii/features/playlists/domain/entities/playlist_entities.dart';
+
+class _EnabledInlineLyrics extends InlineLyricsNotifier {
+  @override
+  bool build() => true;
+}
 
 class FakePlaybackRepository implements PlaybackRepository {
   Duration? lastSeekPosition;
@@ -184,6 +190,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            inlineLyricsEnabledProvider.overrideWith(_EnabledInlineLyrics.new),
             trackLyricsProvider.overrideWith(
               (ref, id) => Stream.value(testLyrics),
             ),
@@ -199,10 +206,19 @@ void main() {
             home: Consumer(
               builder: (context, ref, child) {
                 ref.watch(playerStateProvider);
-                return CupertinoButton(
-                  onPressed: () =>
-                      showLyricsSheet(context, testTrack, followPlayback: true),
-                  child: const Text('Open lyrics'),
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const NowPlayingInlineLyrics(track: testTrack),
+                    CupertinoButton(
+                      onPressed: () => showLyricsSheet(
+                        context,
+                        testTrack,
+                        followPlayback: true,
+                      ),
+                      child: const Text('Open lyrics'),
+                    ),
+                  ],
                 );
               },
             ),
@@ -287,7 +303,12 @@ void main() {
       await settleRoute();
       expect(
         tester
-            .widgetList<LyricLineWidget>(find.byType(LyricLineWidget))
+            .widgetList<LyricLineWidget>(
+              find.descendant(
+                of: find.byType(LyricsSheet),
+                matching: find.byType(LyricLineWidget),
+              ),
+            )
             .singleWhere((row) => row.isActive)
             .line
             .text,
@@ -296,6 +317,15 @@ void main() {
 
       await tester.tap(find.byIcon(CupertinoIcons.xmark));
       await settleRoute();
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label ==
+                  'Current lyric: Current provider lyric',
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Open lyrics'));
       await settleRoute();
       expect(

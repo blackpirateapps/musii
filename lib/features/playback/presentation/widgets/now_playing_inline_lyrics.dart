@@ -278,16 +278,14 @@ class _NowPlayingInlineLyricsState
     final enabled = ref.watch(inlineLyricsEnabledProvider);
     final TrackLyrics? lyrics;
     if (enabled && !widget.isCompactScreen && track != null) {
-      lyrics = track.youtubeVideoId == null
-          ? ref.watch(trackLyricsProvider(track.id)).value
-          : ref
-                .watch(
-                  resolvedLyricsProvider((
-                    track: lyricsTrack(track),
-                    source: null,
-                  )),
-                )
-                .value;
+      final playbackItem = ref.watch(lyricsPlaybackItemProvider);
+      final source = playbackItem.trackId == track.id
+          ? ref.watch(lyricsSourceSelectionProvider)
+          : null;
+      final result = ref.watch(
+        resolvedLyricsProvider((track: lyricsTrack(track), source: source)),
+      );
+      lyrics = result.isLoading ? null : result.value;
     } else {
       lyrics = null;
     }
@@ -342,7 +340,7 @@ class _NowPlayingInlineLyricsState
                 width: double.infinity,
                 height: 108,
                 child: _InlineLyricsReel(
-                  key: ValueKey(track!.id),
+                  key: ObjectKey(lyrics),
                   slotData: _slotData,
                   currentPosition: _currentPosition,
                   isDark: true,
