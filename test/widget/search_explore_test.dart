@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/database/app_database.dart';
 import 'package:musii/core/storage/secure_credential_store.dart';
+import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
 import 'package:musii/features/search/presentation/widgets/explore_tiles.dart';
@@ -104,8 +105,20 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    final trending = find.widgetWithText(HomeSectionHeader, 'Trending');
+    await tester.tap(
+      find.descendant(of: trending, matching: find.text('See All')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Personal trending track'), findsOneWidget);
+
     await container.read(youtubeMusicAccountProvider.notifier).signOut();
     await tester.pumpAndSettle();
+    expect(find.text('Personal trending track'), findsNothing);
+    expect(find.text('Trending track'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
     expect(find.text('Personal album'), findsNothing);
     expect(find.text('Public album'), findsOneWidget);
     expect(requests.last.containsKey('cookie'), isFalse);
@@ -141,7 +154,18 @@ Future<List<Map<Object?, Object?>>> _openSearch(WidgetTester tester) async {
         },
         {
           'browseId': 'VLOLAtrending',
-          'tracks': [_track],
+          'tracks': [
+            if (args['cookie'] == _cookie)
+              {..._track, 'title': 'Personal trending track'}
+            else
+              _track,
+            for (var index = 0; index < 5; index++)
+              {
+                'videoId': 'abcdefghi0$index',
+                'title': 'Trending track ${index + 2}',
+                'rank': 8 + index,
+              },
+          ],
         },
       ],
       'releases' => [

@@ -45,6 +45,18 @@ final _exploreProvider = FutureProvider.autoDispose
 
 final _chartRegionProvider = StateProvider<String?>((ref) => null);
 
+YouTubeExploreSection<Track>? _trendingSection(
+  List<YouTubeExploreSection<Track>> sections,
+) => sections
+    .where(
+      (section) =>
+          section.browseId?.startsWith('VLOLA') == true &&
+          section.tracks.any(
+            (track) => section.ranks.containsKey(track.youtubeVideoId),
+          ),
+    )
+    .firstOrNull;
+
 class SearchExplore extends ConsumerWidget {
   const SearchExplore({super.key});
 
@@ -79,15 +91,7 @@ class SearchExplore extends ConsumerWidget {
     final releases = sections
         .where((section) => section.browseId == 'FEmusic_new_releases_albums')
         .firstOrNull;
-    final trending = sections
-        .where(
-          (section) =>
-              section.browseId?.startsWith('VLOLA') == true &&
-              section.tracks.any(
-                (track) => section.ranks.containsKey(track.youtubeVideoId),
-              ),
-        )
-        .firstOrNull;
+    final trending = _trendingSection(sections);
     final moodGroups = moods.value?.sections
         .where((section) => section.moods.isNotEmpty)
         .toList();
@@ -152,13 +156,12 @@ class SearchExplore extends ConsumerWidget {
             child: HomeSectionHeader(
               title: 'Trending',
               onSeeAll: trending.tracks.length > 5
-                  ? () => _openList(context, 'Trending', [
-                      YouTubeMusicTrackSliver(
-                        tracks: trending.tracks,
-                        ranks: trending.ranks,
-                        compact: true,
-                      ),
-                    ])
+                  ? () => _openExplore(
+                      context,
+                      'Trending',
+                      YouTubeExploreFeed.overview,
+                      region,
+                    )
                   : null,
             ),
           ),
@@ -290,7 +293,10 @@ class _ExplorePageState extends ConsumerState<_ExplorePage> {
     ));
     final state = ref.watch(provider);
     final page = state.value;
-    final sections = page?.sections ?? const <YouTubeExploreSection<Track>>[];
+    final available = page?.sections ?? const <YouTubeExploreSection<Track>>[];
+    final sections = widget.feed == YouTubeExploreFeed.overview
+        ? [?_trendingSection(available)]
+        : available;
     final regions = page != null && page.regions.isNotEmpty
         ? page.regions
         : _knownRegions;
@@ -372,7 +378,9 @@ class _ExplorePageState extends ConsumerState<_ExplorePage> {
         collections.every(
           (item) => item.category == YouTubeMusicCategory.artists,
         );
-    final title = section.title.isNotEmpty
+    final title = widget.feed == YouTubeExploreFeed.overview
+        ? ''
+        : section.title.isNotEmpty
         ? section.title
         : widget.feed == YouTubeExploreFeed.releases
         ? 'Featured'
