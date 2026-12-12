@@ -29,8 +29,8 @@ class _YouTubeMusicAccountFeedPageState
   Widget build(BuildContext context) {
     final account = ref.watch(activeYouTubeMusicAccountProvider);
     return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(
-        middle: const Text('YouTube Music Library'),
+      navigationBar: const CupertinoNavigationBar(
+        middle: Text('YouTube Music Library'),
       ),
       child: SafeArea(
         child: CustomScrollView(

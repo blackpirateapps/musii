@@ -261,7 +261,7 @@ class YouTubeMusicRepository {
         for (final section in page.sections)
           (
             title: section.title,
-            tracks: [],
+            tracks: const <Track>[],
             collections: youtubeMusicPlaylists(section.collections),
           ),
       ],
