@@ -11,6 +11,7 @@ import '../../../youtube_music/presentation/youtube_music_catalog_widgets.dart';
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
 import 'home_artwork_card.dart';
+import 'home_collection_page.dart';
 import 'home_sections.dart';
 import 'home_surfaces.dart';
 import '../../../cache/presentation/track_title.dart';
@@ -532,8 +533,37 @@ class _DiscoveryCategoryPageState
     }
   }
 
+  Widget get _pagination => SliverToBoxAdapter(
+    child: _failed
+        ? HomeStatus(
+            message:
+                'Could not load more ${_shelf.category.label.toLowerCase()}',
+            action: 'Retry',
+            onPressed: _load,
+          )
+        : CupertinoButton(
+            minimumSize: const Size.square(48),
+            onPressed: _loading ? null : _load,
+            child: _loading
+                ? const CupertinoActivityIndicator()
+                : const Text('Load More'),
+          ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    if (_shelf.category == YouTubeMusicCategory.artists) {
+      return HomeCollectionPage(
+        title: _shelf.title,
+        slivers: [
+          HomeCollectionGrid(
+            collections: _shelf.collections.values.toList(),
+            onOpen: openYouTubeMusicCollection,
+          ),
+          if (_shelf.continuations.isNotEmpty) _pagination,
+        ],
+      );
+    }
     final hasTrack = ref.watch(
       playerStateProvider.select((state) => state.value?.currentTrack != null),
     );
@@ -555,23 +585,7 @@ class _DiscoveryCategoryPageState
                   collections: _shelf.collections.values.toList(),
                 ),
               ),
-            if (_shelf.continuations.isNotEmpty)
-              SliverToBoxAdapter(
-                child: _failed
-                    ? HomeStatus(
-                        message:
-                            'Could not load more ${_shelf.category.label.toLowerCase()}',
-                        action: 'Retry',
-                        onPressed: _load,
-                      )
-                    : CupertinoButton(
-                        minimumSize: const Size.square(48),
-                        onPressed: _loading ? null : _load,
-                        child: _loading
-                            ? const CupertinoActivityIndicator()
-                            : const Text('Load More'),
-                      ),
-              ),
+            if (_shelf.continuations.isNotEmpty) _pagination,
             SliverToBoxAdapter(
               child: SizedBox(
                 height: MiniPlayer.bottomClearance(context, hasTrack: hasTrack),

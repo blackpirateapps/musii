@@ -14,7 +14,9 @@ import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/pages/home_page.dart';
+import 'package:musii/features/library/presentation/widgets/album_artwork.dart';
 import 'package:musii/features/library/presentation/widgets/artist_detail_view.dart';
+import 'package:musii/features/library/presentation/widgets/home_collection_page.dart';
 import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
@@ -768,6 +770,55 @@ void main() {
       expect(scroll.offset, 20);
     },
   );
+
+  for (final (category, feed, title) in [
+    (YouTubeMusicCategory.artists, YouTubeDiscoveryFeed.charts, 'Top Artists'),
+  ]) {
+    testWidgets('Home See All opens $title and appends matching results', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 1150);
+      addTearDown(tester.view.reset);
+      YouTubeMusicCollection item(int index) => (
+        browseId: 'collection-${category.name}-$index',
+        category: category,
+        title: 'Catalog ${category.name} $index',
+        subtitle: 'Provider credit $index',
+        artworkUrl: null,
+      );
+      when(() => catalog.browseHome(feed, any())).thenAnswer(
+        (_) async => _discovery([
+          (title: title, tracks: [], collections: [item(1), item(2)]),
+        ], nextPage: 'more'),
+      );
+      when(() => catalog.browseHome(feed, any(), nextPage: 'more')).thenAnswer(
+        (_) async => _discovery([
+          (title: '', tracks: [], collections: [item(2), item(3)]),
+        ], nextPage: 'more'),
+      );
+
+      await tester.pumpWidget(home());
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_seeAll(title));
+      await tester.tap(_seeAll(title));
+      await tester.pumpAndSettle();
+      expect(find.byType(CupertinoSliverNavigationBar), findsOneWidget);
+      expect(find.byType(HomeCollectionGrid), findsOneWidget);
+      final artwork = tester.widget<AlbumArtwork>(
+        find.byType(AlbumArtwork).first,
+      );
+      expect(artwork.borderRadius, artwork.size / 2);
+      expect(find.text('Provider credit 1'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Load More'), 140);
+      await tester.tap(find.text('Load More'));
+      await tester.pumpAndSettle();
+      expect(find.text(item(2).title), findsOneWidget);
+      expect(find.text(item(3).title), findsOneWidget);
+      expect(find.text('Load More'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('Home retries offline discovery and retains data by region', (
     tester,

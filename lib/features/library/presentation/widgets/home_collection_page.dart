@@ -104,7 +104,8 @@ class HomeCollectionGrid extends StatelessWidget {
           itemCount: (collections.length / columns).ceil(),
           itemBuilder: (context, row) => Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-            child: Wrap(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               spacing: spacing,
               children: [
                 for (final item
@@ -140,25 +141,30 @@ class _CollectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final artist = item.category == YouTubeMusicCategory.artists;
+    final artworkSize = artist ? width * 0.82 : width;
     return CupertinoButton(
       padding: EdgeInsets.zero,
       onPressed: onOpen,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: artist
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           ExcludeSemantics(
             child: AlbumArtwork(
               title: item.title,
               artist: item.subtitle,
               artworkUrl: item.artworkUrl,
-              size: width,
-              borderRadius: AppRadii.card,
+              size: artworkSize,
+              borderRadius: artist ? artworkSize / 2 : AppRadii.card,
               showPlaceholderWhileLoading: true,
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
             item.title,
+            textAlign: artist ? TextAlign.center : TextAlign.start,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -173,6 +179,7 @@ class _CollectionCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: AppSpacing.xxs),
               child: Text(
                 subtitle,
+                textAlign: artist ? TextAlign.center : TextAlign.start,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
