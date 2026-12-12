@@ -108,8 +108,20 @@ class TrackOverflowSheet extends ConsumerStatefulWidget {
   ConsumerState<TrackOverflowSheet> createState() => _TrackOverflowSheetState();
 }
 
+final _offlineStatusProvider = FutureProvider.autoDispose.family<bool?, String>(
+  (ref, trackId) async {
+    final db = ref.watch(appDatabaseProvider);
+    final row = await (db.select(
+      db.tracks,
+    )..where((row) => row.id.equals(trackId))).getSingleOrNull();
+    return row == null ? null : row.isPinnedOffline && row.isCached;
+  },
+  retry: (_, _) => null,
+);
+
 class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
   bool _pickingPlaylist = false;
+  double? _downloadProgress;
   YouTubeMusicCategory? _openingCollection;
 
   Track get _track => widget.track;
@@ -153,13 +165,39 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
     widget.onRemovedFromQueue?.call();
   }
 
-  Future<void> _toggleDownload() async {
+  Future<void> _toggleDownload(bool downloaded) async {
     final repository = ref.read(cacheRepositoryProvider);
     final origin = widget.origin;
     final track = _track;
+    if (track.youtubeVideoId != null && !downloaded) {
+      final catalog = ref.read(youtubeMusicRepositoryProvider);
+      setState(() => _downloadProgress = 0);
+      unawaited(HapticFeedback.lightImpact());
+      AppFailure? failure;
+      try {
+        await catalog.saveTracks([track], preserveExisting: true);
+        final result = await repository.getOrDownloadTrack(
+          track,
+          onProgress: (progress) {
+            if (mounted) setState(() => _downloadProgress = progress);
+          },
+        );
+        failure = result.failureOrNull;
+      } on AppFailure catch (error) {
+        failure = error;
+      }
+      if (mounted) {
+        ref.invalidate(_offlineStatusProvider(track.id));
+        setState(() => _downloadProgress = null);
+      }
+      if (failure != null && origin.mounted) {
+        await _showError(origin, 'Could Not Download Song', failure.message);
+      }
+      return;
+    }
     _close();
-    await HapticFeedback.lightImpact();
-    final result = track.isPinnedOffline && track.isCached
+    unawaited(HapticFeedback.lightImpact());
+    final result = downloaded
         ? await repository.unpinTrackOffline(track.id)
         : await repository.pinTrackOffline(track.id);
     if (result.failureOrNull case final failure? when origin.mounted) {
@@ -293,7 +331,11 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
     final inJam = jam?.joined == true;
     final inAlbum = widget.trackContext == TrackActionContext.album;
     final inArtist = widget.trackContext == TrackActionContext.artist;
-    final downloaded = _track.isPinnedOffline && _track.isCached;
+    final stored = youtube
+        ? ref.watch(_offlineStatusProvider(_track.id)).value
+        : null;
+    final downloaded = stored ?? (_track.isPinnedOffline && _track.isCached);
+    final progress = _downloadProgress;
     return Column(
       children: [
         _TrackHeader(track: _track, showSource: true),
@@ -403,17 +445,21 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
           onPressed: () =>
               _run(() => showAudioInfoSheet(widget.origin, _track)),
         ),
-        if (_track.driveFileId != null) ...[
+        if (_track.driveFileId != null || youtube) ...[
           const _SheetDivider(),
           _SheetRow(
-            title: downloaded
+            title: progress != null
+                ? 'Downloading… ${(progress * 100).floor()}%'
+                : downloaded
                 ? 'Remove Offline Download'
                 : 'Download for Offline',
             leading: Icon(
               downloaded ? CupertinoIcons.trash : CupertinoIcons.cloud_download,
               size: 22,
             ),
-            onPressed: _toggleDownload,
+            onPressed: progress == null
+                ? () => _toggleDownload(downloaded)
+                : null,
           ),
         ],
       ],

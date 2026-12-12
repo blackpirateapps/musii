@@ -92,6 +92,18 @@ final appRouter = GoRouter(
                   ),
                 ),
                 GoRoute(
+                  path: 'favorites',
+                  builder: (context, state) => LibraryCollectionPage.favorites(
+                    initialSource: _librarySource(state),
+                  ),
+                ),
+                GoRoute(
+                  path: 'downloads',
+                  builder: (context, state) => LibraryCollectionPage.downloads(
+                    initialSource: _librarySource(state),
+                  ),
+                ),
+                GoRoute(
                   path: 'albums',
                   builder: (context, state) => LibraryCollectionPage.albums(
                     initialSource: _librarySource(state),

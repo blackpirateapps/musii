@@ -219,6 +219,8 @@ class _CategoryPanel extends StatelessWidget {
       ('Albums', 'albums', CupertinoIcons.smallcircle_fill_circle),
       ('Artists', 'artists', CupertinoIcons.person),
       ('Playlists', 'playlists', CupertinoIcons.music_note_list),
+      ('Favorites', 'favorites', CupertinoIcons.heart),
+      ('Downloads', 'downloads', CupertinoIcons.cloud_download),
     ];
     return DecoratedBox(
       decoration: librarySurface(context),
