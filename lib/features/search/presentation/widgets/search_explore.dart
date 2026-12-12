@@ -56,6 +56,9 @@ class SearchExplore extends ConsumerWidget {
         ? country
         : 'US';
     final account = ref.watch(activeYouTubeMusicAccountProvider);
+    final restoring = ref.watch(
+      youtubeMusicAccountProvider.select((state) => state.isLoading),
+    );
     final overviewProvider = _exploreProvider((
       feed: YouTubeExploreFeed.overview,
       region: region,
@@ -68,8 +71,9 @@ class SearchExplore extends ConsumerWidget {
       params: null,
       account: account,
     ));
-    final overview = ref.watch(overviewProvider);
-    final moods = ref.watch(moodsProvider);
+    const loading = AsyncLoading<YouTubeExplorePage<Track>>();
+    final overview = restoring ? loading : ref.watch(overviewProvider);
+    final moods = restoring ? loading : ref.watch(moodsProvider);
     final sections =
         overview.value?.sections ?? const <YouTubeExploreSection<Track>>[];
     final releases = sections
@@ -255,9 +259,15 @@ class _ExplorePageState extends ConsumerState<_ExplorePage> {
     List<YouTubeChartRegion> regions,
     String selected,
   ) async {
-    final code = await showCupertinoModalPopup<String>(
+    final code = await showCupertinoSheet<String>(
       context: context,
-      builder: (_) => _RegionPicker(regions: regions, selected: selected),
+      topGap: 0.17,
+      showDragHandle: true,
+      scrollableBuilder: (_, controller) => _RegionPicker(
+        regions: regions,
+        selected: selected,
+        scrollController: controller,
+      ),
     );
     if (!mounted || code == null || code == selected) return;
     setState(() => _knownRegions = regions);
@@ -286,7 +296,7 @@ class _ExplorePageState extends ConsumerState<_ExplorePage> {
         : _knownRegions;
     final selected = regions.where((item) => item.code == region).firstOrNull;
     // YouTube may select its default when the device country has no chart.
-    final displayRegion = selected ?? (page?.regions.firstOrNull);
+    final displayRegion = selected ?? page?.regions.firstOrNull;
     final regionName = displayRegion?.name ?? region;
 
     return _ExploreScaffold(
@@ -330,7 +340,9 @@ class _ExplorePageState extends ConsumerState<_ExplorePage> {
         if (sections.isEmpty)
           _ExploreStatus(
             loading: state.isLoading,
-            message: state.hasError
+            message: state.isLoading
+                ? null
+                : state.hasError
                 ? 'Could not load ${widget.title}'
                 : 'No items available',
             onRetry: state.hasError ? () => ref.invalidate(provider) : null,
@@ -620,10 +632,15 @@ class _MoodButton extends StatelessWidget {
 }
 
 class _RegionPicker extends StatefulWidget {
-  const _RegionPicker({required this.regions, required this.selected});
+  const _RegionPicker({
+    required this.regions,
+    required this.selected,
+    required this.scrollController,
+  });
 
   final List<YouTubeChartRegion> regions;
   final String selected;
+  final ScrollController scrollController;
 
   @override
   State<_RegionPicker> createState() => _RegionPickerState();
@@ -637,54 +654,48 @@ class _RegionPickerState extends State<_RegionPicker> {
     final matches = widget.regions
         .where((region) => region.name.toLowerCase().contains(_query))
         .toList();
-    return CupertinoPopupSurface(
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: const Text('Chart Region'),
+        automaticallyImplyLeading: false,
+        trailing: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Done'),
+        ),
+      ),
       child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.66,
-          child: Column(
-            children: [
-              CupertinoNavigationBar(
-                middle: const Text('Chart Region'),
-                automaticallyImplyLeading: false,
-                trailing: CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Done'),
-                ),
+        child: Column(
+          children: [
+            Padding(
+              padding: AppSpacing.edgeInsetsSm,
+              child: CupertinoSearchTextField(
+                placeholder: 'Find a region',
+                onChanged: (query) =>
+                    setState(() => _query = query.trim().toLowerCase()),
               ),
-              Padding(
-                padding: AppSpacing.edgeInsetsSm,
-                child: CupertinoSearchTextField(
-                  placeholder: 'Find a region',
-                  onChanged: (query) =>
-                      setState(() => _query = query.trim().toLowerCase()),
-                ),
-              ),
-              Expanded(
-                child: matches.isEmpty
-                    ? const Center(child: Text('No matching regions'))
-                    : ListView.builder(
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        itemCount: matches.length,
-                        itemBuilder: (context, index) {
-                          final region = matches[index];
-                          return CupertinoListTile(
-                            title: Text(region.name),
-                            trailing: region.code == widget.selected
-                                ? const Icon(
-                                    CupertinoIcons.check_mark,
-                                    size: 18,
-                                  )
-                                : null,
-                            onTap: () => Navigator.pop(context, region.code),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
+            ),
+            Expanded(
+              child: matches.isEmpty
+                  ? const Center(child: Text('No matching regions'))
+                  : ListView.builder(
+                      controller: widget.scrollController,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      itemCount: matches.length,
+                      itemBuilder: (context, index) {
+                        final region = matches[index];
+                        return CupertinoListTile(
+                          title: Text(region.name),
+                          trailing: region.code == widget.selected
+                              ? const Icon(CupertinoIcons.check_mark, size: 18)
+                              : null,
+                          onTap: () => Navigator.pop(context, region.code),
+                        );
+                      },
+                    ),
+            ),
+          ],
         ),
       ),
     );
