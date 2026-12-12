@@ -302,7 +302,7 @@ void main() {
     'private mixes keep their account and disappear on expiry or account change',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(393, 1000);
+      tester.view.physicalSize = const Size(393, 1400);
       addTearDown(tester.view.reset);
       const first = YouTubeMusicAccount('Same display name');
       final second = YouTubeMusicAccount(first.name);
@@ -322,6 +322,7 @@ void main() {
           container.read(youtubeMusicAccountProvider.notifier) as _Account;
       await tester.tap(_source('YouTube Music'));
       await tester.pumpAndSettle();
+      expect(container.read(homeSourceProvider), HomeSource.youtube);
       expect(find.text('First Mix'), findsOneWidget);
       expect(find.text('Your Library'), findsOneWidget);
       expect(_seeAll('Mixes for You'), findsOneWidget);
