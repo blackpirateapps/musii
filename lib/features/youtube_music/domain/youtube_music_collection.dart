@@ -33,3 +33,17 @@ bool matchesSavedYouTubeCollection(
                 collection.browseId == 'VL${saved.albumPlaylistId}')) ||
         (albumPlaylistId != null &&
             saved.collection.browseId == 'VL$albumPlaylistId'));
+
+const youtubeMusicMixPreviewLimit = 4;
+
+List<YouTubeMusicCollection> youtubeMusicPlaylists(
+  Iterable<YouTubeMusicCollection> collections,
+) {
+  final seen = <String>{};
+  return [
+    for (final item in collections)
+      if (item.category == YouTubeMusicCategory.playlists &&
+          seen.add(item.browseId))
+        item,
+  ];
+}

@@ -14,10 +14,7 @@ import 'youtube_music_account_tile.dart';
 import 'youtube_music_catalog_widgets.dart';
 
 class YouTubeMusicAccountFeedPage extends ConsumerStatefulWidget {
-  const YouTubeMusicAccountFeedPage.library({super.key}) : mixes = false;
-  const YouTubeMusicAccountFeedPage.mixes({super.key}) : mixes = true;
-
-  final bool mixes;
+  const YouTubeMusicAccountFeedPage.library({super.key});
 
   @override
   ConsumerState<YouTubeMusicAccountFeedPage> createState() =>
@@ -33,7 +30,7 @@ class _YouTubeMusicAccountFeedPageState
     final account = ref.watch(activeYouTubeMusicAccountProvider);
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
-        middle: Text(widget.mixes ? 'Mixes for You' : 'YouTube Music Library'),
+        middle: const Text('YouTube Music Library'),
       ),
       child: SafeArea(
         child: CustomScrollView(
@@ -41,36 +38,31 @@ class _YouTubeMusicAccountFeedPageState
             if (account == null)
               const SliverToBoxAdapter(child: YouTubeMusicAccountTile())
             else ...[
-              if (!widget.mixes)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child:
-                          CupertinoSlidingSegmentedControl<
-                            YouTubeMusicCategory
-                          >(
-                            groupValue: _category,
-                            children: {
-                              for (final category
-                                  in YouTubeMusicCategory.values)
-                                category: Text(category.label),
-                            },
-                            onValueChanged: (category) {
-                              if (category != null) {
-                                setState(() => _category = category);
-                              }
-                            },
-                          ),
-                    ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child:
+                        CupertinoSlidingSegmentedControl<YouTubeMusicCategory>(
+                          groupValue: _category,
+                          children: {
+                            for (final category in YouTubeMusicCategory.values)
+                              category: Text(category.label),
+                          },
+                          onValueChanged: (category) {
+                            if (category != null) {
+                              setState(() => _category = category);
+                            }
+                          },
+                        ),
                   ),
                 ),
+              ),
               _AccountFeedSliver(
                 key: ValueKey((account, _category)),
                 account: account,
                 category: _category,
-                mixes: widget.mixes,
               ),
             ],
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
@@ -86,117 +78,51 @@ class _AccountFeedSliver extends ConsumerStatefulWidget {
     required super.key,
     required this.account,
     required this.category,
-    required this.mixes,
   });
 
   final YouTubeMusicAccount account;
   final YouTubeMusicCategory category;
-  final bool mixes;
 
   @override
   ConsumerState<_AccountFeedSliver> createState() => _AccountFeedSliverState();
 }
 
 class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
-  final _tracks = <String, Track>{};
-  final _collections = <String, YouTubeMusicCollection>{};
-  final _usedContinuations = <String>{};
-  String? _nextPage;
-  Object? _error;
-  bool _loading = false;
   String _filter = '';
   LibrarySort _sort = LibrarySort.libraryOrder;
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.mixes) _load();
-  }
-
   Future<void> _load() async {
-    if (!widget.mixes) {
-      final provider = libraryAccountFeedProvider((
-        widget.account,
-        widget.category,
-      ));
-      if (ref.read(provider).hasError) {
-        ref.invalidate(provider);
-      } else {
-        await ref.read(provider.notifier).loadMore();
-      }
-      return;
-    }
-    if (_loading) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    final nextPage = _nextPage;
-    try {
-      final repository = ref.read(youtubeMusicRepositoryProvider);
-      final page = await repository.browseMixes(
-        widget.account,
-        nextPage: nextPage,
-      );
-      if (!mounted) return;
-      setState(() {
-        for (final section in page.sections) {
-          for (final track in section.tracks) {
-            _tracks.putIfAbsent(track.id, () => track);
-          }
-          for (final collection in section.collections) {
-            _collections.putIfAbsent(collection.browseId, () => collection);
-          }
-        }
-        if (nextPage != null) _usedContinuations.add(nextPage);
-        _nextPage = _usedContinuations.contains(page.nextPage)
-            ? null
-            : page.nextPage;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      if (error is AuthenticationFailure) {
-        ref
-            .read(youtubeMusicExpiredAccountProvider.notifier)
-            .expire(widget.account);
-      }
-      setState(() {
-        _error = error;
-        _loading = false;
-      });
+    final provider = libraryAccountFeedProvider((
+      widget.account,
+      widget.category,
+    ));
+    if (ref.read(provider).hasError) {
+      ref.invalidate(provider);
+    } else {
+      await ref.read(provider.notifier).loadMore();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final feed = widget.mixes
-        ? null
-        : ref.watch(
-            libraryAccountFeedProvider((widget.account, widget.category)),
-          );
-    final page = feed?.value;
-    final error = widget.mixes ? _error : feed?.error ?? page?.pageError;
-    final loading = widget.mixes
-        ? _loading
-        : feed!.isLoading || page?.loadingMore == true;
-    final nextPage = widget.mixes ? _nextPage : page?.nextPage;
-    final category = widget.mixes
-        ? YouTubeMusicCategory.playlists
-        : widget.category;
+    final feed = ref.watch(
+      libraryAccountFeedProvider((widget.account, widget.category)),
+    );
+    final page = feed.value;
+    final error = feed.error ?? page?.pageError;
+    final loading = feed.isLoading || page?.loadingMore == true;
+    final nextPage = page?.nextPage;
+    final category = widget.category;
     final songs = category == YouTubeMusicCategory.songs;
-    final saved = widget.mixes || songs
+    final saved = songs
         ? const <SavedYouTubeMusicCollection>[]
         : ref.watch(savedYouTubeCollectionsProvider(category)).value ??
               const [];
-    final allCollections = widget.mixes
-        ? _collections.values
-              .where((item) => item.category == category)
-              .toList()
-        : mergeSavedYouTubeCollections(saved, page?.collections ?? []);
-    final allTracks = widget.mixes
-        ? _tracks.values.toList()
-        : page?.tracks ?? <Track>[];
+    final allCollections = mergeSavedYouTubeCollections(
+      saved,
+      page?.collections ?? [],
+    );
+    final allTracks = page?.tracks ?? <Track>[];
     final tracks = filterAndSortLibraryItems<Track>(
       allTracks,
       filter: _filter,
@@ -226,21 +152,20 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
     final hasMatches = songs ? tracks.isNotEmpty : collections.isNotEmpty;
     return SliverMainAxisGroup(
       slivers: [
-        if (!widget.mixes)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-              child: LibraryListControls(
-                filterHint: 'Filter ${category.label.toLowerCase()}',
-                onFilterChanged: (value) => setState(() => _filter = value),
-                sort: _sort,
-                onSortChanged: (value) => setState(() => _sort = value),
-                extraSortOptions: songs
-                    ? const [LibrarySort.artist, LibrarySort.album]
-                    : const [],
-              ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            child: LibraryListControls(
+              filterHint: 'Filter ${category.label.toLowerCase()}',
+              onFilterChanged: (value) => setState(() => _filter = value),
+              sort: _sort,
+              onSortChanged: (value) => setState(() => _sort = value),
+              extraSortOptions: songs
+                  ? const [LibrarySort.artist, LibrarySort.album]
+                  : const [],
             ),
           ),
+        ),
         if (songs)
           YouTubeMusicTrackSliver(tracks: tracks, showPlayButton: true)
         else
@@ -288,9 +213,8 @@ class _AccountFeedSliverState extends ConsumerState<_AccountFeedSliver> {
           SliverToBoxAdapter(
             child: EmptyState(
               icon: CupertinoIcons.music_note_2,
-              title: widget.mixes
-                  ? 'No mixes available'
-                  : 'No ${category.label.toLowerCase()} in your YouTube Music library',
+              title:
+                  'No ${category.label.toLowerCase()} in your YouTube Music library',
             ),
           ),
       ],

@@ -23,6 +23,7 @@ import 'package:musii/features/library/presentation/pages/home_page.dart';
 import 'package:musii/features/library/presentation/providers/home_feed_provider.dart';
 import 'package:musii/features/settings/data/repositories/settings_repository_impl.dart';
 import 'package:musii/features/library/presentation/widgets/home_artwork_card.dart';
+import 'package:musii/features/library/presentation/widgets/home_collection_page.dart';
 import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
@@ -321,7 +322,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('First Mix'), findsOneWidget);
       expect(find.text('Your Library'), findsOneWidget);
-      expect(_seeAll('Mixes for You'), findsNothing);
+      expect(_seeAll('Mixes for You'), findsOneWidget);
       expect(
         tester.getTopLeft(_section('Recently Played')).dy,
         lessThan(tester.getTopLeft(_section('Mixes for You')).dy),
@@ -335,8 +336,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('First Mix'), findsNothing);
       expect(find.text('New Mix'), findsOneWidget);
-      expect(find.text('Second Mix'), findsNothing);
-      expect(find.text('Third Mix'), findsNothing);
+      expect(find.text('Second Mix'), findsOneWidget);
+      expect(find.text('Third Mix'), findsOneWidget);
       expect(_seeAll('Mixes for You'), findsOneWidget);
       oldRequest.completeError(
         const AuthenticationFailure('Expired old account'),
@@ -372,6 +373,47 @@ void main() {
       expect(_section('Songs to Explore'), findsOneWidget);
     },
   );
+
+  testWidgets('mixes fill a four-item preview and resume paging in See All', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 1000);
+    addTearDown(tester.view.reset);
+    const account = YouTubeMusicAccount('Mix Listener');
+    when(() => catalog.browseMixes(account))
+        .thenAnswer((_) async => _mixPage(['Mix One'], nextPage: 'preview'));
+    when(() => catalog.browseMixes(account, nextPage: 'preview')).thenAnswer(
+      (_) async => _mixPage([
+        'Mix One',
+        'Mix Two',
+        'Mix Three',
+        'Mix Four',
+        'Mix Five',
+      ], nextPage: 'detail'),
+    );
+    when(() => catalog.browseMixes(account, nextPage: 'detail'))
+        .thenAnswer((_) async => _mixPage(['Mix Six'], nextPage: 'detail'));
+
+    await mount(tester, account: account);
+    final seeAll = _seeAll('Mixes for You');
+    await tester.ensureVisible(seeAll);
+    for (final name in ['Mix One', 'Mix Two', 'Mix Three', 'Mix Four']) {
+      expect(find.text(name), findsOneWidget);
+    }
+    expect(find.text('Mix Five'), findsNothing);
+    await tester.tap(seeAll);
+    await tester.pumpAndSettle();
+    expect(find.byType(CupertinoSliverNavigationBar), findsOneWidget);
+    expect(find.byType(HomeCollectionGrid), findsOneWidget);
+    expect(find.text('Mix Five'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Load More'), 180);
+    await tester.tap(find.text('Load More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mix Six'), findsOneWidget);
+    expect(find.text('Load More'), findsNothing);
+    verify(() => catalog.browseMixes(account)).called(1);
+  });
 
   testWidgets(
     'a blocked YouTube source keeps unified and Drive content usable',
@@ -940,7 +982,7 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         expect(find.text('First really long playlist title'), findsOneWidget);
-        expect(find.text('Second very long playlist title'), findsNothing);
+        expect(find.text('Second very long playlist title'), findsOneWidget);
         expect(_seeAll('Mixes for You'), findsOneWidget);
       },
     );

@@ -47,6 +47,7 @@ import '../../features/youtube_music/data/youtube_music_client.dart';
 import '../../features/youtube_music/data/youtube_music_playback_history.dart';
 import '../../features/youtube_music/data/youtube_music_repository.dart';
 import '../../features/youtube_music/domain/youtube_music_account.dart';
+import '../../features/youtube_music/domain/youtube_music_collection.dart';
 
 // Database & File System
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
@@ -380,9 +381,36 @@ final youtubeMusicAccountPhotoProvider = FutureProvider.autoDispose
 final youtubeMusicMixesProvider = FutureProvider.autoDispose
     .family<YouTubeMusicBrowsePage, YouTubeMusicAccount>((ref, account) async {
       try {
-        return await ref
-            .watch(youtubeMusicRepositoryProvider)
-            .browseMixes(account);
+        final repository = ref.watch(youtubeMusicRepositoryProvider);
+        final first = await repository.browseMixes(account);
+        final sections = [...first.sections];
+        final visited = <String>{};
+        var nextPage = first.nextPage;
+        // A sparse first page can still fill the Home preview. Bound the work
+        // so a long run of empty shelves does not hold up the preview.
+        while (ref.mounted &&
+            nextPage != null &&
+            visited.length < 3 &&
+            youtubeMusicPlaylists(
+                  sections.expand((section) => section.collections),
+                ).length <
+                youtubeMusicMixPreviewLimit) {
+          try {
+            final page = await repository.browseMixes(
+              account,
+              nextPage: nextPage,
+            );
+            visited.add(nextPage);
+            sections.addAll(page.sections);
+            nextPage = visited.contains(page.nextPage) ? null : page.nextPage;
+          } on AuthenticationFailure {
+            rethrow;
+          } catch (_) {
+            // Keep the preview and let the collection page retry this token.
+            break;
+          }
+        }
+        return (sections: sections, nextPage: nextPage);
       } on AuthenticationFailure {
         // A synchronous failure must finish building before updating another provider.
         await Future<void>.value();

@@ -3,9 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
-import '../../../youtube_music/data/youtube_music_repository.dart';
 import '../../../youtube_music/domain/youtube_music_account.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
+import '../../../youtube_music/presentation/youtube_home_playlists_page.dart';
 import '../../../youtube_music/presentation/youtube_music_account_feed_page.dart';
 import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
 import '../../../youtube_music/presentation/youtube_music_catalog_widgets.dart';
@@ -106,17 +106,11 @@ class HomeYouTubeMixes extends ConsumerWidget {
     final provider = youtubeMusicMixesProvider(account);
     final mixes = ref.watch(provider);
     final page = mixes.value;
-    final byId = <String, YouTubeMusicCollection>{};
-    for (final section in page?.sections ?? const <YouTubeMusicSection>[]) {
-      for (final collection in section.collections) {
-        if (collection.category == YouTubeMusicCategory.playlists) {
-          byId.putIfAbsent(collection.browseId, () => collection);
-        }
-      }
-    }
-    final visible = byId.values.firstOrNull;
-    final hasMore = byId.length > 1 || page?.nextPage != null;
-    if (visible == null && !hasMore) {
+    final collections = youtubeMusicPlaylists(
+      page?.sections.expand((section) => section.collections) ?? const [],
+    );
+    final preview = collections.take(youtubeMusicMixPreviewLimit).toList();
+    if (preview.isEmpty && page?.nextPage == null) {
       return SliverToBoxAdapter(
         child: mixes.hasError && !mixes.isLoading
             ? HomeStatus(
@@ -133,13 +127,15 @@ class HomeYouTubeMixes extends ConsumerWidget {
         SliverToBoxAdapter(
           child: HomeSectionHeader(
             title: 'Mixes for You',
-            onSeeAll: hasMore
-                ? () => Navigator.of(context).push(
-                    CupertinoPageRoute<void>(
-                      builder: (_) => const YouTubeMusicAccountFeedPage.mixes(),
-                    ),
-                  )
-                : null,
+            onSeeAll: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => YouTubeHomePlaylistsPage(
+                  account: account,
+                  initial: collections,
+                  nextPage: page?.nextPage,
+                ),
+              ),
+            ),
           ),
         ),
         if (mixes.hasError)
@@ -150,11 +146,35 @@ class HomeYouTubeMixes extends ConsumerWidget {
               onPressed: () => ref.invalidate(provider),
             ),
           ),
-        if (visible != null)
+        if (preview.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(
               padding: AppSpacing.horizontalLg,
-              child: _CompactMix(collection: visible, account: account),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  const gap = AppSpacing.xs;
+                  final minimumTileWidth =
+                      72 + MediaQuery.textScalerOf(context).scale(16) * 4;
+                  final columns =
+                      constraints.maxWidth >= minimumTileWidth * 2 + gap
+                      ? 2
+                      : 1;
+                  final width =
+                      (constraints.maxWidth - gap * (columns - 1)) / columns;
+                  return Wrap(
+                    key: ObjectKey(account),
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final mix in preview)
+                        SizedBox(
+                          width: width,
+                          child: _CompactMix(collection: mix, account: account),
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
       ],
@@ -199,13 +219,6 @@ class _CompactMix extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: AppSpacing.xs),
-            Icon(
-              CupertinoIcons.chevron_right,
-              color: homeSecondaryColor(context),
-              size: 16,
-            ),
-            const SizedBox(width: AppSpacing.xs),
           ],
         ),
       ),
