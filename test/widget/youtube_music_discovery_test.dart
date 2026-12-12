@@ -19,6 +19,7 @@ import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
+import 'package:musii/features/search/presentation/widgets/search_sections.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_account.dart';
@@ -876,7 +877,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Second song'), findsNothing);
 
-      expect(find.text('Google Drive'), findsNothing);
+      expect(
+        find.widgetWithText(SearchSourceHeading, 'Google Drive'),
+        findsNothing,
+      );
       expect(find.text('YouTube Music'), findsOneWidget);
       await tester.tap(find.text('View All'));
       await tester.pumpAndSettle();
