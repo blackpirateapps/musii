@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/core/constants/app_constants.dart';
 import 'package:musii/core/error/failures.dart';
 import 'package:musii/core/result/result.dart';
 import 'package:musii/features/favorites/data/repositories/album_favorite_repository.dart';
@@ -773,6 +774,11 @@ void main() {
 
   for (final (category, feed, title) in [
     (YouTubeMusicCategory.artists, YouTubeDiscoveryFeed.charts, 'Top Artists'),
+    (
+      YouTubeMusicCategory.albums,
+      YouTubeDiscoveryFeed.explore,
+      'Albums to Explore',
+    ),
   ]) {
     testWidgets('Home See All opens $title and appends matching results', (
       tester,
@@ -808,7 +814,12 @@ void main() {
       final artwork = tester.widget<AlbumArtwork>(
         find.byType(AlbumArtwork).first,
       );
-      expect(artwork.borderRadius, artwork.size / 2);
+      expect(
+        artwork.borderRadius,
+        category == YouTubeMusicCategory.artists
+            ? artwork.size / 2
+            : AppRadii.small,
+      );
       expect(find.text('Provider credit 1'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Load More'), 140);
       await tester.tap(find.text('Load More'));

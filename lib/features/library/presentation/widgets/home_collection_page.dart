@@ -143,6 +143,11 @@ class _CollectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final artist = item.category == YouTubeMusicCategory.artists;
     final artworkSize = artist ? width * 0.82 : width;
+    final artworkRadius = switch (item.category) {
+      YouTubeMusicCategory.artists => artworkSize / 2,
+      YouTubeMusicCategory.albums => AppRadii.small,
+      _ => AppRadii.card,
+    };
     return CupertinoButton(
       padding: EdgeInsets.zero,
       onPressed: onOpen,
@@ -157,7 +162,7 @@ class _CollectionCard extends StatelessWidget {
               artist: item.subtitle,
               artworkUrl: item.artworkUrl,
               size: artworkSize,
-              borderRadius: artist ? artworkSize / 2 : AppRadii.card,
+              borderRadius: artworkRadius,
               showPlaceholderWhileLoading: true,
             ),
           ),

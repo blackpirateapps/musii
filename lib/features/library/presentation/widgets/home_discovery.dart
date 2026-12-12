@@ -552,7 +552,8 @@ class _DiscoveryCategoryPageState
 
   @override
   Widget build(BuildContext context) {
-    if (_shelf.category == YouTubeMusicCategory.artists) {
+    if (_shelf.category == YouTubeMusicCategory.artists ||
+        _shelf.category == YouTubeMusicCategory.albums) {
       return HomeCollectionPage(
         title: _shelf.title,
         slivers: [
