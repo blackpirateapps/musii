@@ -779,6 +779,11 @@ void main() {
       YouTubeDiscoveryFeed.explore,
       'Albums to Explore',
     ),
+    (
+      YouTubeMusicCategory.playlists,
+      YouTubeDiscoveryFeed.charts,
+      'Trending Playlists',
+    ),
   ]) {
     testWidgets('Home See All opens $title and appends matching results', (
       tester,
@@ -810,7 +815,14 @@ void main() {
       await tester.tap(_seeAll(title));
       await tester.pumpAndSettle();
       expect(find.byType(CupertinoSliverNavigationBar), findsOneWidget);
-      expect(find.byType(HomeCollectionGrid), findsOneWidget);
+      expect(
+        find.byType(
+          category == YouTubeMusicCategory.playlists
+              ? HomePlaylistList
+              : HomeCollectionGrid,
+        ),
+        findsOneWidget,
+      );
       final artwork = tester.widget<AlbumArtwork>(
         find.byType(AlbumArtwork).first,
       );

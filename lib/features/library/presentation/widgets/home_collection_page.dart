@@ -199,3 +199,104 @@ class _CollectionCard extends StatelessWidget {
     );
   }
 }
+
+class HomePlaylistList extends StatelessWidget {
+  const HomePlaylistList({
+    super.key,
+    required this.playlists,
+    required this.onOpen,
+  });
+
+  final List<YouTubeMusicCollection> playlists;
+  final void Function(BuildContext, YouTubeMusicCollection) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverList.builder(
+      itemCount: playlists.length,
+      itemBuilder: (context, index) {
+        final playlist = playlists[index];
+        final first = index == 0;
+        final last = index == playlists.length - 1;
+        const artworkSize = 64.0;
+        const radius = Radius.circular(AppRadii.card);
+        return DecoratedBox(
+          key: ValueKey(playlist.browseId),
+          decoration: BoxDecoration(
+            color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(
+              context,
+            ),
+            borderRadius: BorderRadius.vertical(
+              top: first ? radius : Radius.zero,
+              bottom: last ? radius : Radius.zero,
+            ),
+          ),
+          child: Column(
+            children: [
+              CupertinoButton(
+                minimumSize: const Size.square(48),
+                padding: AppSpacing.edgeInsetsSm,
+                onPressed: () => onOpen(context, playlist),
+                child: Row(
+                  spacing: AppSpacing.sm,
+                  children: [
+                    ExcludeSemantics(
+                      child: AlbumArtwork(
+                        title: playlist.title,
+                        artist: playlist.subtitle,
+                        artworkUrl: playlist.artworkUrl,
+                        size: artworkSize,
+                        borderRadius: AppRadii.small,
+                        showPlaceholderWhileLoading: true,
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: AppSpacing.xxs,
+                        children: [
+                          Text(
+                            playlist.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: CupertinoColors.label.resolveFrom(context),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (playlist.subtitle case final subtitle?)
+                            Text(
+                              subtitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: homeSecondaryColor(context),
+                                fontSize: 14,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const CupertinoListTileChevron(),
+                  ],
+                ),
+              ),
+              if (!last)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(
+                    start: artworkSize + 2 * AppSpacing.sm,
+                    end: AppSpacing.sm,
+                  ),
+                  child: ColoredBox(
+                    color: CupertinoColors.separator.resolveFrom(context),
+                    child: const SizedBox(height: 0.5, width: double.infinity),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

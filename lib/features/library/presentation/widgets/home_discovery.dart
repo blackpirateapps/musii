@@ -552,15 +552,21 @@ class _DiscoveryCategoryPageState
 
   @override
   Widget build(BuildContext context) {
-    if (_shelf.category == YouTubeMusicCategory.artists ||
-        _shelf.category == YouTubeMusicCategory.albums) {
+    if (_shelf.category != YouTubeMusicCategory.songs) {
+      final collections = _shelf.collections.values.toList();
       return HomeCollectionPage(
         title: _shelf.title,
         slivers: [
-          HomeCollectionGrid(
-            collections: _shelf.collections.values.toList(),
-            onOpen: openYouTubeMusicCollection,
-          ),
+          if (_shelf.category == YouTubeMusicCategory.playlists)
+            HomePlaylistList(
+              playlists: collections,
+              onOpen: openYouTubeMusicCollection,
+            )
+          else
+            HomeCollectionGrid(
+              collections: collections,
+              onOpen: openYouTubeMusicCollection,
+            ),
           if (_shelf.continuations.isNotEmpty) _pagination,
         ],
       );
@@ -574,18 +580,10 @@ class _DiscoveryCategoryPageState
         bottom: false,
         child: CustomScrollView(
           slivers: [
-            if (_shelf.category == YouTubeMusicCategory.songs)
-              _DiscoverySongs(
-                tracks: _shelf.tracks.values.toList(),
-                ranks: _shelf.ranks,
-              )
-            else
-              SliverPadding(
-                padding: AppSpacing.horizontalMd,
-                sliver: YouTubeMusicCollectionSliver(
-                  collections: _shelf.collections.values.toList(),
-                ),
-              ),
+            _DiscoverySongs(
+              tracks: _shelf.tracks.values.toList(),
+              ranks: _shelf.ranks,
+            ),
             if (_shelf.continuations.isNotEmpty) _pagination,
             SliverToBoxAdapter(
               child: SizedBox(
