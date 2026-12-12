@@ -462,6 +462,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Music Sources'));
+      await tester.pumpAndSettle();
       expect(find.text('Sync Library Now'), findsOneWidget);
 
       progress.add(
@@ -517,18 +519,30 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Settings'), findsWidgets);
-        expect(find.text('GOOGLE DRIVE'), findsOneWidget);
-        expect(find.text('PLAYBACK'), findsOneWidget);
-        expect(find.text('STORAGE & CACHE'), findsOneWidget);
-        expect(find.text('SERVICES'), findsOneWidget);
+        expect(find.text('Music Sources'), findsOneWidget);
+        expect(find.text('Playback'), findsOneWidget);
+        expect(find.text('Storage & Cache'), findsOneWidget);
+        expect(find.text('Services'), findsOneWidget);
         expect(find.text('Last.fm'), findsOneWidget);
-        expect(find.text('APPEARANCE'), findsOneWidget);
-        expect(find.text('ABOUT'), findsOneWidget);
+        expect(find.text('Appearance'), findsOneWidget);
+        expect(find.text('About'), findsOneWidget);
         expect(find.text('Gapless Playback'), findsOneWidget);
         expect(find.text('Current Cache Usage'), findsOneWidget);
         expect(find.text('Automatic Cache Limit'), findsOneWidget);
+        await tester.tap(find.text('Music Sources'));
+        await tester.pumpAndSettle();
+        expect(find.text('Google Drive'), findsOneWidget);
         expect(find.text('Connect Google Drive'), findsOneWidget);
+        expect(find.text('YouTube Music'), findsOneWidget);
+        expect(find.text('Sync with YouTube Music'), findsOneWidget);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('About'));
+        await tester.pumpAndSettle();
         expect(find.text('Musii'), findsOneWidget);
+        expect(find.text('blackpiratex.com'), findsOneWidget);
+        expect(find.text('blackpirateapps/musii'), findsOneWidget);
         expect(find.text('Open Source Licenses'), findsOneWidget);
       },
     );

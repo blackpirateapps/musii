@@ -44,7 +44,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Verify Appearance section and Theme tile
-        expect(find.text('APPEARANCE'), findsOneWidget);
+        expect(find.text('Appearance'), findsOneWidget);
         expect(find.text('Theme'), findsOneWidget);
         expect(find.text('Follow System'), findsOneWidget);
 

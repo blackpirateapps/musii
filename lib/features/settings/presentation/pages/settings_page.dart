@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/services/notification_permission_service.dart';
+import '../../../../core/services/url_launcher_service.dart';
 import '../../../app_update/presentation/app_update_flow.dart';
 import '../../../google_drive/presentation/pages/drive_connect_page.dart';
 import '../../../google_drive/presentation/pages/drive_folder_picker_page.dart';
@@ -124,7 +125,338 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  void _showDisconnectConfirm() {
+  void _showThemeSelector(
+    BuildContext context,
+    WidgetRef ref,
+    AppThemeMode currentMode,
+  ) {
+    showCupertinoModalPopup(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('Appearance Theme'),
+        message: const Text('Choose how Musii looks on your device'),
+        actions: [
+          CupertinoActionSheetAction(
+            isDefaultAction: currentMode == AppThemeMode.system,
+            onPressed: () {
+              Navigator.pop(ctx);
+              ref
+                  .read(themeModeProvider.notifier)
+                  .setThemeMode(AppThemeMode.system);
+            },
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (currentMode == AppThemeMode.system) ...[
+                  const Icon(CupertinoIcons.checkmark_alt, size: 20),
+                  const SizedBox(width: 8),
+                ],
+                const Text('Follow System'),
+              ],
+            ),
+          ),
+          CupertinoActionSheetAction(
+            isDefaultAction: currentMode == AppThemeMode.dark,
+            onPressed: () {
+              Navigator.pop(ctx);
+              ref
+                  .read(themeModeProvider.notifier)
+                  .setThemeMode(AppThemeMode.dark);
+            },
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (currentMode == AppThemeMode.dark) ...[
+                  const Icon(CupertinoIcons.checkmark_alt, size: 20),
+                  const SizedBox(width: 8),
+                ],
+                const Text('Dark Mode'),
+              ],
+            ),
+          ),
+          CupertinoActionSheetAction(
+            isDefaultAction: currentMode == AppThemeMode.light,
+            onPressed: () {
+              Navigator.pop(ctx);
+              ref
+                  .read(themeModeProvider.notifier)
+                  .setThemeMode(AppThemeMode.light);
+            },
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (currentMode == AppThemeMode.light) ...[
+                  const Icon(CupertinoIcons.checkmark_alt, size: 20),
+                  const SizedBox(width: 8),
+                ],
+                const Text('Light Mode'),
+              ],
+            ),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          child: const Text('Cancel'),
+          onPressed: () => Navigator.pop(ctx),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cacheSize = ref.watch(cacheSizeProvider).value ?? 0;
+    final lastFmAccount = ref.watch(lastFmAccountProvider).value;
+    final listenBrainzAccount = ref.watch(listenBrainzAccountProvider).value;
+    final themeMode = ref.watch(themeModeProvider);
+
+    return _SettingsScaffold(
+      title: 'Settings',
+      sections: [
+        _SettingsSection(
+          title: 'Accounts',
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.cloud_fill,
+                CupertinoColors.systemBlue,
+              ),
+              title: const Text('Music Sources'),
+              subtitle: const Text('Google Drive and YouTube Music'),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () => Navigator.of(context).push(
+                CupertinoPageRoute<void>(
+                  builder: (_) => const _MusicSourcesPage(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        _SettingsSection(
+          title: 'Playback',
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.play_circle_fill,
+                CupertinoColors.systemPink,
+              ),
+              title: const Text('Gapless Playback'),
+              trailing: CupertinoSwitch(
+                value: _gapless,
+                onChanged: (val) async {
+                  setState(() => _gapless = val);
+                  await ref
+                      .read(settingsRepositoryProvider)
+                      .setGaplessPlayback(val);
+                },
+              ),
+            ),
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.bell_fill,
+                CupertinoColors.systemRed,
+              ),
+              title: const Text('Playback Notifications'),
+              subtitle: const Text('Lock screen and media notification'),
+              trailing: CupertinoSwitch(
+                value: _notificationsEnabled,
+                onChanged: (val) async {
+                  if (val) {
+                    final granted =
+                        await NotificationPermissionService.requestNotificationPermissionIfNeeded();
+                    if (!granted && mounted) {
+                      await NotificationPermissionService.openSettings();
+                    }
+                  } else {
+                    await NotificationPermissionService.openSettings();
+                  }
+                  final finalStatus =
+                      await NotificationPermissionService.isNotificationPermissionGranted();
+                  if (mounted) {
+                    setState(() => _notificationsEnabled = finalStatus);
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+
+        _SettingsSection(
+          title: 'Lyrics',
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.quote_bubble_fill,
+                CupertinoColors.systemPurple,
+              ),
+              title: const Text('Inline Synced Lyrics'),
+              subtitle: const Text(
+                'Show synchronized lyrics on the Now Playing screen',
+              ),
+              trailing: CupertinoSwitch(
+                value: ref.watch(inlineLyricsEnabledProvider),
+                onChanged: (val) async {
+                  await ref
+                      .read(inlineLyricsEnabledProvider.notifier)
+                      .setEnabled(val);
+                },
+              ),
+            ),
+          ],
+        ),
+
+        _SettingsSection(
+          title: 'Storage & Cache',
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.tray_fill,
+                CupertinoColors.systemIndigo,
+              ),
+              title: const Text('Current Cache Usage'),
+              trailing: Text(
+                _formatBytes(cacheSize),
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                ),
+              ),
+            ),
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.slider_horizontal_3,
+                CupertinoColors.systemBlue,
+              ),
+              title: const Text('Automatic Cache Limit'),
+              onTap: _showCacheLimitPicker,
+              trailing: Text(
+                _formatBytes(_cacheLimitBytes),
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                ),
+              ),
+            ),
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.trash_fill,
+                CupertinoColors.systemRed,
+              ),
+              title: const Text(
+                'Clear Cached Audio',
+                style: TextStyle(color: CupertinoColors.destructiveRed),
+              ),
+              onTap: _showClearCacheConfirm,
+            ),
+          ],
+        ),
+
+        _SettingsSection(
+          title: 'Services',
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.headphones,
+                CupertinoColors.systemOrange,
+              ),
+              title: const Text('ListenBrainz'),
+              subtitle: Text(
+                listenBrainzAccount == null
+                    ? 'Listen submission & history'
+                    : listenBrainzAccount.needsReconnect
+                    ? 'Reconnect needed'
+                    : 'Connected as @${listenBrainzAccount.username}',
+              ),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () {
+                Navigator.of(context).push(
+                  CupertinoPageRoute(
+                    builder: (_) => const ListenBrainzSettingsPage(),
+                  ),
+                );
+              },
+            ),
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.waveform,
+                CupertinoColors.systemRed,
+              ),
+              title: const Text('Last.fm'),
+              subtitle: Text(
+                lastFmAccount != null && lastFmAccount.isConnected
+                    ? 'Connected as @${lastFmAccount.username}'
+                    : (lastFmAccount != null && lastFmAccount.requiresReauth
+                          ? 'Reconnect needed'
+                          : 'Scrobbling & listening history'),
+              ),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () {
+                Navigator.of(context).push(
+                  CupertinoPageRoute(
+                    builder: (_) => const LastFmSettingsPage(),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+
+        _SettingsSection(
+          title: 'Appearance',
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.circle_lefthalf_fill,
+                CupertinoColors.systemIndigo,
+              ),
+              title: const Text('Theme'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    themeMode.label,
+                    style: TextStyle(
+                      color: CupertinoColors.secondaryLabel.resolveFrom(
+                        context,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    CupertinoIcons.chevron_forward,
+                    size: 18,
+                    color: CupertinoColors.systemGrey,
+                  ),
+                ],
+              ),
+              onTap: () => _showThemeSelector(context, ref, themeMode),
+            ),
+          ],
+        ),
+
+        _SettingsSection(
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.info_circle,
+                CupertinoColors.systemGrey,
+              ),
+              title: const Text('About'),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () => Navigator.of(context).push(
+                CupertinoPageRoute<void>(builder: (_) => const _AboutPage()),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _MusicSourcesPage extends ConsumerWidget {
+  const _MusicSourcesPage();
+
+  void _showDisconnectConfirm(BuildContext context, WidgetRef ref) {
     showCupertinoDialog(
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
@@ -216,85 +548,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  void _showThemeSelector(
-    BuildContext context,
-    WidgetRef ref,
-    AppThemeMode currentMode,
-  ) {
-    showCupertinoModalPopup(
-      context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        title: const Text('Appearance Theme'),
-        message: const Text('Choose how Musii looks on your device'),
-        actions: [
-          CupertinoActionSheetAction(
-            isDefaultAction: currentMode == AppThemeMode.system,
-            onPressed: () {
-              Navigator.pop(ctx);
-              ref
-                  .read(themeModeProvider.notifier)
-                  .setThemeMode(AppThemeMode.system);
-            },
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (currentMode == AppThemeMode.system) ...[
-                  const Icon(CupertinoIcons.checkmark_alt, size: 20),
-                  const SizedBox(width: 8),
-                ],
-                const Text('Follow System'),
-              ],
-            ),
-          ),
-          CupertinoActionSheetAction(
-            isDefaultAction: currentMode == AppThemeMode.dark,
-            onPressed: () {
-              Navigator.pop(ctx);
-              ref
-                  .read(themeModeProvider.notifier)
-                  .setThemeMode(AppThemeMode.dark);
-            },
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (currentMode == AppThemeMode.dark) ...[
-                  const Icon(CupertinoIcons.checkmark_alt, size: 20),
-                  const SizedBox(width: 8),
-                ],
-                const Text('Dark Mode'),
-              ],
-            ),
-          ),
-          CupertinoActionSheetAction(
-            isDefaultAction: currentMode == AppThemeMode.light,
-            onPressed: () {
-              Navigator.pop(ctx);
-              ref
-                  .read(themeModeProvider.notifier)
-                  .setThemeMode(AppThemeMode.light);
-            },
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (currentMode == AppThemeMode.light) ...[
-                  const Icon(CupertinoIcons.checkmark_alt, size: 20),
-                  const SizedBox(width: 8),
-                ],
-                const Text('Light Mode'),
-              ],
-            ),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          child: const Text('Cancel'),
-          onPressed: () => Navigator.pop(ctx),
-        ),
-      ),
-    );
-  }
-
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final userAsync = ref.watch(currentUserProvider);
     final user = userAsync.value;
     final syncPhase = user == null
@@ -306,361 +561,307 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ) ??
               SyncPhase.idle;
     final sync = SyncProgress(phase: syncPhase);
-    final cacheSizeAsync = ref.watch(cacheSizeProvider);
-    final cacheSize = cacheSizeAsync.value ?? 0;
-    final lastFmAccount = ref.watch(lastFmAccountProvider).value;
-    final listenBrainzAccount = ref.watch(listenBrainzAccountProvider).value;
-    final themeMode = ref.watch(themeModeProvider);
-    final updates = ref.watch(appUpdateFlowProvider);
-    final installedApp = ref.watch(installedAppProvider).value;
-    final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
-    return CupertinoPageScaffold(
-      child: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
-          const CupertinoSliverNavigationBar(
-            largeTitle: Text('Settings'),
-            border: null,
-          ),
-          SliverList(
-            delegate: SliverChildListDelegate([
-              // 1. Google Drive Account Section
-              CupertinoListSection.insetGrouped(
-                header: const Text('GOOGLE DRIVE'),
-                children: [
-                  if (user != null) ...[
-                    CupertinoListTile(
-                      leading: const Icon(
-                        CupertinoIcons.person_crop_circle_fill,
-                        color: CupertinoColors.systemPink,
-                        size: 28,
-                      ),
-                      title: Text(user.displayName ?? user.email),
-                      subtitle: Text(user.email),
-                      trailing: const Text(
-                        'Connected',
-                        style: TextStyle(
-                          color: CupertinoColors.activeGreen,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
-                    CupertinoListTile(
-                      leading: const Icon(CupertinoIcons.folder, size: 24),
-                      title: const Text('Change Music Folder'),
-                      trailing: const Icon(
-                        CupertinoIcons.chevron_forward,
-                        size: 18,
-                      ),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          CupertinoPageRoute(
-                            builder: (_) => const DriveFolderPickerPage(),
-                          ),
-                        );
-                      },
-                    ),
-                    CupertinoListTile(
-                      leading: const Icon(
-                        CupertinoIcons.arrow_2_circlepath,
-                        size: 24,
-                      ),
-                      title: Text(sync.syncActionLabel),
-                      subtitle: Text(
-                        sync.isBusy
-                            ? syncPhase.displayMessage
-                            : 'Scan for new and changed tracks',
-                      ),
-                      trailing: sync.isBusy
-                          ? const CupertinoActivityIndicator()
-                          : null,
-                      onTap: () => _triggerSync(context, ref),
-                    ),
-                    CupertinoListTile(
-                      leading: const Icon(
-                        CupertinoIcons.arrow_counterclockwise,
-                        size: 24,
-                      ),
-                      title: const Text('Force Full Re-sync'),
-                      subtitle: const Text('Re-process all files from scratch'),
-                      onTap: () => _triggerForceSync(context, ref),
-                    ),
-                    CupertinoListTile(
-                      leading: const Icon(
-                        CupertinoIcons.square_arrow_left,
-                        color: CupertinoColors.destructiveRed,
-                        size: 24,
-                      ),
-                      title: const Text(
-                        'Disconnect Drive',
-                        style: TextStyle(color: CupertinoColors.destructiveRed),
-                      ),
-                      onTap: _showDisconnectConfirm,
-                    ),
-                  ] else ...[
-                    CupertinoListTile(
-                      leading: const Icon(
-                        CupertinoIcons.cloud,
-                        color: CupertinoColors.systemPink,
-                        size: 26,
-                      ),
-                      title: const Text('Connect Google Drive'),
-                      subtitle: const Text(
-                        'Sign in to sync your cloud music library',
-                      ),
-                      trailing: const Icon(
-                        CupertinoIcons.chevron_forward,
-                        size: 18,
-                      ),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          CupertinoPageRoute(
-                            builder: (_) => const DriveConnectPage(),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ],
+    return _SettingsScaffold(
+      title: 'Music Sources',
+      sections: [
+        _SettingsSection(
+          title: 'Google Drive',
+          children: [
+            if (user != null) ...[
+              CupertinoListTile.notched(
+                leading: const Icon(
+                  CupertinoIcons.person_crop_circle_fill,
+                  color: CupertinoColors.systemPink,
+                  size: 28,
+                ),
+                title: Text(user.displayName ?? user.email),
+                subtitle: Text(user.email),
+                trailing: const Text(
+                  'Connected',
+                  style: TextStyle(
+                    color: CupertinoColors.activeGreen,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
               ),
-
-              // 2. Playback Settings
-              CupertinoListSection.insetGrouped(
-                header: const Text('PLAYBACK'),
-                children: [
-                  CupertinoListTile(
-                    title: const Text('Gapless Playback'),
-                    trailing: CupertinoSwitch(
-                      value: _gapless,
-                      onChanged: (val) async {
-                        setState(() => _gapless = val);
-                        await ref
-                            .read(settingsRepositoryProvider)
-                            .setGaplessPlayback(val);
-                      },
+              CupertinoListTile.notched(
+                leading: const Icon(CupertinoIcons.folder, size: 24),
+                title: const Text('Change Music Folder'),
+                trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
+                onTap: () {
+                  Navigator.of(context).push(
+                    CupertinoPageRoute(
+                      builder: (_) => const DriveFolderPickerPage(),
                     ),
-                  ),
-                  CupertinoListTile(
-                    title: const Text('Playback Notifications'),
-                    subtitle: const Text('Lock screen and media notification'),
-                    trailing: CupertinoSwitch(
-                      value: _notificationsEnabled,
-                      onChanged: (val) async {
-                        if (val) {
-                          final granted =
-                              await NotificationPermissionService.requestNotificationPermissionIfNeeded();
-                          if (!granted && mounted) {
-                            await NotificationPermissionService.openSettings();
-                          }
-                        } else {
-                          await NotificationPermissionService.openSettings();
-                        }
-                        final finalStatus =
-                            await NotificationPermissionService.isNotificationPermissionGranted();
-                        if (mounted) {
-                          setState(() => _notificationsEnabled = finalStatus);
-                        }
-                      },
-                    ),
-                  ),
-                ],
+                  );
+                },
               ),
-
-              // 3. Lyrics Settings
-              CupertinoListSection.insetGrouped(
-                header: const Text('LYRICS'),
-                children: [
-                  CupertinoListTile(
-                    title: const Text('Inline Synced Lyrics'),
-                    subtitle: const Text(
-                      'Show synchronized lyrics on the Now Playing screen',
-                    ),
-                    trailing: CupertinoSwitch(
-                      value: ref.watch(inlineLyricsEnabledProvider),
-                      onChanged: (val) async {
-                        await ref
-                            .read(inlineLyricsEnabledProvider.notifier)
-                            .setEnabled(val);
-                      },
-                    ),
-                  ),
-                ],
+              CupertinoListTile.notched(
+                leading: const Icon(
+                  CupertinoIcons.arrow_2_circlepath,
+                  size: 24,
+                ),
+                title: Text(sync.syncActionLabel),
+                subtitle: Text(
+                  sync.isBusy
+                      ? syncPhase.displayMessage
+                      : 'Scan for new and changed tracks',
+                ),
+                trailing: sync.isBusy
+                    ? const CupertinoActivityIndicator()
+                    : null,
+                onTap: () => _triggerSync(context, ref),
               ),
-
-              // 4. Storage & Cache
-              CupertinoListSection.insetGrouped(
-                header: const Text('STORAGE & CACHE'),
-                children: [
-                  CupertinoListTile(
-                    title: const Text('Current Cache Usage'),
-                    trailing: Text(
-                      _formatBytes(cacheSize),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: isDark
-                            ? CupertinoColors.systemGrey
-                            : CupertinoColors.secondaryLabel,
-                      ),
-                    ),
-                  ),
-                  CupertinoListTile(
-                    title: const Text('Automatic Cache Limit'),
-                    onTap: _showCacheLimitPicker,
-                    trailing: Text(
-                      _formatBytes(_cacheLimitBytes),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: isDark
-                            ? CupertinoColors.systemGrey
-                            : CupertinoColors.secondaryLabel,
-                      ),
-                    ),
-                  ),
-                  CupertinoListTile(
-                    title: const Text(
-                      'Clear Cached Audio',
-                      style: TextStyle(color: CupertinoColors.destructiveRed),
-                    ),
-                    onTap: _showClearCacheConfirm,
-                  ),
-                ],
+              CupertinoListTile.notched(
+                leading: const Icon(
+                  CupertinoIcons.arrow_counterclockwise,
+                  size: 24,
+                ),
+                title: const Text('Force Full Re-sync'),
+                subtitle: const Text('Re-process all files from scratch'),
+                onTap: () => _triggerForceSync(context, ref),
               ),
-
-              CupertinoListSection.insetGrouped(
-                header: const Text('YOUTUBE MUSIC'),
-                children: const [
-                  YouTubeMusicAccountTile(
-                    showStatus: true,
-                    manageAccount: true,
-                  ),
-                  YouTubeMusicHistoryTile(),
-                ],
+              CupertinoListTile.notched(
+                leading: const Icon(
+                  CupertinoIcons.square_arrow_left,
+                  color: CupertinoColors.destructiveRed,
+                  size: 24,
+                ),
+                title: const Text(
+                  'Disconnect Drive',
+                  style: TextStyle(color: CupertinoColors.destructiveRed),
+                ),
+                onTap: () => _showDisconnectConfirm(context, ref),
               ),
-
-              // 4. Services
-              CupertinoListSection.insetGrouped(
-                header: const Text('SERVICES'),
-                children: [
-                  CupertinoListTile(
-                    title: const Text('ListenBrainz'),
-                    subtitle: Text(
-                      listenBrainzAccount == null
-                          ? 'Listen submission & history'
-                          : listenBrainzAccount.needsReconnect
-                          ? 'Reconnect needed'
-                          : 'Connected as @${listenBrainzAccount.username}',
+            ] else ...[
+              CupertinoListTile.notched(
+                leading: const Icon(
+                  CupertinoIcons.cloud,
+                  color: CupertinoColors.systemPink,
+                  size: 26,
+                ),
+                title: const Text('Connect Google Drive'),
+                subtitle: const Text(
+                  'Sign in to sync your cloud music library',
+                ),
+                trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
+                onTap: () {
+                  Navigator.of(context).push(
+                    CupertinoPageRoute(
+                      builder: (_) => const DriveConnectPage(),
                     ),
-                    trailing: const Icon(
-                      CupertinoIcons.chevron_forward,
-                      size: 18,
-                      color: CupertinoColors.systemGrey,
-                    ),
-                    onTap: () {
-                      Navigator.of(context).push(
-                        CupertinoPageRoute(
-                          builder: (_) => const ListenBrainzSettingsPage(),
-                        ),
-                      );
-                    },
-                  ),
-                  CupertinoListTile(
-                    title: const Text('Last.fm'),
-                    subtitle: Text(
-                      lastFmAccount != null && lastFmAccount.isConnected
-                          ? 'Connected as @${lastFmAccount.username}'
-                          : (lastFmAccount != null &&
-                                    lastFmAccount.requiresReauth
-                                ? 'Reconnect needed'
-                                : 'Scrobbling & listening history'),
-                    ),
-                    trailing: const Icon(
-                      CupertinoIcons.chevron_forward,
-                      size: 18,
-                      color: CupertinoColors.systemGrey,
-                    ),
-                    onTap: () {
-                      Navigator.of(context).push(
-                        CupertinoPageRoute(
-                          builder: (_) => const LastFmSettingsPage(),
-                        ),
-                      );
-                    },
-                  ),
-                ],
+                  );
+                },
               ),
+            ],
+          ],
+        ),
 
-              // 5. Appearance
-              CupertinoListSection.insetGrouped(
-                header: const Text('APPEARANCE'),
-                children: [
-                  CupertinoListTile(
-                    title: const Text('Theme'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          themeMode.label,
-                          style: TextStyle(
-                            color: isDark
-                                ? CupertinoColors.systemGrey
-                                : CupertinoColors.secondaryLabel,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        const Icon(
-                          CupertinoIcons.chevron_forward,
-                          size: 18,
-                          color: CupertinoColors.systemGrey,
-                        ),
-                      ],
-                    ),
-                    onTap: () => _showThemeSelector(context, ref, themeMode),
-                  ),
-                ],
-              ),
+        _SettingsSection(
+          title: 'YouTube Music',
+          children: const [
+            YouTubeMusicAccountTile(showStatus: true, manageAccount: true),
+            YouTubeMusicHistoryTile(),
+          ],
+        ),
+      ],
+    );
+  }
+}
 
-              // 5. About
-              CupertinoListSection.insetGrouped(
-                header: const Text('ABOUT'),
-                children: [
-                  CupertinoListTile(
-                    title: const Text('Musii'),
-                    subtitle: const Text(
-                      'Cupertino Personal Music Player for Android',
-                    ),
-                    trailing: installedApp == null
-                        ? null
-                        : Text(
-                            'v${installedApp.version} (${installedApp.buildNumber})',
-                            style: const TextStyle(
-                              color: CupertinoColors.systemGrey,
-                            ),
-                          ),
-                  ),
-                  if (updates != null)
-                    CupertinoListTile(
-                      title: const Text('Check for Updates'),
-                      onTap: () => updates.check(context),
-                    ),
-                  CupertinoListTile(
-                    title: const Text('Open Source Licenses'),
-                    trailing: const Icon(
-                      CupertinoIcons.chevron_forward,
-                      size: 18,
-                    ),
-                    onTap: () {
-                      showLicensePage(context: context);
-                    },
-                  ),
-                ],
-              ),
+class _AboutPage extends ConsumerWidget {
+  const _AboutPage();
 
-              const SizedBox(height: 120),
-            ]),
+  Future<void> _openLink(BuildContext context, String url) async {
+    final opened = await const DefaultUrlLauncherService().launch(
+      Uri.parse(url),
+    );
+    if (opened || !context.mounted) return;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('Could not open link'),
+        content: Text(url),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
           ),
         ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final installedApp = ref.watch(installedAppProvider).value;
+    final updates = ref.watch(appUpdateFlowProvider);
+    return _SettingsScaffold(
+      title: 'About',
+      sections: [
+        _SettingsSection(
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.music_note_2,
+                CupertinoColors.systemPink,
+                size: 44,
+              ),
+              leadingSize: 44,
+              title: const Text('Musii'),
+              subtitle: installedApp == null
+                  ? null
+                  : Text(
+                      'Version ${installedApp.version} (${installedApp.buildNumber})',
+                    ),
+            ),
+            if (updates != null)
+              CupertinoListTile.notched(
+                leading: const _SettingsIcon(
+                  CupertinoIcons.arrow_down_circle,
+                  CupertinoColors.systemBlue,
+                ),
+                title: const Text('Check for Updates'),
+                trailing: const CupertinoListTileChevron(),
+                onTap: () => updates.check(context),
+              ),
+          ],
+        ),
+        _SettingsSection(
+          children: [
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.envelope,
+                CupertinoColors.systemPurple,
+              ),
+              title: const Text('Contact'),
+              subtitle: const Text('blackpiratex.com'),
+              trailing: const Icon(CupertinoIcons.arrow_up_right, size: 16),
+              onTap: () => _openLink(context, 'https://blackpiratex.com'),
+            ),
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.chevron_left_slash_chevron_right,
+                CupertinoColors.systemIndigo,
+              ),
+              title: const Text('Source Code'),
+              subtitle: const Text('blackpirateapps/musii'),
+              trailing: const Icon(CupertinoIcons.arrow_up_right, size: 16),
+              onTap: () => _openLink(
+                context,
+                'https://github.com/blackpirateapps/musii',
+              ),
+            ),
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.doc_text,
+                CupertinoColors.systemGrey,
+              ),
+              title: const Text('Open Source Licenses'),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () =>
+                  showLicensePage(context: context, applicationName: 'Musii'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsScaffold extends StatelessWidget {
+  const _SettingsScaffold({required this.title, required this.sections});
+
+  final String title;
+  final List<Widget> sections;
+
+  @override
+  Widget build(BuildContext context) {
+    final background = CupertinoColors.systemGroupedBackground.resolveFrom(
+      context,
+    );
+    return CupertinoPageScaffold(
+      backgroundColor: background,
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: Text(title),
+            backgroundColor: background.withValues(alpha: 0.91),
+            border: null,
+          ),
+          SliverList.list(
+            children: [
+              for (final section in sections)
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: section,
+                  ),
+                ),
+            ],
+          ),
+          SliverToBoxAdapter(
+            child: SizedBox(height: MediaQuery.paddingOf(context).bottom + 112),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({this.title, required this.children});
+
+  final String? title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoListSection.insetGrouped(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      backgroundColor: const Color(0x00000000),
+      topMargin: 10,
+      header: title == null
+          ? null
+          : Semantics(
+              header: true,
+              child: Text(
+                title!,
+                style: TextStyle(
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
+      children: children,
+    );
+  }
+}
+
+class _SettingsIcon extends StatelessWidget {
+  const _SettingsIcon(this.icon, this.color, {this.size = 28});
+
+  final IconData icon;
+  final CupertinoDynamicColor color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = color.resolveFrom(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(size * 0.29),
+      ),
+      child: SizedBox.square(
+        dimension: size,
+        child: Icon(icon, color: tint, size: size * 0.62),
       ),
     );
   }

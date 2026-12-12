@@ -134,7 +134,7 @@ void main() {
     );
 
     testWidgets(
-      'SettingsPage renders Inline Synced Lyrics switch under LYRICS',
+      'SettingsPage renders Inline Synced Lyrics switch under Lyrics',
       (tester) async {
         tester.view.physicalSize = const Size(800, 1400);
         tester.view.devicePixelRatio = 1.0;
@@ -153,7 +153,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('LYRICS'), findsOneWidget);
+        expect(find.text('Lyrics'), findsOneWidget);
         expect(find.text('Inline Synced Lyrics'), findsOneWidget);
         expect(
           find.text('Show synchronized lyrics on the Now Playing screen'),
