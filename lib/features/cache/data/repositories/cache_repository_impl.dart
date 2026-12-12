@@ -15,7 +15,7 @@ import '../../../settings/data/repositories/settings_repository_impl.dart';
 import '../../../youtube_music/data/youtube_music_client.dart';
 import '../../../youtube_music/domain/youtube_music_link.dart';
 import '../youtube_audio_download.dart';
-import '../../domain/entities/cache_entry.dart';
+import '../../domain/entities/cache_entry.dart' show CacheRepository;
 
 class CacheRepositoryImpl implements CacheRepository {
   final AppDatabase _database;
@@ -24,9 +24,12 @@ class CacheRepositoryImpl implements CacheRepository {
   final SettingsRepositoryImpl _settings;
   final YouTubeMusicClient _youtubeMusic;
 
+  static const _youtubeCacheLimit = 5;
+
   String? _currentlyPlayingTrackId;
   final Map<String, StreamController<double?>> _progressControllers = {};
   final Map<String, Future<Result<File, AppFailure>>> _inFlightDownloads = {};
+  final Map<String, _YouTubeDownload> _youtubeDownloads = {};
 
   CacheRepositoryImpl({
     required AppDatabase database,
@@ -109,15 +112,21 @@ class CacheRepositoryImpl implements CacheRepository {
         CacheFailure('This track has no downloadable audio source.'),
       );
     }
+    final videoId = track.youtubeVideoId;
+    if (videoId != null) {
+      return _getYouTubeAudio(
+        track.id,
+        videoId,
+        pin: true,
+        onProgress: onProgress,
+      );
+    }
     final existingFuture = _inFlightDownloads[track.id];
     if (existingFuture != null) {
       return existingFuture;
     }
 
-    final videoId = track.youtubeVideoId;
-    final future = videoId == null
-        ? _executeGetOrDownloadTrack(track, onProgress: onProgress)
-        : _downloadYouTube(track.id, videoId, onProgress: onProgress);
+    final future = _executeGetOrDownloadTrack(track, onProgress: onProgress);
     _inFlightDownloads[track.id] = future;
     try {
       return await future;
@@ -274,10 +283,65 @@ class CacheRepositoryImpl implements CacheRepository {
     }
   }
 
-  Future<Result<File, AppFailure>> _downloadYouTube(
+  @override
+  Future<void> cacheYouTubeStream(Track track, YouTubeAudioStream audio) async {
+    final videoId = track.youtubeVideoId;
+    if (videoId == null) return;
+    await _getYouTubeAudio(track.id, videoId, pin: false, audio: audio);
+  }
+
+  Future<Result<File, AppFailure>> _getYouTubeAudio(
     String trackId,
     String videoId, {
+    required bool pin,
+    YouTubeAudioStream? audio,
     void Function(double)? onProgress,
+  }) async {
+    final pending = _youtubeDownloads.putIfAbsent(trackId, () {
+      final download = _YouTubeDownload();
+      download.result =
+          _downloadYouTube(
+            trackId,
+            videoId,
+            download,
+            resolved: audio,
+          ).whenComplete(() {
+            _youtubeDownloads.remove(trackId);
+          });
+      return download;
+    });
+    if (pin) pending.pin = true;
+    if (onProgress != null) pending.listeners.add(onProgress);
+
+    try {
+      final result = await pending.result;
+      if (!pin || result.isFailure) return result;
+      return await _database.transaction(() async {
+        final track = await _findTrack(trackId);
+        if (track?.youtubeVideoId != videoId ||
+            await _cachedAudioFile(trackId, touch: false) == null) {
+          return const Result.failure(
+            CacheFailure('Offline audio is unavailable. Try again.'),
+          );
+        }
+        // A manual download may join while the cache transaction is finishing.
+        if (!track!.isPinnedOffline) await _setPinned(trackId, true);
+        return result;
+      });
+    } catch (_) {
+      return const Result.failure(
+        CacheFailure('Could not save YouTube audio. Try again.'),
+      );
+    } finally {
+      if (onProgress != null) pending.listeners.remove(onProgress);
+    }
+  }
+
+  Future<Result<File, AppFailure>> _downloadYouTube(
+    String trackId,
+    String videoId,
+    _YouTubeDownload pending, {
+    YouTubeAudioStream? resolved,
   }) async {
     File? staging;
     try {
@@ -288,20 +352,22 @@ class CacheRepositoryImpl implements CacheRepository {
           CacheFailure('Track is no longer in the library.'),
         );
       }
-      final pinned = await _database.transaction(() async {
+      final existing = await _database.transaction(() async {
         final file = await _cachedAudioFile(trackId, touch: true);
-        if (file != null) await _setPinned(trackId, true);
+        if (file != null && pending.pin) await _setPinned(trackId, true);
         return file;
       });
-      if (pinned != null) return Result.success(pinned);
+      if (existing != null) return Result.success(existing);
 
       void progress(double value) {
-        onProgress?.call(value);
+        for (final listener in pending.listeners) {
+          listener(value);
+        }
         _emitProgress(trackId, value);
       }
 
       progress(0);
-      final audio = await _youtubeMusic.resolveAudio(videoId);
+      final audio = resolved ?? await _youtubeMusic.resolveAudio(videoId);
       final format = audio.format;
       if (format != 'm4a' && format != 'webm') {
         return const Result.failure(
@@ -320,7 +386,18 @@ class CacheRepositoryImpl implements CacheRepository {
         }
         final limit = await _settings.getCacheLimitBytes();
         await _removeUnreferencedAudio();
-        await _evictTo(math.max(0, limit - size));
+        final budget = limit - size;
+        final remaining = await _evictTo(math.max(0, budget));
+        final pinned = pending.pin;
+        if (!pinned) {
+          if (remaining > budget) {
+            throw const CacheFailure('The automatic audio cache is full.');
+          }
+          await _trimYouTubeCache(
+            limit: _youtubeCacheLimit - 1,
+            incomingTrackId: trackId,
+          );
+        }
         await staging!.rename(target.path);
         final now = DateTime.now();
         await _database
@@ -334,7 +411,7 @@ class CacheRepositoryImpl implements CacheRepository {
                 localPath: target.path,
                 fileSize: size,
                 state: 'cached',
-                isPinnedOffline: const Value(true),
+                isPinnedOffline: Value(pinned),
                 downloadedAt: Value(now),
                 lastAccessedAt: now,
               ),
@@ -344,7 +421,7 @@ class CacheRepositoryImpl implements CacheRepository {
         )..where((row) => row.id.equals(trackId))).write(
           TracksCompanion(
             isCached: const Value(true),
-            isPinnedOffline: const Value(true),
+            isPinnedOffline: Value(pinned),
             localPath: Value(target.path),
             format: Value(format),
             fileSize: Value(size),
@@ -431,19 +508,16 @@ class CacheRepositoryImpl implements CacheRepository {
       final removed = await _database.transaction(() async {
         await _setPinned(trackId, false);
         final track = await _findTrack(trackId);
-        if (track?.youtubeVideoId == null ||
-            trackId == _currentlyPlayingTrackId) {
-          return false;
+        if (track?.youtubeVideoId == null) return false;
+        if (trackId == _currentlyPlayingTrackId) {
+          await _trimYouTubeCache(limit: _youtubeCacheLimit);
+          return true;
         }
-        await (_database.delete(
+        final entry = await (_database.select(
           _database.cacheEntries,
-        )..where((row) => row.trackId.equals(trackId))).go();
-        await (_database.update(
-          _database.tracks,
-        )..where((row) => row.id.equals(trackId))).write(
-          const TracksCompanion(isCached: Value(false), localPath: Value(null)),
-        );
-        return true;
+        )..where((row) => row.trackId.equals(trackId))).getSingleOrNull();
+        if (entry != null) await _discardEntry(entry);
+        return entry != null;
       });
       if (removed) await _removeUnreferencedAudio();
       return const Result.success(null);
@@ -481,12 +555,10 @@ class CacheRepositoryImpl implements CacheRepository {
     }
   }
 
-  Future<void> _evictTo(int maxAllowedBytes) async {
+  Future<int> _evictTo(int maxAllowedBytes) async {
     int currentTotal = await getTotalCacheSize();
 
-    if (currentTotal <= maxAllowedBytes) {
-      return;
-    }
+    if (currentTotal <= maxAllowedBytes) return currentTotal;
 
     AppLogger.info(
       LogCategory.cache,
@@ -512,21 +584,63 @@ class CacheRepositoryImpl implements CacheRepository {
         currentTotal -= await file.length();
       }
 
-      // Update database
-      await (_database.delete(
-        _database.cacheEntries,
-      )..where((tbl) => tbl.id.equals(entry.id))).go();
-
-      await (_database.update(
-        _database.tracks,
-      )..where((tbl) => tbl.id.equals(entry.trackId))).write(
-        const TracksCompanion(isCached: Value(false), localPath: Value(null)),
-      );
+      await _discardEntry(entry);
 
       if (currentTotal <= (maxAllowedBytes * 0.90)) {
         break; // Safely below watermark
       }
     }
+    return currentTotal;
+  }
+
+  Future<void> _trimYouTubeCache({
+    required int limit,
+    String? incomingTrackId,
+  }) async {
+    final entries = _database.cacheEntries;
+    final tracks = _database.tracks;
+    final selection =
+        _database.select(entries).join([
+            innerJoin(
+              tracks,
+              tracks.id.equalsExp(entries.trackId),
+              useColumns: false,
+            ),
+          ])
+          ..where(
+            tracks.youtubeVideoId.isNotNull() &
+                entries.isPinnedOffline.equals(false) &
+                entries.state.equals('cached'),
+          )
+          ..orderBy([
+            OrderingTerm.asc(entries.lastAccessedAt),
+            OrderingTerm.asc(entries.downloadedAt),
+            OrderingTerm.asc(entries.id),
+          ]);
+    if (incomingTrackId != null) {
+      selection.where(entries.trackId.equals(incomingTrackId).not());
+    }
+    final candidates = await selection
+        .map((row) => row.readTable(entries))
+        .get();
+    var excess = candidates.length - limit;
+    for (final entry in candidates) {
+      if (excess <= 0) break;
+      if (entry.trackId == _currentlyPlayingTrackId) continue;
+      await _discardEntry(entry);
+      excess--;
+    }
+  }
+
+  Future<void> _discardEntry(CacheEntry entry) async {
+    await (_database.delete(
+      _database.cacheEntries,
+    )..where((row) => row.id.equals(entry.id))).go();
+    await (_database.update(
+      _database.tracks,
+    )..where((row) => row.id.equals(entry.trackId))).write(
+      const TracksCompanion(isCached: Value(false), localPath: Value(null)),
+    );
   }
 
   @override
@@ -587,4 +701,10 @@ class CacheRepositoryImpl implements CacheRepository {
         .watch()
         .asyncMap((_) => getTotalCacheSize());
   }
+}
+
+class _YouTubeDownload {
+  bool pin = false;
+  late final Future<Result<File, AppFailure>> result;
+  final listeners = <void Function(double)>{};
 }

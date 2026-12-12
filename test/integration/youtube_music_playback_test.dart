@@ -31,6 +31,7 @@ class _Player extends Mock implements AudioPlayer {}
 class _DriveCache extends Mock implements CacheRepository {
   _DriveCache() {
     when(() => getCachedAudioFile(any())).thenAnswer((_) async => null);
+    when(() => cacheYouTubeStream(any(), any())).thenAnswer((_) async {});
   }
 }
 
@@ -75,6 +76,18 @@ void main() {
   const videoId = 'dQw4w9WgXcQ';
   const link = 'https://music.youtube.com/watch?v=$videoId';
   const channel = MethodChannel('musii/youtube_music_test');
+
+  setUpAll(() {
+    final YouTubeAudioStream stream = (
+      uri: Uri.https('example.com', '/audio'),
+      format: null,
+      bitrate: null,
+      sampleRate: null,
+      channels: null,
+      fileSize: null,
+    );
+    registerFallbackValue(stream);
+  });
 
   test('song links must use an allowed host and a valid video ID', () {
     expect(youtubeVideoIdFromLink('$link&list=playlist'), videoId);

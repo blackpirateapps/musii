@@ -785,6 +785,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (obsolete()) return;
 
       var loadedTrack = targetTrack;
+      YouTubeAudioStream? activeStream;
       final localAudio = videoId != null && !retryingStream
           ? await _cacheRepository.getCachedAudioFile(targetTrack.id)
           : null;
@@ -813,6 +814,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         final stream = prepared ?? await _youtubeMusic.resolveAudio(videoId);
         if (obsolete()) return;
         await _player.setUrl(stream.uri.toString(), initialPosition: position);
+        activeStream = stream;
         loadedTrack = targetTrack.copyWith(
           format: stream.format,
           bitrate: stream.bitrate,
@@ -858,6 +860,11 @@ class MusiiAudioHandler extends BaseAudioHandler
           localAudio == null &&
           loadedTrack.albumName == null) {
         unawaited(_updateYouTubeAlbum(videoId, currentGen));
+      }
+      if (activeStream != null) {
+        unawaited(
+          _cacheRepository.cacheYouTubeStream(targetTrack, activeStream),
+        );
       }
       unawaited(_precacheUpcomingWifiTracks());
       await _persistState();

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/result/result.dart';
 import '../../../library/domain/entities/music_entities.dart';
+import '../../../youtube_music/domain/youtube_audio_stream.dart';
 
 enum CacheState {
   notCached('not_cached'),
@@ -51,6 +52,8 @@ abstract class CacheRepository {
     Track track, {
     void Function(double progress)? onProgress,
   });
+
+  Future<void> cacheYouTubeStream(Track track, YouTubeAudioStream audio);
 
   Future<Result<void, AppFailure>> pinTrackOffline(String trackId);
   Future<Result<void, AppFailure>> unpinTrackOffline(String trackId);

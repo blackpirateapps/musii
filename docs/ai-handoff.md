@@ -193,6 +193,7 @@ Located in `lib/core/services/connectivity_service.dart`, `lib/features/cache/`,
 - **Wi-Fi Pre-Caching Engine**:
   - When connected to Wi-Fi/Ethernet, automatically pre-fetches the next up to 3 upcoming queue tracks sequentially in background without interrupting playback.
   - In-flight download deduplication (`_inFlightDownloads`) in `CacheRepositoryImpl` prevents duplicate network downloads and concurrency race conditions.
+- **YouTube Music stream cache.** Once the player loads a stream, the cache uses the resolved audio URL in a background transfer and publishes the complete file after validation. Playback reuses it before resolving another URL. The five-track cap applies to temporary YouTube tracks. The configured byte limit and least-recently-used eviction also apply, with pinned downloads and current playback protected. An explicit download can pin an already cached track or join a transfer.
 - **In-Memory Artwork Retention**:
   - `AlbumArtwork` calculates target thumbnail dimensions via `cacheWidth` and `cacheHeight` (clamped to 64–800px) with `gaplessPlayback: true`.
   - `PaintingBinding.instance.imageCache` is expanded to 256MB capacity (2,000 textures) to eliminate pop-in re-decoding during fast scrolling.

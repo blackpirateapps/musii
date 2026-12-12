@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../../../core/error/failures.dart';
+import '../domain/youtube_audio_stream.dart';
 import '../domain/youtube_music_collection.dart';
+
+export '../domain/youtube_audio_stream.dart';
 
 typedef YouTubeTrackInfo = ({
   String videoId,
@@ -12,15 +15,6 @@ typedef YouTubeTrackInfo = ({
   String? albumName,
   int durationMs,
   String? artworkUrl,
-});
-
-typedef YouTubeAudioStream = ({
-  Uri uri,
-  String? format,
-  int? bitrate,
-  int? sampleRate,
-  int? channels,
-  int? fileSize,
 });
 
 enum YouTubeDiscoveryFeed { charts, explore, home }

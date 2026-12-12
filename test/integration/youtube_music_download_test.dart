@@ -4,11 +4,13 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/core/database/app_database.dart';
+import 'package:musii/core/constants/app_constants.dart';
 import 'package:musii/core/filesystem/app_file_system.dart';
 import 'package:musii/core/storage/secure_credential_store.dart';
 import 'package:musii/features/cache/data/repositories/cache_repository_impl.dart';
 import 'package:musii/features/google_drive/domain/entities/drive_item.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/settings/data/repositories/settings_repository_impl.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
@@ -18,6 +20,95 @@ class _Drive extends Mock implements GoogleDriveRepository {}
 class _Catalog extends Mock implements YouTubeMusicClient {}
 
 void main() {
+  test(
+    'stream cache evicts old audio and preserves offline downloads',
+    () async {
+      final folder = await Directory.systemTemp.createTemp(
+        'musii_stream_cache_',
+      );
+      addTearDown(() => folder.delete(recursive: true));
+      final fs = AppFileSystem.instance;
+      await fs.initialize(baseDir: folder);
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final settings = SettingsRepositoryImpl(database: database);
+      const budget = AppAudioConstants.minCacheSizeBytes;
+      await settings.setCacheLimitBytes(budget);
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var requests = 0;
+      server.listen((request) async {
+        requests++;
+        request.response
+          ..headers.contentType = ContentType('audio', 'webm')
+          ..add([1, 2, 3, 4, 5]);
+        await request.response.close();
+      });
+      final YouTubeAudioStream audio = (
+        uri: Uri.http('127.0.0.1:${server.port}', '/audio'),
+        format: 'webm',
+        fileSize: 5,
+        bitrate: null,
+        channels: null,
+        sampleRate: null,
+      );
+      final client = _Catalog();
+      final catalog = YouTubeMusicRepository(
+        database,
+        client,
+        YouTubeMusicAccountRepository(InMemoryCredentialStore(), client),
+      );
+      final cache = CacheRepositoryImpl(
+        database: database,
+        driveRepository: _Drive(),
+        youtubeMusic: client,
+        fileSystem: fs,
+      );
+      final tracks = List.generate(8, (index) {
+        final videoId = 'cacheTEST0$index';
+        return Track(
+          id: 'youtube_$videoId',
+          youtubeVideoId: videoId,
+          sourceId: 'source_youtube_music',
+          title: 'Song $index',
+          normalizedTitle: 'song $index',
+        );
+      });
+      await catalog.saveTracks(tracks);
+      for (final (index, track) in tracks.take(7).indexed) {
+        cache.setCurrentlyPlayingTrackId(track.id);
+        await cache.cacheYouTubeStream(track, audio);
+        if (index == 0) {
+          expect((await cache.pinTrackOffline(track.id)).isSuccess, isTrue);
+        }
+      }
+      expect(requests, 7);
+      expect(await cache.getOfflinePinnedCount(), 1);
+      expect(await cache.isTrackCached(tracks[0].id), isTrue);
+      expect(await cache.isTrackCached(tracks[1].id), isFalse);
+      expect(await cache.isTrackCached(tracks[2].id), isTrue);
+
+      final largeFile = (await cache.getCachedAudioFile(tracks[6].id))!;
+      final writer = await largeFile.open(mode: FileMode.append);
+      await writer.truncate(budget);
+      await writer.close();
+      await database.customStatement(
+        'UPDATE cache_entries SET last_accessed_at = 1, file_size = ? '
+        'WHERE track_id = ?',
+        [budget, tracks[6].id],
+      );
+      cache.setCurrentlyPlayingTrackId(tracks[7].id);
+      await cache.cacheYouTubeStream(tracks[7], audio);
+
+      expect(await largeFile.exists(), isFalse);
+      expect(await cache.getTotalCacheSize(), lessThanOrEqualTo(budget));
+      expect(await cache.isTrackCached(tracks[0].id), isTrue);
+      expect(await cache.isTrackCached(tracks[7].id), isTrue);
+      expect(await cache.getOfflinePinnedCount(), 1);
+    },
+  );
+
   test(
     'YouTube download retries incomplete audio and pins only a complete file',
     () async {
