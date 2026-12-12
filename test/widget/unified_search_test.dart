@@ -144,12 +144,12 @@ void main() {
       expect(find.text('Blue Sky'), findsWidgets);
 
       Future<void> scope(String label) async {
-        await tester.tap(
-          find.descendant(
-            of: find.byType(CupertinoSliverNavigationBar),
-            matching: find.text(label),
-          ),
+        final button = find.descendant(
+          of: find.byType(CupertinoSliverNavigationBar),
+          matching: find.text(label),
         );
+        await tester.ensureVisible(button);
+        await tester.tap(button);
         await tester.pumpAndSettle();
       }
 
