@@ -33,8 +33,8 @@ void main() {
       addTearDown(tester.view.reset);
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
-      final user = StreamController<AuthUser?>();
-      addTearDown(user.close);
+      final user = StreamController<AuthUser?>.broadcast();
+      addTearDown(() => user.close().ignore());
       final catalog = _Catalog();
       final local = _DriveSearch();
       const query = 'blue';
