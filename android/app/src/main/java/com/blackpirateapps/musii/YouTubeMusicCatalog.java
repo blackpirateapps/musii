@@ -1,5 +1,7 @@
 package com.blackpirateapps.musii;
 
+import android.util.Base64;
+
 import com.grack.nanojson.JsonArray;
 import com.grack.nanojson.JsonObject;
 import com.grack.nanojson.JsonParser;
@@ -22,6 +24,7 @@ import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQu
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -39,6 +42,9 @@ final class YouTubeMusicCatalog {
     private static final Pattern BROWSE_ID = Pattern.compile("(?:UC|VL|MPRE)[A-Za-z0-9_-]{2,180}");
     private static final Pattern MIX_ID = Pattern.compile("RD[A-Za-z0-9_-]{0,178}");
     private static final String SONG_SEARCH_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+    private static final Pattern MOOD_PARAMS = Pattern.compile("[A-Za-z0-9_+/%=-]{1,512}");
+    private static final Pattern CHART_COUNTRY =
+        Pattern.compile("explore_charts_country_menu_[0-9]+([A-Z]{2}) ");
 
     Map<String, Object> searchSongs(String query, String nextPage)
             throws IOException, ExtractionException {
@@ -134,10 +140,79 @@ final class YouTubeMusicCatalog {
         };
         if (region == null || !region.matches("[A-Z]{2}")) region = country();
         JsonObject response = request("browse", "browseId", id, nextPage, null, null,
-            region, "charts".equals(feed) && nextPage == null);
+            region, "charts".equals(feed) && nextPage == null ? region : null);
         // Only use the feed-level continuation here. Shelf-specific tokens travel
         // with their shelf and must not be offered for unrelated categories.
-        return page(readShelves(response), homeContinuation(response, nextPage != null));
+        List<Map<String, Object>> shelves = readShelves(response);
+        shelves.removeIf(shelf -> ((List<?>) shelf.get("tracks")).isEmpty()
+            && ((List<?>) shelf.get("collections")).isEmpty());
+        return page(shelves, homeContinuation(response, nextPage != null));
+    }
+
+    Map<String, Object> getExplore(String feed, String region, String params,
+                                  YouTubeMusicSession session)
+            throws IOException, ExtractionException {
+        String id = switch (feed) {
+            case "overview" -> "FEmusic_explore";
+            case "releases" -> "FEmusic_new_releases";
+            case "charts" -> "FEmusic_charts";
+            case "moods" -> "FEmusic_moods_and_genres";
+            case "mood" -> "FEmusic_moods_and_genres_category";
+            default -> throw new IllegalArgumentException("Invalid Explore feed");
+        };
+        if (params != null && (!"mood".equals(feed) || !MOOD_PARAMS.matcher(params).matches())
+                || params == null && "mood".equals(feed)) {
+            throw new IllegalArgumentException("Invalid mood category");
+        }
+        if (region == null || !region.matches("[A-Z]{2}")) region = country();
+        boolean charts = "charts".equals(feed);
+        JsonObject response = request("browse", "browseId", id, null, params, session,
+            charts ? country() : region, charts ? region : null);
+        Map<String, Object> result = page(readShelves(response), "");
+        if (charts) {
+            JsonObject menu = chartCountryMenu(response.getObject("contents"));
+            List<Map<String, String>> regions = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            for (Object option : menu.getArray("options")) {
+                if (!(option instanceof JsonObject object)) continue;
+                JsonObject item = object.getObject("musicMultiSelectMenuItemRenderer");
+                String name = text(item.getObject("title"));
+                String key = item.getString("formItemEntityKey", "");
+                if (name.isEmpty() || key.isEmpty()) continue;
+                try {
+                    // The provider encodes each country in its form item key, including
+                    // the selected item, which has no selection command of its own.
+                    String decoded = new String(Base64.decode(
+                        URLDecoder.decode(key, "UTF-8"), Base64.URL_SAFE), StandardCharsets.UTF_8);
+                    var code = CHART_COUNTRY.matcher(decoded);
+                    if (code.find() && seen.add(code.group(1))) {
+                        regions.add(Map.of("code", code.group(1), "name", name));
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Other form items need not contain a country key.
+                }
+            }
+            result.put("regions", regions);
+        }
+        return result;
+    }
+
+    private static JsonObject chartCountryMenu(Object node) {
+        if (node instanceof JsonObject object) {
+            JsonObject menu = object.getObject("musicSortFilterButtonRenderer")
+                .getObject("menu").getObject("musicMultiSelectMenuRenderer");
+            if (!menu.isEmpty()) return menu;
+            for (Object value : object.values()) {
+                menu = chartCountryMenu(value);
+                if (!menu.isEmpty()) return menu;
+            }
+        } else if (node instanceof JsonArray array) {
+            for (Object value : array) {
+                JsonObject menu = chartCountryMenu(value);
+                if (!menu.isEmpty()) return menu;
+            }
+        }
+        return new JsonObject();
     }
 
     private String homeContinuation(JsonObject response, boolean paginating) {
@@ -499,25 +574,25 @@ final class YouTubeMusicCatalog {
     private JsonObject request(String endpoint, String key, Object value, String continuation,
                                String params, YouTubeMusicSession session)
             throws IOException, ExtractionException {
-        return request(endpoint, key, value, continuation, params, session, country(), false);
+        return request(endpoint, key, value, continuation, params, session, country(), null);
     }
 
     private JsonObject request(String endpoint, String key, Object value, String continuation,
                                String params, YouTubeMusicSession session, String region,
-                               boolean regionalCharts) throws IOException, ExtractionException {
-        return request(endpoint, key, value, continuation, params, session, region, regionalCharts, null);
+                               String chartRegion) throws IOException, ExtractionException {
+        return request(endpoint, key, value, continuation, params, session, region, chartRegion, null);
     }
 
     Map<String, String> getPlaybackTracking(String videoId, String nonce, YouTubeMusicSession session)
             throws IOException, ExtractionException {
         JsonObject response = request("player", "videoId", videoId, null, null, session,
-            country(), false, nonce);
+            country(), null, nonce);
         return YouTubeMusicHistory.trackingUrls(response);
     }
 
     private JsonObject request(String endpoint, String key, Object value, String continuation,
                                String params, YouTubeMusicSession session, String region,
-                               boolean regionalCharts, String playbackNonce) throws IOException, ExtractionException {
+                               String chartRegion, String playbackNonce) throws IOException, ExtractionException {
         var body = JsonWriter.string()
             .object()
                 .object("context")
@@ -530,8 +605,8 @@ final class YouTubeMusicCatalog {
                     .end()
                 .end();
         if (key != null && (!"browse".equals(endpoint) || continuation == null)) body.value(key, value);
-        if (regionalCharts) {
-            body.object("formData").array("selectedValues").value(region).end().end();
+        if (chartRegion != null) {
+            body.object("formData").array("selectedValues").value(chartRegion).end().end();
         }
         if (playbackNonce != null) {
             body.value("cpn", playbackNonce)
@@ -665,8 +740,9 @@ final class YouTubeMusicCatalog {
                 continue;
             }
             JsonObject shelf = section.getObject("musicCarouselShelfRenderer");
-            JsonObject title = shelf.getObject("header")
-                .getObject("musicCarouselShelfBasicHeaderRenderer").getObject("title");
+            JsonObject header = shelf.getObject("header")
+                .getObject("musicCarouselShelfBasicHeaderRenderer");
+            JsonObject title = header.getObject("title");
             if (shelf.isEmpty()) {
                 shelf = section.getObject("musicShelfRenderer");
                 title = shelf.getObject("title");
@@ -674,7 +750,10 @@ final class YouTubeMusicCatalog {
             if (shelf.isEmpty()) shelf = section.getObject("musicPlaylistShelfRenderer");
             JsonArray items = shelf.getArray("contents");
             String next = nextToken(shelf);
-            addShelf(text(title), items, sections, next);
+            JsonArray runs = title.getArray("runs");
+            JsonObject endpoint = runs.isEmpty() ? new JsonObject() : runs.getObject(0)
+                .getObject("navigationEndpoint").getObject("browseEndpoint");
+            addShelf(text(title), items, sections, next, endpoint.getString("browseId", ""));
         }
     }
 
@@ -684,16 +763,34 @@ final class YouTubeMusicCatalog {
 
     private void addShelf(String title, JsonArray items, List<Map<String, Object>> sections,
                           String nextPage) {
+        addShelf(title, items, sections, nextPage, "");
+    }
+
+    private void addShelf(String title, JsonArray items, List<Map<String, Object>> sections,
+                          String nextPage, String browseId) {
         List<Map<String, Object>> tracks = new ArrayList<>();
         List<Map<String, Object>> collections = new ArrayList<>();
+        List<Map<String, String>> moods = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (Object value : items) {
             if (!(value instanceof JsonObject item)) continue;
+            JsonObject button = item.getObject("musicNavigationButtonRenderer");
+            if (!button.isEmpty()) {
+                JsonObject endpoint = button.getObject("clickCommand").getObject("browseEndpoint");
+                String params = endpoint.getString("params", "");
+                String name = text(button.getObject("buttonText"));
+                if ("FEmusic_moods_and_genres_category".equals(endpoint.getString("browseId", ""))
+                        && MOOD_PARAMS.matcher(params).matches() && !name.isEmpty()
+                        && seen.add(params)) {
+                    moods.add(Map.of("title", name, "params", params));
+                }
+                continue;
+            }
             Map<String, Object> track = shelfSong(item);
+            String rank = text(item.getObject("musicResponsiveListItemRenderer")
+                .getObject("customIndexColumn").getObject("musicCustomIndexColumnRenderer")
+                .getObject("text"));
             if (track != null && seen.add((String) track.get("videoId"))) {
-                String rank = text(item.getObject("musicResponsiveListItemRenderer")
-                    .getObject("customIndexColumn").getObject("musicCustomIndexColumnRenderer")
-                    .getObject("text"));
                 if (rank.matches("[1-9][0-9]{0,5}")) {
                     track.put("rank", Integer.parseInt(rank));
                 }
@@ -701,14 +798,19 @@ final class YouTubeMusicCatalog {
             }
             Map<String, Object> collection = shelfCollection(item);
             if (collection != null && seen.add((String) collection.get("browseId"))) {
+                if (rank.matches("[1-9][0-9]{0,5}")) {
+                    collection.put("rank", Integer.parseInt(rank));
+                }
                 collections.add(collection);
             }
         }
-        if (tracks.isEmpty() && collections.isEmpty()) return;
+        if (tracks.isEmpty() && collections.isEmpty() && moods.isEmpty()) return;
         Map<String, Object> result = new HashMap<>();
         result.put("title", title);
         result.put("tracks", tracks);
         result.put("collections", collections);
+        if (!moods.isEmpty()) result.put("moods", moods);
+        if (!browseId.isEmpty()) result.put("browseId", browseId);
         if (!nextPage.isEmpty()) result.put("nextPage", nextPage);
         sections.add(result);
     }
@@ -818,7 +920,9 @@ final class YouTubeMusicCatalog {
             }
         }
         if (id.isEmpty() && row.getObject("navigationEndpoint").getObject("browseEndpoint").isEmpty()) {
-            JsonObject watch = row.getObject("overlay").getObject("musicItemThumbnailOverlayRenderer")
+            JsonObject overlay = row.getObject("overlay");
+            if (overlay.isEmpty()) overlay = row.getObject("thumbnailOverlay");
+            JsonObject watch = overlay.getObject("musicItemThumbnailOverlayRenderer")
                 .getObject("content").getObject("musicPlayButtonRenderer")
                 .getObject("playNavigationEndpoint").getObject("watchEndpoint");
             id = watch.getString("videoId", "");

@@ -10,6 +10,7 @@ import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../../youtube_music/presentation/youtube_music_link_page.dart';
 import '../../../youtube_music/presentation/youtube_music_search_provider.dart';
 import '../../data/repositories/search_repository_impl.dart';
+import '../widgets/search_explore.dart';
 import '../widgets/search_filters_sheet.dart';
 import '../widgets/search_sections.dart';
 
@@ -223,7 +224,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           if (searchReady)
             _Results(query: query, filters: _filtersSelected, scope: _scope)
           else if (_input.isNotEmpty)
-            const _Progress(),
+            const _Progress()
+          else
+            const SearchExplore(),
           const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.md)),
         ],
       ),

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../../core/error/failures.dart';
 import '../domain/youtube_audio_stream.dart';
 import '../domain/youtube_music_collection.dart';
+import '../domain/youtube_music_explore.dart';
 
 export '../domain/youtube_audio_stream.dart';
 
@@ -167,11 +168,60 @@ class YouTubeMusicClient {
     );
   }
 
-  Map<String, int> _chartRanks(Object? tracks) {
+  Future<YouTubeExplorePage<YouTubeTrackInfo>> getExplore(
+    YouTubeExploreFeed feed,
+    String region, {
+    String? params,
+    String? cookie,
+  }) async {
+    final response = await _request('getExplore', {
+      'feed': feed.name,
+      'region': region,
+      'params': ?params,
+      'cookie': ?cookie,
+    });
+    final sections = response['sections'];
+    final regions = response['regions'];
+    return (
+      sections: [
+        if (sections is List)
+          for (final section in sections.whereType<Map>())
+            (
+              title: _nonEmptyText(section['title']) ?? '',
+              browseId: _nonEmptyText(section['browseId']),
+              tracks: _tracks(section['tracks']),
+              collections: _collections(section['collections']),
+              moods: _moodLinks(section['moods']),
+              ranks: {
+                ..._chartRanks(section['tracks']),
+                ..._chartRanks(section['collections'], idKey: 'browseId'),
+              },
+            ),
+      ],
+      regions: [
+        if (regions is List)
+          for (final region in regions.whereType<Map>())
+            if (region['code'] case final String code
+                when RegExp(r'^[A-Z]{2}$').hasMatch(code))
+              if (_nonEmptyText(region['name']) case final String name)
+                (code: code, name: name),
+      ],
+    );
+  }
+
+  List<YouTubeMood> _moodLinks(Object? items) => [
+    if (items is List)
+      for (final item in items.whereType<Map>())
+        if (_nonEmptyText(item['title']) case final String title)
+          if (_nonEmptyText(item['params']) case final String params)
+            (title: title, params: params),
+  ];
+
+  Map<String, int> _chartRanks(Object? tracks, {String idKey = 'videoId'}) {
     final ranks = <String, int>{};
     if (tracks is List) {
       for (final track in tracks.whereType<Map>()) {
-        if (track['videoId'] case final String id) {
+        if (track[idKey] case final String id) {
           if (track['rank'] case final int rank when rank > 0) {
             ranks.putIfAbsent(id, () => rank);
           }

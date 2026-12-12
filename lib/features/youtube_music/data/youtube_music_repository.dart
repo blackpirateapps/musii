@@ -7,6 +7,7 @@ import '../../library/domain/entities/music_entities.dart';
 import '../../metadata/domain/services/metadata_normalization_service.dart';
 import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
+import '../domain/youtube_music_explore.dart';
 import '../domain/youtube_music_link.dart';
 import 'youtube_music_account_repository.dart';
 import 'youtube_music_album_lookup.dart';
@@ -41,6 +42,34 @@ class YouTubeMusicRepository {
   final AppDatabase _database;
   final YouTubeMusicClient _client;
   final YouTubeMusicAccountRepository _accounts;
+
+  Future<YouTubeExplorePage<Track>> browseExplore(
+    YouTubeExploreFeed feed,
+    String region, {
+    String? params,
+    YouTubeMusicAccount? account,
+  }) async {
+    final page = await _client.getExplore(
+      feed,
+      region,
+      params: params,
+      cookie: account == null ? null : _accounts.cookieFor(account),
+    );
+    return (
+      regions: page.regions,
+      sections: [
+        for (final section in page.sections)
+          (
+            title: section.title,
+            browseId: section.browseId,
+            tracks: [for (final track in section.tracks) _toTrack(track, null)],
+            collections: section.collections,
+            moods: section.moods,
+            ranks: section.ranks,
+          ),
+      ],
+    );
+  }
 
   Future<YouTubeMusicDiscoveryPage> browseHome(
     YouTubeDiscoveryFeed feed,

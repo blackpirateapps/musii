@@ -35,12 +35,14 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
     this.showPlayButton = false,
     this.visibleIndices,
     this.compact = false,
+    this.ranks = const {},
   }) : horizontal = false;
 
   const YouTubeMusicTrackSliver.shelf({super.key, required this.tracks})
     : showPlayButton = false,
       visibleIndices = null,
       compact = false,
+      ranks = const {},
       horizontal = true;
 
   final List<Track> tracks;
@@ -48,6 +50,7 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
   final bool horizontal;
   final List<int>? visibleIndices;
   final bool compact;
+  final Map<String, int> ranks;
 
   @override
   ConsumerState<YouTubeMusicTrackSliver> createState() =>
@@ -160,7 +163,8 @@ class _YouTubeMusicTrackSliverState
             final index = widget.visibleIndices?[rowIndex] ?? rowIndex;
             final track = widget.tracks[index];
             final isPlaying = track.id == currentId;
-            return SongRow(
+            final rank = widget.ranks[track.youtubeVideoId];
+            final row = SongRow(
               track:
                   isPlaying && track.albumName == null && currentAlbum != null
                   ? track.copyWith(albumName: currentAlbum)
@@ -169,13 +173,50 @@ class _YouTubeMusicTrackSliverState
               compact: widget.compact,
               artworkSize: widget.compact ? 46 : 52,
               padding: widget.compact
-                  ? const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.xxs,
+                  ? EdgeInsetsDirectional.fromSTEB(
+                      rank == null ? AppSpacing.md : AppSpacing.xxs,
+                      AppSpacing.xxs,
+                      AppSpacing.md,
+                      AppSpacing.xxs,
                     )
                   : null,
               onTap: () => _play(index),
               onMore: () => _options(track),
+            );
+            if (rank == null) return row;
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: CupertinoColors.separator.resolveFrom(context),
+                    width: 0.5,
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: AppSpacing.md,
+                    ),
+                    child: Semantics(
+                      label: 'Rank $rank',
+                      excludeSemantics: true,
+                      child: Text(
+                        '$rank',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: CupertinoColors.secondaryLabel.resolveFrom(
+                            context,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(child: row),
+                ],
+              ),
             );
           },
         ),
