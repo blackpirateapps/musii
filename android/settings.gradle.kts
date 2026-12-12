@@ -10,6 +10,15 @@ pluginManagement {
 
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
+    resolutionStrategy {
+        eachPlugin {
+            val version = requested.version
+            if (requested.id.id == "org.jetbrains.kotlin.android" && version != null) {
+                useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:$version")
+            }
+        }
+    }
+
     repositories {
         google()
         mavenCentral()
