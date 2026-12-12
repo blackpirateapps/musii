@@ -321,6 +321,16 @@ class YouTubeMusicClient {
   Future<YouTubeBrowsePage> getMixes(String cookie, {String? nextPage}) =>
       _getBrowsePage('getMixes', {'cookie': cookie, 'nextPage': ?nextPage});
 
+  Future<YouTubeBrowsePage> getCommunityPlaylists(
+    String cookie,
+    String region, {
+    String? nextPage,
+  }) => _getBrowsePage('getCommunityPlaylists', {
+    'cookie': cookie,
+    'region': region,
+    'nextPage': ?nextPage,
+  });
+
   Future<YouTubeBrowsePage> _getBrowsePage(
     String method,
     Map<String, String> arguments,

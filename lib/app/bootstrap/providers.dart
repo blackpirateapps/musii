@@ -421,6 +421,25 @@ final youtubeMusicMixesProvider = FutureProvider.autoDispose
       }
     }, retry: (_, _) => null);
 
+final youtubeMusicCommunityPlaylistsProvider = FutureProvider.autoDispose
+    .family<YouTubeMusicBrowsePage, (YouTubeMusicAccount, String)>((
+      ref,
+      request,
+    ) async {
+      final (account, region) = request;
+      try {
+        return await ref
+            .watch(youtubeMusicRepositoryProvider)
+            .browseCommunityPlaylists(account, region);
+      } on AuthenticationFailure {
+        await Future<void>.value();
+        if (ref.mounted) {
+          ref.read(youtubeMusicExpiredAccountProvider.notifier).expire(account);
+        }
+        rethrow;
+      }
+    }, retry: (_, _) => null);
+
 final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
   final cache = ref.watch(cacheRepositoryProvider);
   final recents = ref.watch(recentlyPlayedRepositoryProvider);

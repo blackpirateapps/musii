@@ -98,6 +98,9 @@ void main() {
   setUp(() {
     catalog = _Catalog();
     playback = _Playback();
+    when(() => catalog.browseCommunityPlaylists(any(), any())).thenAnswer(
+      (_) async => (sections: <YouTubeMusicSection>[], nextPage: null),
+    );
     for (final feed in [
       YouTubeDiscoveryFeed.charts,
       YouTubeDiscoveryFeed.home,

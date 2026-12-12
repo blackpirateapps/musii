@@ -41,7 +41,9 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
         val isHistory = call.method == "getPlaybackTracking" || call.method == "reportPlayback"
         val needsVideo = isPlayback || call.method in setOf("getLyrics", "getTrackCollections", "getPlaybackTracking")
-        val needsAccount = isHistory || call.method in setOf("getLibrary", "getMixes", "getAccountProfile", "setCollectionInLibrary")
+        val needsAccount = isHistory || call.method in setOf(
+            "getLibrary", "getMixes", "getCommunityPlaylists", "getAccountProfile", "setCollectionInLibrary",
+        )
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
                 "getHome", "getExplore", "searchSongs", "searchCollections", "getCollection", "getAlbumNames",
@@ -114,6 +116,11 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                         session!!,
                     )
                     "getMixes" -> catalog.getMixes(call.argument<String>("nextPage"), session!!)
+                    "getCommunityPlaylists" -> catalog.getCommunityPlaylists(
+                        call.argument<String>("region"),
+                        call.argument<String>("nextPage"),
+                        session!!,
+                    )
                     "getAccountProfile" -> catalog.getAccountProfile(session!!)
                     "getCollection" -> catalog.getCollection(
                         call.argument<String>("browseId").orEmpty(),

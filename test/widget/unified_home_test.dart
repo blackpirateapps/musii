@@ -138,6 +138,8 @@ void main() {
   setUp(() {
     catalog = _Catalog();
     playback = _Playback();
+    when(() => catalog.browseCommunityPlaylists(any(), any()))
+        .thenAnswer((_) async => _mixPage([]));
     for (final feed in YouTubeDiscoveryFeed.values) {
       when(() => catalog.browseHome(feed, any())).thenAnswer(
         (_) async => (
@@ -413,6 +415,59 @@ void main() {
     expect(find.text('Mix Six'), findsOneWidget);
     expect(find.text('Load More'), findsNothing);
     verify(() => catalog.browseMixes(account)).called(1);
+  });
+
+  testWidgets('community playlists use only the active account', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 1400);
+    addTearDown(tester.view.reset);
+    const first = YouTubeMusicAccount('First listener');
+    const second = YouTubeMusicAccount('Second listener');
+    final continuation = Completer<YouTubeMusicBrowsePage>();
+    when(() => catalog.browseMixes(any()))
+        .thenAnswer((_) async => _mixPage([]));
+    when(() => catalog.browseCommunityPlaylists(first, any())).thenAnswer(
+      (_) async => _mixPage(['First Community Mix'], nextPage: 'more'),
+    );
+    when(() => catalog.browseCommunityPlaylists(first, any(), nextPage: 'more'))
+        .thenAnswer((_) => continuation.future);
+    when(() => catalog.browseCommunityPlaylists(second, any()))
+        .thenAnswer((_) async => _mixPage(['Second Community Mix']));
+    final container = await mount(tester);
+    final session =
+        container.read(youtubeMusicAccountProvider.notifier) as _Account;
+    const title = 'Trending Community Playlists';
+    expect(_section(title), findsNothing);
+    verifyNever(() => catalog.browseCommunityPlaylists(any(), any()));
+
+    session.setAccount(first);
+    await tester.pumpAndSettle();
+    expect(find.text('First Community Mix'), findsOneWidget);
+    await tester.ensureVisible(_seeAll(title));
+    await tester.tap(_seeAll(title));
+    await tester.pumpAndSettle();
+    expect(find.byType(HomePlaylistList), findsOneWidget);
+    await tester.tap(find.text('Load More'));
+    await tester.pump();
+
+    session.setAccount(second);
+    await tester.pumpAndSettle();
+    continuation.complete(_mixPage(['Late Community Mix']));
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube Music account changed'), findsOneWidget);
+    expect(find.text('First Community Mix'), findsNothing);
+    expect(find.text('Late Community Mix'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Second Community Mix'), findsOneWidget);
+
+    session.setAccount(null);
+    await tester.pumpAndSettle();
+    expect(_section(title), findsNothing);
+    expect(find.text('Second Community Mix'), findsNothing);
+    expect(_section('Songs to Explore'), findsOneWidget);
   });
 
   testWidgets(

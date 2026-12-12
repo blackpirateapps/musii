@@ -66,6 +66,12 @@ class _HomePageState extends ConsumerState<HomePage>
         ref
             .refresh(youtubeMusicMixesProvider(account).future)
             .then<void>((_) {}, onError: (Object _) {}),
+      if (account != null)
+        ref
+            .refresh(
+              youtubeMusicCommunityPlaylistsProvider((account, _region)).future,
+            )
+            .then<void>((_) {}, onError: (Object _) {}),
     ]);
   }
 
@@ -176,6 +182,7 @@ class _HomePageState extends ConsumerState<HomePage>
                               key: ValueKey(_region),
                               region: _region,
                             ),
+                            HomeYouTubeCommunityPlaylists(region: _region),
                             SliverToBoxAdapter(
                               child: HomeYouTubeAccount(
                                 showLibrary: source == HomeSource.youtube,

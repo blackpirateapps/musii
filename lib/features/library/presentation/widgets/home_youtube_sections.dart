@@ -10,6 +10,7 @@ import '../../../youtube_music/presentation/youtube_music_account_feed_page.dart
 import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
 import '../../../youtube_music/presentation/youtube_music_catalog_widgets.dart';
 import 'album_artwork.dart';
+import 'home_artwork_card.dart';
 import 'home_sections.dart';
 import 'home_surfaces.dart';
 
@@ -129,7 +130,7 @@ class HomeYouTubeMixes extends ConsumerWidget {
             title: 'Mixes for You',
             onSeeAll: () => Navigator.of(context).push(
               CupertinoPageRoute<void>(
-                builder: (_) => YouTubeHomePlaylistsPage(
+                builder: (_) => YouTubeHomePlaylistsPage.mixes(
                   account: account,
                   initial: collections,
                   nextPage: page?.nextPage,
@@ -222,6 +223,76 @@ class _CompactMix extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class HomeYouTubeCommunityPlaylists extends ConsumerWidget {
+  const HomeYouTubeCommunityPlaylists({super.key, required this.region});
+
+  final String region;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final account = ref.watch(activeYouTubeMusicAccountProvider);
+    if (account == null) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+
+    final provider = youtubeMusicCommunityPlaylistsProvider((account, region));
+    final state = ref.watch(provider);
+    final page = state.value;
+    final collections = youtubeMusicPlaylists(
+      page?.sections.expand((section) => section.collections) ?? const [],
+    );
+    return SliverMainAxisGroup(
+      slivers: [
+        if (collections.isNotEmpty) ...[
+          SliverToBoxAdapter(
+            child: HomeSectionHeader(
+              title: YouTubeHomePlaylistsPage.communityTitle,
+              onSeeAll: () => Navigator.of(context).push(
+                CupertinoPageRoute<void>(
+                  builder: (_) => YouTubeHomePlaylistsPage.community(
+                    account: account,
+                    region: region,
+                    initial: collections,
+                    nextPage: page?.nextPage,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: HomeArtworkShelf(
+              key: ValueKey((account, region)),
+              itemCount: collections.length.clamp(0, 3),
+              itemBuilder: (context, index, width) {
+                final playlist = collections[index];
+                return HomeArtworkCard(
+                  title: playlist.title,
+                  subtitle: playlist.subtitle,
+                  artworkUrl: playlist.artworkUrl,
+                  width: width,
+                  onTap: () => openYouTubeMusicCollection(
+                    context,
+                    playlist,
+                    account: account,
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+        if (state.hasError && !state.isLoading)
+          SliverToBoxAdapter(
+            child: HomeStatus(
+              message: 'Could not load community playlists',
+              action: 'Retry',
+              onPressed: () => ref.invalidate(provider),
+            ),
+          ),
+      ],
     );
   }
 }

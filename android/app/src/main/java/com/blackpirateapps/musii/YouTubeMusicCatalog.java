@@ -149,6 +149,55 @@ final class YouTubeMusicCatalog {
         return page(shelves, homeContinuation(response, nextPage != null));
     }
 
+    Map<String, Object> getCommunityPlaylists(String region, String nextPage,
+                                               YouTubeMusicSession session)
+            throws IOException, ExtractionException {
+        if (region == null || !region.matches("[A-Z]{2}")) region = country();
+        if (nextPage != null) {
+            // This token comes from the community shelf itself.
+            JsonObject response = request("browse", "browseId", "FEmusic_home",
+                nextPage, null, session, region, null);
+            List<Map<String, Object>> shelves = readShelves(response);
+            return page(shelves, continuation(response));
+        }
+
+        Set<String> visited = new HashSet<>();
+        String token = null;
+        // The position of the shelf in signed-in Home varies by account.
+        for (int index = 0; index < 4; index++) {
+            JsonObject response = request("browse", "browseId", "FEmusic_home",
+                token, null, session, region, null);
+            for (Map<String, Object> shelf : readShelves(response)) {
+                String title = shelf.get("title").toString().trim();
+                if (("Trending community playlists".equalsIgnoreCase(title)
+                        || "New trending community playlists".equalsIgnoreCase(title))
+                        && !((List<?>) shelf.get("collections")).isEmpty()) {
+                    return page(List.of(shelf), (String) shelf.getOrDefault("nextPage", ""));
+                }
+            }
+            token = communityHomeContinuation(response);
+            if (token.isEmpty() || !visited.add(token)) break;
+        }
+        return page(List.of(), "");
+    }
+
+    private String communityHomeContinuation(JsonObject response) {
+        String next = homeContinuation(response, false);
+        if (!next.isEmpty()) return next;
+        next = nextToken(response.getObject("continuationContents")
+            .getObject("sectionListContinuation"));
+        if (!next.isEmpty()) return next;
+        for (String type : List.of("onResponseReceivedActions", "onResponseReceivedCommands")) {
+            for (Object value : response.getArray(type)) {
+                if (!(value instanceof JsonObject action)) continue;
+                next = directContinuation(action.getObject("appendContinuationItemsAction")
+                    .getArray("continuationItems"));
+                if (!next.isEmpty()) return next;
+            }
+        }
+        return "";
+    }
+
     Map<String, Object> getExplore(String feed, String region, String params,
                                   YouTubeMusicSession session)
             throws IOException, ExtractionException {
@@ -593,13 +642,16 @@ final class YouTubeMusicCatalog {
     private JsonObject request(String endpoint, String key, Object value, String continuation,
                                String params, YouTubeMusicSession session, String region,
                                String chartRegion, String playbackNonce) throws IOException, ExtractionException {
+        // Keep the signed-in Home shelf label stable across device languages.
+        String language = session != null && "FEmusic_home".equals(value)
+            ? "en" : Locale.getDefault().getLanguage();
         var body = JsonWriter.string()
             .object()
                 .object("context")
                     .object("client")
                         .value("clientName", "WEB_REMIX")
                         .value("clientVersion", YoutubeParsingHelper.getYoutubeMusicClientVersion())
-                        .value("hl", Locale.getDefault().getLanguage())
+                        .value("hl", language)
                         .value("gl", region)
                         .value("platform", "DESKTOP")
                     .end()
@@ -675,7 +727,8 @@ final class YouTubeMusicCatalog {
         JsonObject continuation = response.getObject("continuationContents");
         collectShelves(continuation.getObject("sectionListContinuation")
             .getArray("contents"), sections);
-        for (String type : new String[] {"musicPlaylistShelfContinuation", "musicShelfContinuation"}) {
+        for (String type : new String[] {"musicPlaylistShelfContinuation", "musicShelfContinuation",
+                "musicCarouselShelfContinuation"}) {
             addShelf("", continuation.getObject(type).getArray("contents"), sections);
         }
         JsonObject grid = continuation.getObject("gridContinuation");

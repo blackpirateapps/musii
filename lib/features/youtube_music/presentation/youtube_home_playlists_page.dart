@@ -11,14 +11,25 @@ import 'youtube_music_account_tile.dart';
 import 'youtube_music_catalog_widgets.dart';
 
 class YouTubeHomePlaylistsPage extends ConsumerStatefulWidget {
-  const YouTubeHomePlaylistsPage({
+  const YouTubeHomePlaylistsPage.mixes({
     super.key,
     required this.account,
     required this.initial,
     required this.nextPage,
+  }) : region = null;
+
+  const YouTubeHomePlaylistsPage.community({
+    super.key,
+    required this.account,
+    required String this.region,
+    required this.initial,
+    required this.nextPage,
   });
 
+  static const communityTitle = 'Trending Community Playlists';
+
   final YouTubeMusicAccount account;
+  final String? region;
   final List<YouTubeMusicCollection> initial;
   final String? nextPage;
 
@@ -43,9 +54,15 @@ class _YouTubeHomePlaylistsPageState
       _error = null;
     });
     try {
-      final page = await ref
-          .read(youtubeMusicRepositoryProvider)
-          .browseMixes(widget.account, nextPage: token);
+      final repository = ref.read(youtubeMusicRepositoryProvider);
+      final region = widget.region;
+      final page = region == null
+          ? await repository.browseMixes(widget.account, nextPage: token)
+          : await repository.browseCommunityPlaylists(
+              widget.account,
+              region,
+              nextPage: token,
+            );
       if (!mounted) return;
       setState(() {
         final items = youtubeMusicPlaylists(
@@ -72,11 +89,16 @@ class _YouTubeHomePlaylistsPageState
     }
   }
 
+  void _open(BuildContext context, YouTubeMusicCollection playlist) {
+    openYouTubeMusicCollection(context, playlist, account: widget.account);
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = ref.watch(activeYouTubeMusicAccountProvider);
+    final mixes = widget.region == null;
     return HomeCollectionPage(
-      title: 'Mixes for You',
+      title: mixes ? 'Mixes for You' : YouTubeHomePlaylistsPage.communityTitle,
       slivers: [
         if (!identical(account, widget.account))
           SliverToBoxAdapter(
@@ -89,16 +111,20 @@ class _YouTubeHomePlaylistsPageState
                   ),
           )
         else ...[
-          HomeCollectionGrid(
-            collections: _items.values.toList(),
-            onOpen: (context, item) =>
-                openYouTubeMusicCollection(context, item, account: account),
-          ),
+          if (mixes)
+            HomeCollectionGrid(
+              collections: _items.values.toList(),
+              onOpen: _open,
+            )
+          else
+            HomePlaylistList(playlists: _items.values.toList(), onOpen: _open),
           if (_error case final error?)
             SliverToBoxAdapter(
               child: EmptyState(
                 icon: CupertinoIcons.exclamationmark_circle,
-                title: 'Could not load more mixes',
+                title: mixes
+                    ? 'Could not load more mixes'
+                    : 'Could not load more community playlists',
                 subtitle: youtubeMusicErrorMessage(error),
                 actionLabel: 'Retry',
                 onAction: _loadMore,
@@ -117,10 +143,12 @@ class _YouTubeHomePlaylistsPageState
               ),
             )
           else if (_items.isEmpty)
-            const SliverToBoxAdapter(
+            SliverToBoxAdapter(
               child: EmptyState(
                 icon: CupertinoIcons.music_note_2,
-                title: 'No mixes available',
+                title: mixes
+                    ? 'No mixes available'
+                    : 'No community playlists available',
               ),
             ),
         ],

@@ -246,6 +246,29 @@ class YouTubeMusicRepository {
     await _client.getMixes(_accounts.cookieFor(account), nextPage: nextPage),
   );
 
+  Future<YouTubeMusicBrowsePage> browseCommunityPlaylists(
+    YouTubeMusicAccount account,
+    String region, {
+    String? nextPage,
+  }) async {
+    final page = await _client.getCommunityPlaylists(
+      _accounts.cookieFor(account),
+      region,
+      nextPage: nextPage,
+    );
+    return (
+      sections: [
+        for (final section in page.sections)
+          (
+            title: section.title,
+            tracks: [],
+            collections: youtubeMusicPlaylists(section.collections),
+          ),
+      ],
+      nextPage: page.nextPage,
+    );
+  }
+
   Future<YouTubeMusicBrowsePage> _toPage(
     YouTubeBrowsePage page, {
     String? albumTitle,

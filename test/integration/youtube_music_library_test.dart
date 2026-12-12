@@ -9,6 +9,7 @@ import 'package:musii/core/storage/secure_credential_store.dart';
 import 'package:musii/features/library/presentation/providers/library_feed_provider.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
+import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
 
 void main() {
@@ -39,6 +40,73 @@ void main() {
     artworkUrl: null,
   );
   const playlistId = 'OLAK5uy_album';
+
+  test(
+    'community browse uses the restored session and shelf continuation',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      const client = YouTubeMusicClient(channel);
+      final accounts = YouTubeMusicAccountRepository(
+        InMemoryCredentialStore({
+          'youtube_music_session':
+              '{"name":"Listener","cookie":"SAPISID=fixture"}',
+        }),
+        client,
+      );
+      final repository = YouTubeMusicRepository(database, client, accounts);
+      final account = (await accounts.restore())!;
+      final arguments = <Map>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'getCommunityPlaylists');
+        arguments.add(call.arguments as Map);
+        return {
+          'sections': [
+            {
+              'title': 'Trending community playlists',
+              'collections': [
+                {
+                  'kind': 'playlists',
+                  'title': 'Playlist',
+                  'browseId': 'VLplaylist',
+                },
+                {
+                  'kind': 'albums',
+                  'title': 'An album',
+                  'browseId': 'MPRE_album',
+                },
+              ],
+            },
+          ],
+          if (arguments.length == 1) 'nextPage': 'shelf-token',
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final page = await repository.browseCommunityPlaylists(account, 'IN');
+      expect(page.sections.single.collections, [playlist]);
+      expect(page.nextPage, 'shelf-token');
+      await repository.browseCommunityPlaylists(
+        account,
+        'IN',
+        nextPage: page.nextPage,
+      );
+      expect(arguments, [
+        {'cookie': 'SAPISID=fixture', 'region': 'IN'},
+        {
+          'cookie': 'SAPISID=fixture',
+          'region': 'IN',
+          'nextPage': 'shelf-token',
+        },
+      ]);
+      await accounts.signOut();
+      await expectLater(
+        repository.browseCommunityPlaylists(account, 'IN'),
+        throwsA(isA<AuthenticationFailure>()),
+      );
+      expect(arguments, hasLength(2));
+    },
+  );
 
   test(
     'saves locally and mirrors each type only when account sync is enabled',
