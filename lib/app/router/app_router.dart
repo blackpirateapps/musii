@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -206,6 +207,8 @@ class RootNavigationShell extends ConsumerStatefulWidget {
 }
 
 class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
+  bool _confirmingExit = false;
+
   @override
   void initState() {
     super.initState();
@@ -218,6 +221,39 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
     });
   }
 
+  Future<void> _handleBack() async {
+    if (widget.navigationShell.currentIndex != 0) {
+      widget.navigationShell.goBranch(0, initialLocation: true);
+      return;
+    }
+    if (_confirmingExit) return;
+    _confirmingExit = true;
+    try {
+      final exit = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('Exit Musii?'),
+          content: const Text('Are you sure you want to exit the app?'),
+          actions: [
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Exit'),
+            ),
+          ],
+        ),
+      );
+      if (exit == true && mounted) await SystemNavigator.pop();
+    } finally {
+      _confirmingExit = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasActiveTrack = ref.watch(
@@ -225,82 +261,88 @@ class _RootNavigationShellState extends ConsumerState<RootNavigationShell> {
     );
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
-    return CupertinoPageScaffold(
-      child: CustomMultiChildLayout(
-        delegate: _DockLayout(
-          reserveDock: switch (widget.navigationShell.currentIndex) {
-            1 || 2 => true,
-            _ => false,
-          },
-        ),
-        children: [
-          LayoutId(id: _ShellSlot.content, child: widget.navigationShell),
-          LayoutId(
-            id: _ShellSlot.dock,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const _JamCatalogNotice(),
-                if (hasActiveTrack) const MiniPlayer(),
-                CupertinoTabBar(
-                  height: AppLayout.tabBarHeight,
-                  currentIndex: widget.navigationShell.currentIndex,
-                  activeColor: CupertinoColors.systemPink,
-                  inactiveColor: CupertinoColors.systemGrey,
-                  iconSize: 24.0,
-                  backgroundColor: isDark
-                      ? const Color(0xE5121318)
-                      : const Color(0xE5F8F8F8),
-                  border: Border(
-                    top: BorderSide(
-                      color: isDark
-                          ? const Color(0x1FFFFFFF)
-                          : const Color(0x1F000000),
-                      width: 0.5,
-                    ),
-                  ),
-                  onTap: (index) {
-                    widget.navigationShell.goBranch(
-                      index,
-                      initialLocation:
-                          index == widget.navigationShell.currentIndex,
-                    );
-                  },
-                  items: const [
-                    BottomNavigationBarItem(
-                      icon: Padding(
-                        padding: EdgeInsets.only(bottom: 2.0),
-                        child: Icon(CupertinoIcons.house_fill),
-                      ),
-                      label: 'Home',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: Padding(
-                        padding: EdgeInsets.only(bottom: 2.0),
-                        child: Icon(CupertinoIcons.music_albums_fill),
-                      ),
-                      label: 'Library',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: Padding(
-                        padding: EdgeInsets.only(bottom: 2.0),
-                        child: Icon(CupertinoIcons.search),
-                      ),
-                      label: 'Search',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: Padding(
-                        padding: EdgeInsets.only(bottom: 2.0),
-                        child: Icon(CupertinoIcons.gear_solid),
-                      ),
-                      label: 'Settings',
-                    ),
-                  ],
-                ),
-              ],
-            ),
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_handleBack());
+      },
+      child: CupertinoPageScaffold(
+        child: CustomMultiChildLayout(
+          delegate: _DockLayout(
+            reserveDock: switch (widget.navigationShell.currentIndex) {
+              1 || 2 => true,
+              _ => false,
+            },
           ),
-        ],
+          children: [
+            LayoutId(id: _ShellSlot.content, child: widget.navigationShell),
+            LayoutId(
+              id: _ShellSlot.dock,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _JamCatalogNotice(),
+                  if (hasActiveTrack) const MiniPlayer(),
+                  CupertinoTabBar(
+                    height: AppLayout.tabBarHeight,
+                    currentIndex: widget.navigationShell.currentIndex,
+                    activeColor: CupertinoColors.systemPink,
+                    inactiveColor: CupertinoColors.systemGrey,
+                    iconSize: 24.0,
+                    backgroundColor: isDark
+                        ? const Color(0xE5121318)
+                        : const Color(0xE5F8F8F8),
+                    border: Border(
+                      top: BorderSide(
+                        color: isDark
+                            ? const Color(0x1FFFFFFF)
+                            : const Color(0x1F000000),
+                        width: 0.5,
+                      ),
+                    ),
+                    onTap: (index) {
+                      widget.navigationShell.goBranch(
+                        index,
+                        initialLocation:
+                            index == widget.navigationShell.currentIndex,
+                      );
+                    },
+                    items: const [
+                      BottomNavigationBarItem(
+                        icon: Padding(
+                          padding: EdgeInsets.only(bottom: 2.0),
+                          child: Icon(CupertinoIcons.house_fill),
+                        ),
+                        label: 'Home',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Padding(
+                          padding: EdgeInsets.only(bottom: 2.0),
+                          child: Icon(CupertinoIcons.music_albums_fill),
+                        ),
+                        label: 'Library',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Padding(
+                          padding: EdgeInsets.only(bottom: 2.0),
+                          child: Icon(CupertinoIcons.search),
+                        ),
+                        label: 'Search',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Padding(
+                          padding: EdgeInsets.only(bottom: 2.0),
+                          child: Icon(CupertinoIcons.gear_solid),
+                        ),
+                        label: 'Settings',
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

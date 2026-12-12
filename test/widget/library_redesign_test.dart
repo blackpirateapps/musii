@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
@@ -255,6 +256,42 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('system Back returns to Home and asks before exiting', (
+    tester,
+  ) async {
+    var exits = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.pop') exits++;
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await mount(tester, location: '/library/songs');
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(appRouter.state.uri.path, '/library');
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(appRouter.state.uri.path, '/home');
+    expect(find.text('Exit Musii?'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Exit Musii?'), findsOneWidget);
+    await _tap(tester, find.text('Cancel'));
+    expect(exits, 0);
+    expect(find.text('Exit Musii?'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Exit'));
+    expect(exits, 1);
+  });
 
   testWidgets('Library Favorites shows local favorites across sources', (
     tester,
