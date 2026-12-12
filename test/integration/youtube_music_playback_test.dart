@@ -28,7 +28,11 @@ import 'package:musii/features/youtube_music/domain/youtube_music_link.dart';
 
 class _Player extends Mock implements AudioPlayer {}
 
-class _DriveCache extends Mock implements CacheRepository {}
+class _DriveCache extends Mock implements CacheRepository {
+  _DriveCache() {
+    when(() => getCachedAudioFile(any())).thenAnswer((_) async => null);
+  }
+}
 
 class _Recents extends Mock implements RecentlyPlayedRepository {}
 
@@ -490,6 +494,25 @@ void main() {
       expect(restored.currentSnapshot.currentTrack?.albumName, 'YouTube Album');
       expect(restored.currentSnapshot.isPlaying, isFalse);
       expect(restored.currentSnapshot.canSeek, isFalse);
+
+      when(() => cache.getCachedAudioFile(imported.id))
+          .thenAnswer((_) async => File('/downloaded-song.webm'));
+      clearInteractions(player);
+      await restored.play();
+      verify(
+        () => player.setFilePath(
+          '/downloaded-song.webm',
+          initialPosition: resumePosition,
+        ),
+      ).called(1);
+      verifyNever(
+        () => player.setUrl(
+          any(),
+          initialPosition: any(named: 'initialPosition'),
+        ),
+      );
+      when(() => cache.getCachedAudioFile(imported.id))
+          .thenAnswer((_) async => null);
 
       final transport = PlaybackRepositoryImpl(audioHandler: playback);
       final collection = [first, imported, last];

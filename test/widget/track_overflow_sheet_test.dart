@@ -1,3 +1,4 @@
+import 'package:drift/native.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/result/result.dart';
+import 'package:musii/core/database/app_database.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
 import 'package:musii/features/listenbrainz/data/listenbrainz_api.dart';
@@ -73,9 +75,12 @@ void main() {
   }) async {
     await tester.binding.setSurfaceSize(const Size(400, 840));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    final database = AppDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          appDatabaseProvider.overrideWithValue(database),
           youtubeMusicClientProvider.overrideWithValue(client),
           youtubeMusicRepositoryProvider.overrideWithValue(catalog),
           listenBrainzApiProvider.overrideWithValue(listenBrainz),

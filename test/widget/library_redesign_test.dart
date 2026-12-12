@@ -255,6 +255,26 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Downloads opens pinned YouTube songs while signed out', (
+    tester,
+  ) async {
+    final downloaded = _youtubeSong.copyWith(
+      isPinnedOffline: true,
+      isCached: true,
+    );
+    await mount(tester, account: null, driveTracks: [_driveSong, downloaded]);
+    await _tap(tester, find.text('Downloads'));
+    expect(_song('youtube:YTMfixture1'), findsOneWidget);
+    expect(_song('drive:drive_song'), findsNothing);
+
+    await _tap(tester, _song('youtube:YTMfixture1'));
+    verify(
+      () =>
+          playback.playCollection([downloaded], startIndex: 0, shuffle: false),
+    ).called(1);
+    verifyNever(() => catalog.browseLibrary(any(), any()));
+  });
+
   testWidgets(
     'artist page keeps the full queue, related releases and play routes',
     (tester) async {
@@ -556,7 +576,7 @@ void main() {
         tester,
         find.bySemanticsLabel('More actions for Same Song').last,
       );
-      expect(find.text('Download for Offline'), findsNothing);
+      expect(find.text('Download for Offline'), findsOneWidget);
       expect(find.text('Add to Playlist'), findsOneWidget);
       await _tap(tester, find.bySemanticsLabel('Close'));
       await tester.longPress(

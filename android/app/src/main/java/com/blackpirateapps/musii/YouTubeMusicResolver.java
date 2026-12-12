@@ -12,6 +12,7 @@ import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
 import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.AudioTrackType;
+import org.schabi.newpipe.extractor.stream.DeliveryMethod;
 import org.schabi.newpipe.extractor.stream.StreamExtractor;
 import org.schabi.newpipe.extractor.stream.StreamType;
 
@@ -53,9 +54,11 @@ final class YouTubeMusicResolver {
     Map<String, Object> resolveAudio(String videoId) throws IOException, ExtractionException {
         AudioStream stream = open(videoId).getAudioStreams().stream()
             .filter(AudioStream::isUrl)
+            .filter(audio -> audio.getDeliveryMethod() == DeliveryMethod.PROGRESSIVE_HTTP)
             .filter(audio -> audio.getContent().startsWith("https://"))
             .filter(audio -> audio.getFormat() == MediaFormat.M4A
-                || audio.getFormat() == MediaFormat.WEBMA)
+                || audio.getFormat() == MediaFormat.WEBMA
+                || audio.getFormat() == MediaFormat.WEBMA_OPUS)
             .max(Comparator
                 .comparingInt(YouTubeMusicResolver::audioTrackPriority)
                 .thenComparingInt(AudioStream::getAverageBitrate))

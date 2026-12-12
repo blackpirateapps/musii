@@ -90,6 +90,7 @@ final cacheRepositoryProvider = Provider<CacheRepository>((ref) {
     database: db,
     driveRepository: drive,
     fileSystem: fs,
+    youtubeMusic: ref.watch(youtubeMusicClientProvider),
   );
 });
 

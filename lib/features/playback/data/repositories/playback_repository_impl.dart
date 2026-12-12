@@ -720,9 +720,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       youtubeMusicHistory?.endSession();
     }
     final videoId = targetTrack.youtubeVideoId;
-    _cacheRepository.setCurrentlyPlayingTrackId(
-      targetTrack.driveFileId == null ? null : targetTrack.id,
-    );
+    _cacheRepository.setCurrentlyPlayingTrackId(targetTrack.id);
     final currentGen = ++_loadGeneration;
     bool obsolete() =>
         currentGen != _loadGeneration || stillCurrent?.call() == false;
@@ -787,7 +785,29 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (obsolete()) return;
 
       var loadedTrack = targetTrack;
-      if (videoId != null) {
+      final localAudio = videoId != null && !retryingStream
+          ? await _cacheRepository.getCachedAudioFile(targetTrack.id)
+          : null;
+      if (obsolete()) return;
+      if (localAudio != null) {
+        final row = await (_database.select(
+          _database.tracks,
+        )..where((row) => row.id.equals(targetTrack.id))).getSingleOrNull();
+        if (obsolete()) return;
+        await _player.setFilePath(localAudio.path, initialPosition: position);
+        if (row != null) {
+          loadedTrack = targetTrack.copyWith(
+            format: row.format,
+            bitrate: row.bitrate,
+            sampleRate: row.sampleRate,
+            channels: row.channels,
+            fileSize: row.fileSize,
+            localPath: row.localPath,
+            isCached: row.isCached,
+            isPinnedOffline: row.isPinnedOffline,
+          );
+        }
+      } else if (videoId != null) {
         final prepared = prefetched == null ? null : await prefetched;
         if (obsolete()) return;
         final stream = prepared ?? await _youtubeMusic.resolveAudio(videoId);
@@ -834,7 +854,9 @@ class MusiiAudioHandler extends BaseAudioHandler
         _broadcastPlaybackState();
         jam.playbackReady(reloaded: true);
       }
-      if (videoId != null && loadedTrack.albumName == null) {
+      if (videoId != null &&
+          localAudio == null &&
+          loadedTrack.albumName == null) {
         unawaited(_updateYouTubeAlbum(videoId, currentGen));
       }
       unawaited(_precacheUpcomingWifiTracks());

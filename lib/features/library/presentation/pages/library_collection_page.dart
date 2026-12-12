@@ -27,17 +27,27 @@ enum LibraryAlbumView { collection, recent, saved }
 class LibraryCollectionPage extends ConsumerStatefulWidget {
   const LibraryCollectionPage.songs({super.key, required this.initialSource})
     : category = YouTubeMusicCategory.songs,
-      albumView = LibraryAlbumView.collection;
+      albumView = LibraryAlbumView.collection,
+      downloads = false;
+
+  const LibraryCollectionPage.downloads({
+    super.key,
+    required this.initialSource,
+  }) : category = YouTubeMusicCategory.songs,
+       albumView = LibraryAlbumView.collection,
+       downloads = true;
 
   const LibraryCollectionPage.albums({
     super.key,
     required this.initialSource,
     required this.albumView,
-  }) : category = YouTubeMusicCategory.albums;
+  }) : category = YouTubeMusicCategory.albums,
+       downloads = false;
 
   final HomeSource initialSource;
   final YouTubeMusicCategory category;
   final LibraryAlbumView albumView;
+  final bool downloads;
 
   @override
   ConsumerState<LibraryCollectionPage> createState() =>
@@ -95,15 +105,12 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
   ];
 
   List<Track> _sortedTracks(
-    List<Track> driveTracks,
+    Iterable<Track> localTracks,
     List<Track> remoteTracks,
     LibrarySort sort,
   ) {
     final unique = <String, Track>{};
-    for (final track in [
-      ...driveTracks.where(HomeSource.drive.includes),
-      ...remoteTracks,
-    ]) {
+    for (final track in [...localTracks, ...remoteTracks]) {
       unique.putIfAbsent(libraryTrackIdentity(track), () => track);
     }
     return sortLibraryCollection(
@@ -183,11 +190,12 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
     final remote = tracks.where(HomeSource.youtube.includes).toList();
     final request = ++_playRequest;
     try {
-      if (remote.isNotEmpty) {
+      if (!widget.downloads && remote.isNotEmpty) {
         await ref.read(youtubeMusicRepositoryProvider).saveTracks(remote);
       }
       if (!mounted || request != _playRequest) return;
-      if (remote.isNotEmpty &&
+      if (!widget.downloads &&
+          remote.isNotEmpty &&
           !identical(account, ref.read(activeYouTubeMusicAccountProvider))) {
         return;
       }
@@ -213,7 +221,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
   }) async {
     FocusScope.of(context).unfocus();
     try {
-      if (track.youtubeVideoId != null) {
+      if (!widget.downloads && track.youtubeVideoId != null) {
         await ref.read(youtubeMusicRepositoryProvider).saveTracks([track]);
         if (!mounted ||
             !identical(account, ref.read(activeYouTubeMusicAccountProvider))) {
@@ -251,8 +259,9 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
   @override
   Widget build(BuildContext context) {
     final includeDrive = _source != HomeSource.youtube;
-    final includeYouTube = _source != HomeSource.drive && !_recent;
-    final driveTracks = includeDrive && (_songs || _recent)
+    final includeYouTube =
+        _source != HomeSource.drive && !_recent && !widget.downloads;
+    final driveTracks = widget.downloads || includeDrive && (_songs || _recent)
         ? ref.watch(allTracksProvider(null))
         : null;
     final driveAlbums = includeDrive && !_songs
@@ -276,8 +285,19 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
     final sort = sortOptions.contains(_sort)
         ? _sort
         : LibrarySort.nameAscending;
+    final localTracks = driveTracks?.value ?? const <Track>[];
     final tracks = _songs
-        ? _sortedTracks(driveTracks?.value ?? [], page?.tracks ?? [], sort)
+        ? _sortedTracks(
+            localTracks.where(
+              (track) => widget.downloads
+                  ? _source.includes(track) &&
+                        track.isPinnedOffline &&
+                        track.isCached
+                  : HomeSource.drive.includes(track),
+            ),
+            page?.tracks ?? [],
+            sort,
+          )
         : const <Track>[];
     final albums = _songs
         ? const <LibraryAlbum>[]
@@ -308,7 +328,11 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
         albums.isEmpty &&
         !driveLoading &&
         !remoteLoading;
-    final title = _recent ? 'Recently Added' : widget.category.label;
+    final title = widget.downloads
+        ? 'Downloads'
+        : _recent
+        ? 'Recently Added'
+        : widget.category.label;
     final sortButton = LibrarySortButton(
       sort: sort,
       options: sortOptions,
@@ -468,13 +492,25 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
             ),
           ),
         if (driveLoading)
+          SliverToBoxAdapter(
+            child: LibraryLoading(
+              source: widget.downloads ? _source : HomeSource.drive,
+            ),
+          ),
+        if (widget.downloads &&
+            !hasQuery &&
+            tracks.isEmpty &&
+            !driveLoading &&
+            !driveError)
           const SliverToBoxAdapter(
-            child: LibraryLoading(source: HomeSource.drive),
+            child: HomeStatus(message: 'No offline downloads.'),
           ),
         if (driveError)
           SliverToBoxAdapter(
             child: HomeStatus(
-              message: 'Could not load Google Drive music.',
+              message: widget.downloads
+                  ? 'Could not load downloads.'
+                  : 'Could not load Google Drive music.',
               minimumActionSize: const Size.square(48),
               action: 'Retry',
               onPressed: () {
@@ -487,7 +523,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
               },
             ),
           ),
-        if (includeDrive)
+        if (includeDrive && !widget.downloads)
           SliverToBoxAdapter(
             child: DriveLibraryStatus(
               minimumActionSize: const Size.square(48),
