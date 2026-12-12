@@ -9,13 +9,19 @@ import '../../../library/presentation/widgets/empty_state.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../../youtube_music/presentation/youtube_music_link_page.dart';
 import '../../../youtube_music/presentation/youtube_music_search_provider.dart';
+import '../data/repositories/search_repository_impl.dart';
+import '../widgets/search_filters_sheet.dart';
 import '../widgets/search_sections.dart';
 
-const _filters = [
-  YouTubeMusicCategory.songs,
-  YouTubeMusicCategory.albums,
-  YouTubeMusicCategory.artists,
-];
+enum _SearchScope {
+  all('All'),
+  drive('Google Drive'),
+  youtube('YouTube Music'),
+  downloaded('Downloaded');
+
+  const _SearchScope(this.label);
+  final String label;
+}
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -28,6 +34,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   late final _searchController = TextEditingController(text: _input);
   final _scroll = ScrollController();
   late String _input = ref.read(searchQueryStateProvider);
+  var _scope = _SearchScope.all;
   var _filtersSelected = <YouTubeMusicCategory>{};
   Timer? _debounce;
 
@@ -64,45 +71,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Future<void> _openFilters() async {
     FocusScope.of(context).unfocus();
-    final selected = Set.of(_filtersSelected);
     final filters = await showCupertinoModalPopup<Set<YouTubeMusicCategory>>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => CupertinoActionSheet(
-          title: const Text('Filters'),
-          actions: [
-            for (final category in _filters)
-              CupertinoActionSheetAction(
-                onPressed: () => setSheetState(() {
-                  if (!selected.add(category)) selected.remove(category);
-                }),
-                child: Semantics(
-                  selected: selected.contains(category),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(category.label),
-                      if (selected.contains(category)) ...[
-                        const SizedBox(width: AppSpacing.xs),
-                        const Icon(CupertinoIcons.check_mark, size: 18),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            if (selected.isNotEmpty)
-              CupertinoActionSheetAction(
-                onPressed: () => setSheetState(selected.clear),
-                child: const Text('Clear Filters'),
-              ),
-          ],
-          cancelButton: CupertinoActionSheetAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.pop(context, selected),
-            child: const Text('Done'),
-          ),
-        ),
-      ),
+      builder: (_) => SearchFiltersSheet(initial: _filtersSelected),
     );
     if (!mounted || filters == null) return;
     setState(() => _filtersSelected = filters);
@@ -122,6 +93,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final searchReady = _input.isNotEmpty && _input == query;
     final filterCount = _filtersSelected.length;
     final theme = CupertinoTheme.of(context);
+    final showFilters = _scope != _SearchScope.downloaded;
+    final scopeHeight = MediaQuery.textScalerOf(context).scale(14) + 30;
 
     return CupertinoPageScaffold(
       child: CustomScrollView(
@@ -145,7 +118,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
             bottomMode: NavigationBarBottomMode.always,
             bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(60),
+              preferredSize: Size.fromHeight(60 + scopeHeight),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpacing.md,
@@ -153,52 +126,90 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   AppSpacing.md,
                   AppSpacing.xs,
                 ),
-                child: Row(
+                child: Column(
                   children: [
-                    Expanded(
-                      child: CupertinoSearchTextField(
-                        controller: _searchController,
-                        placeholder: 'Songs, albums, artists',
-                        onChanged: _changed,
-                        onSubmitted: _submit,
-                        autocorrect: false,
-                        smartQuotesType: SmartQuotesType.disabled,
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    CupertinoButton(
-                      padding: EdgeInsets.zero,
-                      onPressed: _openFilters,
-                      child: Semantics(
-                        label: filterCount == 0
-                            ? 'Filters'
-                            : 'Filters, $filterCount active',
-                        excludeSemantics: true,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                            vertical: AppSpacing.xs,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: CupertinoSearchTextField(
+                            controller: _searchController,
+                            placeholder: _scope == _SearchScope.downloaded
+                                ? 'Search downloaded songs'
+                                : 'Songs, albums, artists',
+                            onChanged: _changed,
+                            onSubmitted: _submit,
+                            autocorrect: false,
+                            smartQuotesType: SmartQuotesType.disabled,
                           ),
-                          decoration: BoxDecoration(
-                            color: filterCount == 0
-                                ? CupertinoColors.tertiarySystemFill
-                                      .resolveFrom(context)
-                                : theme.primaryColor.withValues(alpha: 0.15),
-                            borderRadius: AppRadii.smallRadius,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                CupertinoIcons.slider_horizontal_3,
-                                color: filterCount == 0
-                                    ? CupertinoColors.label.resolveFrom(context)
-                                    : theme.primaryColor,
-                                size: 21,
+                        ),
+                        if (showFilters) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            onPressed: _openFilters,
+                            child: Semantics(
+                              label: filterCount == 0
+                                  ? 'Filters'
+                                  : 'Filters, $filterCount active',
+                              excludeSemantics: true,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm,
+                                  vertical: AppSpacing.xs,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: filterCount == 0
+                                      ? CupertinoColors.tertiarySystemFill
+                                            .resolveFrom(context)
+                                      : theme.primaryColor.withValues(
+                                          alpha: 0.15,
+                                        ),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadii.circular,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.slider_horizontal_3,
+                                      color: filterCount == 0
+                                          ? CupertinoColors.label.resolveFrom(
+                                              context,
+                                            )
+                                          : theme.primaryColor,
+                                      size: 21,
+                                    ),
+                                    if (filterCount > 0) ...[
+                                      const SizedBox(width: AppSpacing.xxs),
+                                      Text('$filterCount'),
+                                    ],
+                                  ],
+                                ),
                               ),
-                              if (filterCount > 0) ...[
-                                const SizedBox(width: AppSpacing.xxs),
-                                Text('$filterCount'),
-                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    SizedBox(
+                      height: scopeHeight,
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            spacing: AppSpacing.xxs,
+                            children: [
+                              for (final scope in _SearchScope.values)
+                                _ScopeButton(
+                                  label: scope.label,
+                                  selected: scope == _scope,
+                                  onPressed: () {
+                                    if (_scope == scope) return;
+                                    setState(() => _scope = scope);
+                                    _scrollToTop();
+                                  },
+                                ),
                             ],
                           ),
                         ),
@@ -210,7 +221,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           ),
           if (searchReady)
-            _Results(query: query, filters: _filtersSelected)
+            _Results(query: query, filters: _filtersSelected, scope: _scope)
           else if (_input.isNotEmpty)
             const _Progress(),
           const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.md)),
@@ -220,35 +231,118 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 }
 
+class _ScopeButton extends StatelessWidget {
+  const _ScopeButton({
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = CupertinoTheme.of(context).primaryColor;
+    return Semantics(
+      selected: selected,
+      child: CupertinoButton(
+        minimumSize: const Size(44, 44),
+        padding: EdgeInsets.zero,
+        onPressed: onPressed,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: ShapeDecoration(
+            shape: const StadiumBorder(),
+            color: selected
+                ? tint.withValues(alpha: 0.16)
+                : CupertinoColors.tertiarySystemFill.resolveFrom(context),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected
+                  ? tint
+                  : CupertinoColors.label.resolveFrom(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Results extends ConsumerWidget {
-  const _Results({required this.query, required this.filters});
+  const _Results({
+    required this.query,
+    required this.filters,
+    required this.scope,
+  });
 
   final String query;
   final Set<YouTubeMusicCategory> filters;
+  final _SearchScope scope;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final driveConnected = ref.watch(
-      currentUserProvider.select((user) => user.value != null),
-    );
+    final driveEnabled =
+        scope == _SearchScope.drive ||
+        (scope == _SearchScope.all &&
+            ref.watch(
+              currentUserProvider.select((user) => user.value != null),
+            ));
+    final youtubeEnabled =
+        scope == _SearchScope.all || scope == _SearchScope.youtube;
+    final downloads = scope == _SearchScope.downloaded
+        ? ref.watch(allTracksProvider(null))
+        : null;
+    final downloaded = downloads?.value == null
+        ? null
+        : SearchSection.downloaded(query, downloads!.value!);
     final categories = [
       for (final category in YouTubeMusicCategory.values)
         if (filters.isEmpty || filters.contains(category)) category,
     ];
-    final drive = driveConnected ? ref.watch(searchResultsProvider) : null;
+    final drive = driveEnabled ? ref.watch(searchResultsProvider) : null;
+    final drivePlaylists =
+        scope == _SearchScope.drive &&
+            categories.contains(YouTubeMusicCategory.playlists)
+        ? ref.watch(drivePlaylistsProvider)
+        : null;
+    final drivePlaylistIds = drivePlaylists?.value
+        ?.map((playlist) => playlist.id)
+        .toSet();
     final driveResults = drive?.asData?.value;
     final local = [
       if (driveResults != null)
         for (final category in categories)
-          if (SearchSection.drive(category, driveResults) case final section
-              when section.count > 0)
+          if (SearchSection.drive(
+                category,
+                category == YouTubeMusicCategory.playlists &&
+                        scope == _SearchScope.drive
+                    ? SearchResults(
+                        playlists: driveResults.playlists
+                            .where(
+                              (playlist) =>
+                                  drivePlaylistIds?.contains(playlist.id) ??
+                                  false,
+                            )
+                            .toList(),
+                      )
+                    : driveResults,
+              )
+              case final section when section.count > 0)
             section,
     ];
     final remote = {
-      for (final category in categories)
-        (query, category): ref.watch(
-          youtubeMusicSearchProvider((query, category)),
-        ),
+      if (youtubeEnabled)
+        for (final category in categories)
+          (query, category): ref.watch(
+            youtubeMusicSearchProvider((query, category)),
+          ),
     };
     final youtube = [
       for (final entry in remote.entries)
@@ -262,11 +356,29 @@ class _Results extends ConsumerWidget {
         if (entry.value.hasError) entry.key,
     ];
     final remoteLoading = remote.values.any((value) => value.isLoading);
-    final hasResults = local.isNotEmpty || youtube.isNotEmpty;
+    final hasDownloads = downloaded != null && downloaded.count > 0;
+    final hasResults = local.isNotEmpty || youtube.isNotEmpty || hasDownloads;
+    final driveError =
+        drive?.hasError == true || drivePlaylists?.hasError == true;
+    final driveLoading =
+        drive?.isLoading == true || drivePlaylists?.isLoading == true;
 
     return SliverMainAxisGroup(
       slivers: [
-        if (local.isNotEmpty || drive?.hasError == true) ...[
+        if (hasDownloads)
+          ...buildSearchSections(
+            context,
+            source: 'Downloaded',
+            query: query,
+            sections: [downloaded],
+            showTopResult: true,
+          ),
+        if (downloads?.isLoading == true) const _Progress(),
+        if (downloads?.hasError == true)
+          _retry('Downloaded songs are unavailable', () {
+            ref.invalidate(allTracksProvider(null));
+          }),
+        if (local.isNotEmpty || driveError) ...[
           const SliverToBoxAdapter(child: SearchSourceHeading('Google Drive')),
           ...buildSearchSections(
             context,
@@ -275,12 +387,14 @@ class _Results extends ConsumerWidget {
             sections: local,
             showTopResult: filters.isEmpty,
           ),
-          if (drive?.hasError == true)
+          if (driveError)
             _retry('Google Drive search is unavailable', () {
               ref.invalidate(searchResultsProvider);
+              if (drivePlaylists != null)
+                ref.invalidate(drivePlaylistsProvider);
             }),
         ],
-        if (drive?.isLoading == true) const _Progress(),
+        if (driveLoading) const _Progress(),
         if (youtube.isNotEmpty || failed.isNotEmpty || remoteLoading) ...[
           const SliverToBoxAdapter(child: SearchSourceHeading('YouTube Music')),
           ...buildSearchSections(
@@ -304,9 +418,11 @@ class _Results extends ConsumerWidget {
             ),
         ],
         if (!hasResults &&
-            drive?.isLoading != true &&
+            !driveLoading &&
             !remoteLoading &&
-            drive?.hasError != true &&
+            !driveError &&
+            downloads?.isLoading != true &&
+            downloads?.hasError != true &&
             failed.isEmpty)
           const SliverToBoxAdapter(
             child: EmptyState(

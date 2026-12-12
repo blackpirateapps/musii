@@ -15,6 +15,8 @@ import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playlists/domain/entities/playlist.dart';
 import 'package:musii/features/search/data/repositories/search_repository_impl.dart';
 import 'package:musii/features/search/presentation/pages/search_page.dart';
+import 'package:musii/features/search/presentation/widgets/search_filters_sheet.dart';
+import 'package:musii/features/search/presentation/widgets/search_sections.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
 import 'package:musii/features/youtube_music/domain/youtube_music_collection.dart';
 
@@ -96,6 +98,25 @@ void main() {
             currentUserProvider.overrideWith((_) => user.stream),
             searchRepositoryProvider.overrideWithValue(local),
             youtubeMusicRepositoryProvider.overrideWithValue(catalog),
+            drivePlaylistsProvider.overrideWith(
+              (_) => Stream.value([playlist]),
+            ),
+            allTracksProvider(null).overrideWith(
+              (_) => Stream.value([
+                track,
+                track.copyWith(
+                  id: 'offline_song',
+                  title: 'Blue Moon',
+                  isCached: true,
+                  isPinnedOffline: true,
+                ),
+                track.copyWith(
+                  id: 'cached_song',
+                  title: 'Blue Water',
+                  isCached: true,
+                ),
+              ]),
+            ),
             playerStateProvider.overrideWith(
               (_) => Stream.value(const PlayerStateSnapshot()),
             ),
@@ -112,13 +133,38 @@ void main() {
       await tester.pumpAndSettle();
 
       double y(String title) => tester.getTopLeft(find.text(title).first).dy;
-      expect(y('Google Drive'), lessThan(y('YouTube Music')));
+      double sourceY(String name) =>
+          tester.getTopLeft(find.widgetWithText(SearchSourceHeading, name)).dy;
+      expect(sourceY('Google Drive'), lessThan(sourceY('YouTube Music')));
       expect(y('Top Result'), lessThan(y('Blue')));
       expect(y('Blue'), lessThan(y('Songs')));
       expect(y('Songs'), lessThan(y('Albums')));
       expect(y('Albums'), lessThan(y('Artists')));
       expect(y('Artists'), lessThan(y('Playlists')));
       expect(find.text('Blue Sky'), findsWidgets);
+
+      Future<void> scope(String label) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(CupertinoSliverNavigationBar),
+            matching: find.text(label),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await scope('YouTube Music');
+      expect(find.text('Blue Sky'), findsWidgets);
+      expect(find.text('Blue Night'), findsNothing);
+      await scope('Google Drive');
+      expect(find.text('Blue Night'), findsWidgets);
+      expect(find.text('Blue Sky'), findsNothing);
+      await scope('Downloaded');
+      expect(find.text('Blue Moon'), findsWidgets);
+      expect(find.text('Blue Night'), findsNothing);
+      expect(find.text('Blue Water'), findsNothing);
+      expect(find.text('Blue Sky'), findsNothing);
+      await scope('All');
 
       final playlists = find.widgetWithText(SectionHeader, 'Playlists').first;
       await tester.tap(
@@ -135,7 +181,7 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel('Filters'));
       await tester.pumpAndSettle();
-      final sheet = find.byType(CupertinoActionSheet);
+      final sheet = find.byType(SearchFiltersSheet);
       for (final title in ['Albums', 'Artists', 'Done']) {
         await tester.tap(
           find.descendant(of: sheet, matching: find.text(title)),
@@ -152,7 +198,10 @@ void main() {
 
       user.add(null);
       await tester.pumpAndSettle();
-      expect(find.text('Google Drive'), findsNothing);
+      expect(
+        find.widgetWithText(SearchSourceHeading, 'Google Drive'),
+        findsNothing,
+      );
       expect(find.text('YouTube Albums'), findsOneWidget);
       expect(find.text('YouTube Artists'), findsOneWidget);
     },

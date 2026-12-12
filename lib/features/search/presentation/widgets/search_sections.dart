@@ -91,6 +91,37 @@ class SearchSection {
     };
   }
 
+  factory SearchSection.downloaded(String query, List<Track> tracks) {
+    final relevance = SearchRelevance(query);
+    final matches =
+        [
+          for (final track in tracks)
+            if (track.isPinnedOffline && track.isCached)
+              (
+                track: track,
+                score: [
+                  relevance.score(track.title),
+                  relevance.score(track.artistName) ~/ 3,
+                  relevance.score(track.albumName) ~/ 3,
+                  relevance.score(track.genre) ~/ 3,
+                ].reduce((a, b) => a > b ? a : b),
+              ),
+        ]..sort((a, b) {
+          final byScore = b.score.compareTo(a.score);
+          return byScore != 0
+              ? byScore
+              : a.track.normalizedTitle.compareTo(b.track.normalizedTitle);
+        });
+    final songs = [
+      for (final match in matches)
+        if (match.score > 0) match.track,
+    ];
+    return SearchSection.drive(
+      YouTubeMusicCategory.songs,
+      SearchResults(tracks: songs),
+    );
+  }
+
   static SearchSection _driveSection<T>(
     YouTubeMusicCategory category,
     List<T> items,
