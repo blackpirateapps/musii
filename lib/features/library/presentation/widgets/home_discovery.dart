@@ -13,6 +13,7 @@ import 'album_artwork.dart';
 import 'home_artwork_card.dart';
 import 'home_sections.dart';
 import 'home_surfaces.dart';
+import '../../../cache/presentation/track_title.dart';
 
 final _discoveryProvider =
     FutureProvider.family<
@@ -442,10 +443,9 @@ class _DiscoverySongsState extends ConsumerState<_DiscoverySongs> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            track.title,
+                          TrackTitle(
+                            track: track,
                             maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 16,
                               color: CupertinoColors.label.resolveFrom(context),

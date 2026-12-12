@@ -750,11 +750,12 @@ class _JamTrackDetails extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                entry.title,
+              TrackTitle(
+                title: entry.title,
+                trackId: 'youtube_${entry.videoId}',
                 semanticsLabel: entry.title,
                 maxLines: titleLines,
-                overflow: TextOverflow.ellipsis,
+                cachedColor: _secondary,
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,

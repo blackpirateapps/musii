@@ -7,6 +7,7 @@ import '../../../jam/presentation/jam_providers.dart';
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
 import 'home_surfaces.dart';
+import '../../../cache/presentation/track_title.dart';
 
 class ContinueListeningCard extends ConsumerWidget {
   const ContinueListeningCard({
@@ -73,10 +74,9 @@ class ContinueListeningCard extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    track.title,
+                  TrackTitle(
+                    track: track,
                     maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,

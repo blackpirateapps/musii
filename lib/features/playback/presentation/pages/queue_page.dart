@@ -13,6 +13,7 @@ import '../../../library/domain/entities/music_entities.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../../domain/entities/playback_state.dart';
+import '../../../cache/presentation/track_title.dart';
 
 void showQueueSheet(BuildContext context) {
   final jam = ProviderScope.containerOf(
@@ -295,10 +296,9 @@ class QueuePage extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              currentTrack.title,
+                            TrackTitle(
+                              track: currentTrack,
                               maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -518,10 +518,9 @@ class QueuePage extends ConsumerWidget {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          track.title,
+                                        TrackTitle(
+                                          track: track,
                                           maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w500,

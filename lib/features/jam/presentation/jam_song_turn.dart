@@ -570,12 +570,14 @@ class _TurnOption extends StatelessWidget {
     required this.subtitle,
     required this.leading,
     required this.onPressed,
+    this.track,
   });
 
   final String title;
   final String subtitle;
   final Widget leading;
   final VoidCallback? onPressed;
+  final Track? track;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -593,7 +595,15 @@ class _TurnOption extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(color: _foreground)),
+                if (track == null)
+                  Text(title, style: const TextStyle(color: _foreground))
+                else
+                  TrackTitle(
+                    track: track,
+                    title: title,
+                    cachedColor: _secondary,
+                    style: const TextStyle(color: _foreground),
+                  ),
                 Text(
                   subtitle,
                   style: const TextStyle(color: _secondary, fontSize: 13),
@@ -688,6 +698,7 @@ class _SongTurnPickerState extends ConsumerState<_SongTurnPicker> {
         for (final track in tracks)
           _TurnOption(
             key: ValueKey(track.id),
+            track: track,
             title: track.title,
             subtitle: track.artistName ?? 'Unknown artist',
             leading: AlbumArtwork(

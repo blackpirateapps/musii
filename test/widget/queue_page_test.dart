@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show DefaultMaterialLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/features/cache/presentation/local_audio_availability.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/favorites/data/repositories/favorite_repository_impl.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
@@ -65,11 +68,16 @@ void main() {
         .thenAnswer((_) => Stream.value(false));
   });
 
-  Widget buildTestWidget({required PlayerStateSnapshot snapshot}) {
+  Widget buildTestWidget({
+    required PlayerStateSnapshot snapshot,
+    Stream<Map<String, LocalAudioAvailability>> availability =
+        const Stream.empty(),
+  }) {
     return ProviderScope(
       overrides: [
         lastFmAccountProvider.overrideWith((ref) => Stream.value(null)),
         playerStateProvider.overrideWith((ref) => Stream.value(snapshot)),
+        localAudioAvailabilityProvider.overrideWith((_) => availability),
         playbackRepositoryProvider.overrideWithValue(mockPlayback),
         favoriteRepositoryProvider.overrideWithValue(mockFavorite),
         playlistsProvider.overrideWith((ref) => Stream.value(<Playlist>[])),
@@ -84,6 +92,42 @@ void main() {
       ),
     );
   }
+
+  testWidgets('queue badges follow live download, cache, and eviction state', (
+    tester,
+  ) async {
+    final states = StreamController<Map<String, LocalAudioAvailability>>();
+    addTearDown(states.close);
+    await tester.pumpWidget(
+      buildTestWidget(
+        snapshot: const PlayerStateSnapshot(
+          currentTrack: trackA,
+          queueItems: [itemA, itemB],
+        ),
+        availability: states.stream,
+      ),
+    );
+
+    final downloaded = find.byIcon(CupertinoIcons.arrow_down_circle_fill);
+    final cached = find.byIcon(CupertinoIcons.bolt_circle);
+    states.add({trackA.id: LocalAudioAvailability.cached});
+    await tester.pumpAndSettle();
+    expect(cached, findsOneWidget);
+    expect(downloaded, findsNothing);
+
+    states.add({
+      trackA.id: LocalAudioAvailability.downloaded,
+      trackB.id: LocalAudioAvailability.cached,
+    });
+    await tester.pumpAndSettle();
+    expect(cached, findsOneWidget);
+    expect(downloaded, findsOneWidget);
+
+    states.add({trackA.id: LocalAudioAvailability.downloaded});
+    await tester.pumpAndSettle();
+    expect(cached, findsNothing);
+    expect(downloaded, findsOneWidget);
+  });
 
   testWidgets(
     'QueuePage renders NOW PLAYING and UP NEXT sections with track counts',

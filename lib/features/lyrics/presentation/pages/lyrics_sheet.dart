@@ -15,6 +15,7 @@ import '../../domain/services/lrc_parser.dart';
 import '../widgets/lyric_line_widget.dart';
 import '../widgets/lyrics_artwork_backdrop.dart';
 import '../widgets/lyrics_source_picker.dart';
+import '../../../cache/presentation/track_title.dart';
 
 void showLyricsSheet(
   BuildContext context,
@@ -510,10 +511,10 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        track.title,
+                      TrackTitle(
+                        track: track,
                         maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        cachedColor: _secondaryText,
                         style: const TextStyle(
                           color: CupertinoColors.white,
                           fontWeight: FontWeight.w600,

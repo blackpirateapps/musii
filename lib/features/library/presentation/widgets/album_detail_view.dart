@@ -18,6 +18,7 @@ import 'album_artwork.dart';
 import 'album_listenbrainz_card.dart';
 import 'artwork_backdrop.dart';
 import 'track_overflow_sheet.dart';
+import '../../../cache/presentation/track_title.dart';
 
 class AlbumDetailView extends ConsumerStatefulWidget {
   const AlbumDetailView({
@@ -802,10 +803,9 @@ class _AlbumTracks extends ConsumerWidget {
                           ),
                           const SizedBox(width: 4),
                           Expanded(
-                            child: Text(
-                              track.title,
+                            child: TrackTitle(
+                              track: track,
                               maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 14,
                                 color: active ? accent : foreground,

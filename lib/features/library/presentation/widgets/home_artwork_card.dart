@@ -6,6 +6,7 @@ import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
 import 'home_surfaces.dart';
 import 'track_overflow_sheet.dart';
+import '../../../cache/presentation/track_title.dart';
 
 class HomeArtworkCard extends ConsumerWidget {
   final Track? track;
@@ -113,10 +114,9 @@ class HomeArtworkCard extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              TrackTitle(
+                track: track,
+                title: title,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w600,

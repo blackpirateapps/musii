@@ -5,6 +5,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
 import 'home_surfaces.dart';
+import '../../../cache/presentation/track_title.dart';
 
 class SongRow extends StatelessWidget {
   final Track track;
@@ -132,10 +133,9 @@ class SongRow extends StatelessWidget {
                           ),
                         ),
                       Expanded(
-                        child: Text(
-                          track.title,
+                        child: TrackTitle(
+                          track: track,
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: isPlaying
@@ -154,32 +154,15 @@ class SongRow extends StatelessWidget {
                   ),
                   if (detail != null) ...[
                     const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        if (track.isPinnedOffline || track.isCached)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4.0),
-                            child: Icon(
-                              CupertinoIcons.arrow_down_circle_fill,
-                              size: 12,
-                              color: isDark
-                                  ? CupertinoColors.white.withOpacity(0.4)
-                                  : CupertinoColors.black.withOpacity(0.4),
-                            ),
-                          ),
-                        Expanded(
-                          child: Text(
-                            detail,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w400,
-                              color: detailColor,
-                            ),
-                          ),
-                        ),
-                      ],
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        color: detailColor,
+                      ),
                     ),
                   ],
                   if (showAlbumOnOwnLine)

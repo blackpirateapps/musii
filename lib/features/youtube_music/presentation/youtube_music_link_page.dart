@@ -7,6 +7,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/error/failures.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
+import '../../cache/presentation/track_title.dart';
 
 enum _PlaybackAction { play, playNext, queue }
 
@@ -107,8 +108,8 @@ class _YouTubeMusicLinkPageState extends ConsumerState<YouTubeMusicLinkPage> {
           borderRadius: AppRadii.card,
         ),
         const SizedBox(height: AppSpacing.md),
-        Text(
-          track.title,
+        TrackTitle(
+          track: track,
           style: CupertinoTheme.of(context).textTheme.navTitleTextStyle,
           textAlign: TextAlign.center,
         ),

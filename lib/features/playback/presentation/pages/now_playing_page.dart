@@ -29,6 +29,7 @@ import '../../../last_fm/presentation/providers/last_fm_providers.dart';
 import '../../domain/entities/playback_state.dart';
 import '../widgets/now_playing_inline_lyrics.dart';
 import 'queue_page.dart';
+import '../../../cache/presentation/track_title.dart';
 
 class NowPlayingPage extends ConsumerStatefulWidget {
   const NowPlayingPage({super.key});
@@ -367,11 +368,14 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                               CrossAxisAlignment.start,
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            Text(
-                                              track?.title ??
-                                                  'No Track Playing',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                            TrackTitle(
+                                              track: track,
+                                              title: track == null
+                                                  ? 'No Track Playing'
+                                                  : null,
+                                              cachedColor: const Color(
+                                                0xFFBABABA,
+                                              ),
                                               style: const TextStyle(
                                                 fontSize: 22,
                                                 fontWeight: FontWeight.w700,

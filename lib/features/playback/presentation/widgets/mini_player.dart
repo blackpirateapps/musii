@@ -8,6 +8,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../jam/presentation/jam_providers.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../pages/now_playing_page.dart';
+import '../../../cache/presentation/track_title.dart';
 
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});
@@ -113,10 +114,9 @@ class MiniPlayer extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                track.title,
+                              TrackTitle(
+                                track: track,
                                 maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,

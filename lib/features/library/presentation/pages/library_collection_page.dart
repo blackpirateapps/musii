@@ -23,6 +23,7 @@ import '../widgets/home_surfaces.dart';
 import '../widgets/library_list_controls.dart';
 import '../widgets/library_surfaces.dart';
 import '../widgets/track_overflow_sheet.dart';
+import '../../../cache/presentation/track_title.dart';
 
 enum LibraryAlbumView { collection, recent, saved }
 
@@ -860,10 +861,9 @@ class _LibrarySongRow extends ConsumerWidget {
                                     const SizedBox(width: 7),
                                   ],
                                   Flexible(
-                                    child: Text(
-                                      track.title,
+                                    child: TrackTitle(
+                                      track: track,
                                       maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.w600,
