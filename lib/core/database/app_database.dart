@@ -38,6 +38,7 @@ extension TrackAudioVersion on TrackRow {
     RecentlyPlayed,
     PlaybackQueue,
     CacheEntries,
+    DownloadedCollections,
     SyncRuns,
     DiscoveredFiles,
     SyncErrors,
@@ -58,7 +59,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 17;
+  int get schemaVersion => 18;
 
   @override
   MigrationStrategy get migration {
@@ -278,6 +279,9 @@ class AppDatabase extends _$AppDatabase {
         }
         if (from < 17) {
           await _createTableSafely(m, youTubeLibraryCollections);
+        }
+        if (from < 18) {
+          await _createTableSafely(m, downloadedCollections);
         }
       },
       beforeOpen: (details) async {

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../cache/presentation/collection_downloads.dart';
 import '../../../jam/presentation/jam_providers.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
 import '../../../youtube_music/domain/youtube_music_account.dart';
@@ -15,6 +16,7 @@ import '../../domain/entities/music_entities.dart';
 import '../providers/home_feed_provider.dart';
 import '../providers/library_feed_provider.dart';
 import '../widgets/album_artwork.dart';
+import '../widgets/downloaded_collection_shelf.dart';
 import '../widgets/drive_library_status.dart';
 import '../widgets/home_sections.dart';
 import '../widgets/home_surfaces.dart';
@@ -304,6 +306,39 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
         ? _sort
         : LibrarySort.nameAscending;
     final localTracks = trackFeed?.value ?? const <Track>[];
+    final downloadedCollections = _downloads
+        ? ref.watch(downloadedCollectionsProvider)
+        : null;
+    final scopedDownloadIds = <String>{
+      if (_downloads)
+        for (final track in localTracks)
+          if (_source.includes(track) &&
+              track.isPinnedOffline &&
+              track.isCached)
+            track.id,
+    };
+    final groups = sortLibraryCollection<DownloadedCollection>(
+      [
+        for (final item
+            in downloadedCollections?.value ?? const <DownloadedCollection>[])
+          if (item.trackIds.any(scopedDownloadIds.contains)) item,
+      ],
+      query: _query,
+      sort: sort,
+      title: (item) => item.collection.title,
+      artist: (item) => item.collection.album?.artist,
+      identity: (item) => item.collection.id,
+      searchFields: (item) => [
+        item.collection.title,
+        item.collection.album?.artist,
+      ],
+      compareField: sort == LibrarySort.artist
+          ? (a, b) => compareLibraryNames(
+              a.collection.album?.artist,
+              b.collection.album?.artist,
+            )
+          : null,
+    );
     final tracks = _songs
         ? _sortedTracks(
             localTracks.where(
@@ -336,9 +371,12 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
     final driveLoading = [
       trackFeed,
       driveAlbums,
+      downloadedCollections,
     ].nonNulls.any((state) => state.isLoading && !state.hasValue);
     final driveError =
-        trackFeed?.hasError == true || driveAlbums?.hasError == true;
+        trackFeed?.hasError == true ||
+        driveAlbums?.hasError == true ||
+        downloadedCollections?.hasError == true;
     final remoteLoading = account != null
         ? feed?.isLoading == true
         : includeYouTube && ref.watch(youtubeMusicAccountProvider).isLoading;
@@ -347,6 +385,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
         hasQuery &&
         tracks.isEmpty &&
         albums.isEmpty &&
+        groups.isEmpty &&
         !driveLoading &&
         !remoteLoading;
     final title = switch (widget._songView) {
@@ -417,7 +456,9 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
                   controller: _search,
                   textInputAction: TextInputAction.search,
                   onChanged: _setQuery,
-                  placeholder: 'Search ${widget.category.label.toLowerCase()}',
+                  placeholder: _downloads
+                      ? 'Search downloads'
+                      : 'Search ${widget.category.label.toLowerCase()}',
                   placeholderStyle: TextStyle(
                     color: homeSecondaryColor(context),
                     fontSize: 16,
@@ -480,6 +521,24 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
             ),
           ),
         ),
+        if (groups.any((item) => item.collection.album != null))
+          DownloadedCollectionShelf(
+            title: 'Albums',
+            collections: groups
+                .where((item) => item.collection.album != null)
+                .toList(),
+            source: _source,
+          ),
+        if (groups.any((item) => item.collection.album == null))
+          DownloadedCollectionShelf(
+            title: 'Playlists',
+            collections: groups
+                .where((item) => item.collection.album == null)
+                .toList(),
+            source: _source,
+          ),
+        if (groups.isNotEmpty && tracks.isNotEmpty)
+          const SliverToBoxAdapter(child: HomeSectionHeader(title: 'Songs')),
         if (_songs)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: libraryGutter),
@@ -506,7 +565,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
           SliverToBoxAdapter(
             child: HomeStatus(
               message:
-                  'No matching ${widget.category.label.toLowerCase()} in '
+                  'No matching ${_downloads ? 'downloads' : widget.category.label.toLowerCase()} in '
                   '${driveError || feed?.hasError == true || page?.nextPage != null ? 'loaded music' : _source.label}.',
               minimumActionSize: const Size.square(48),
               action: 'Clear search',
@@ -522,6 +581,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
         if (_localSongs &&
             !hasQuery &&
             tracks.isEmpty &&
+            groups.isEmpty &&
             !driveLoading &&
             !driveError)
           SliverToBoxAdapter(
@@ -545,6 +605,9 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
                 }
                 if (driveAlbums?.hasError == true) {
                   ref.invalidate(allAlbumsProvider);
+                }
+                if (downloadedCollections?.hasError == true) {
+                  ref.invalidate(downloadedCollectionsProvider);
                 }
               },
             ),

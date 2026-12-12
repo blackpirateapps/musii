@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../cache/presentation/collection_download_button.dart';
+import '../../../cache/presentation/collection_downloads.dart';
 import '../../../library/presentation/widgets/empty_state.dart';
 import '../../../library/presentation/widgets/playlist_card.dart';
 import '../../../library/presentation/widgets/song_row.dart';
@@ -208,6 +210,21 @@ class PlaylistDetailPage extends ConsumerWidget {
                                   ),
                                 ),
                               ),
+                            ],
+                          ),
+                        if (playlist.id.isNotEmpty && allEntries.isNotEmpty)
+                          CollectionDownloadButton(
+                            collection: DownloadCollection(
+                              id: 'playlist:local:${playlist.id}',
+                              title: playlist.name,
+                              artworkPath:
+                                  playlist.artworkPath ??
+                                  allEntries.first.track.artworkPath,
+                              artworkUrl: allEntries.first.track.artworkUrl,
+                            ),
+                            visibleTracks: tracks,
+                            loadTracks: () async => [
+                              for (final entry in allEntries) entry.track,
                             ],
                           ),
                         const SizedBox(height: AppSpacing.md),

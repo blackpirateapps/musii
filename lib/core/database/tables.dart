@@ -317,6 +317,24 @@ class Artworks extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+@DataClassName('DownloadedCollectionRow')
+class DownloadedCollections extends Table {
+  TextColumn get id => text()();
+  TextColumn get title => text()();
+  BoolColumn get isAlbum => boolean()();
+  TextColumn get albumSource => text().nullable()();
+  TextColumn get albumId => text().nullable()();
+  TextColumn get albumBrowseId => text().nullable()();
+  TextColumn get artist => text().nullable()();
+  IntColumn get year => integer().nullable()();
+  TextColumn get artworkPath => text().nullable()();
+  TextColumn get artworkUrl => text().nullable()();
+  TextColumn get trackIdsJson => text()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 class AppSettings extends Table {
   TextColumn get key => text()();
   TextColumn get value => text()();

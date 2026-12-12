@@ -330,11 +330,13 @@ void main() {
       );
     });
 
-    test('v12 upgrade preserves Drive track references and adds YouTube tracks', () async {
-      final dbFile = createDbFile('v12_tracks.sqlite');
-      final rawDb = raw_sqlite.sqlite3.open(dbFile.path);
-      seedV1Tables(rawDb);
-      rawDb.execute('''
+    test(
+      'v12 upgrade preserves Drive track references and adds YouTube tracks',
+      () async {
+        final dbFile = createDbFile('v12_tracks.sqlite');
+        final rawDb = raw_sqlite.sqlite3.open(dbFile.path);
+        seedV1Tables(rawDb);
+        rawDb.execute('''
         ALTER TABLE tracks ADD COLUMN artwork_path TEXT;
         ALTER TABLE tracks ADD COLUMN embedded_artwork_path TEXT;
         ALTER TABLE tracks ADD COLUMN sidecar_fingerprint TEXT;
@@ -352,32 +354,42 @@ void main() {
         INSERT INTO playback_queue VALUES ('queue-item', 'old-track', 0, 1);
         PRAGMA user_version = 12;
       ''');
-      rawDb.dispose();
+        rawDb.dispose();
 
-      final db = AppDatabase(NativeDatabase(dbFile));
-      addTearDown(db.close);
-      final drive = await db.select(db.tracks).getSingle();
-      expect(drive.id, 'old-track');
-      expect(drive.driveFileId, 'drive-id');
-      expect(drive.youtubeVideoId, isNull);
-      expect((await db.select(db.trackSources).getSingle()).trackId, drive.id);
-      expect((await db.select(db.favorites).getSingle()).trackId, drive.id);
-      expect((await db.select(db.playbackQueue).getSingle()).trackId, drive.id);
-      expect(await db.customSelect('PRAGMA foreign_key_check;').get(), isEmpty);
+        final db = AppDatabase(NativeDatabase(dbFile));
+        addTearDown(db.close);
+        final drive = await db.select(db.tracks).getSingle();
+        expect(drive.id, 'old-track');
+        expect(drive.driveFileId, 'drive-id');
+        expect(drive.youtubeVideoId, isNull);
+        expect(
+          (await db.select(db.trackSources).getSingle()).trackId,
+          drive.id,
+        );
+        expect((await db.select(db.favorites).getSingle()).trackId, drive.id);
+        expect(
+          (await db.select(db.playbackQueue).getSingle()).trackId,
+          drive.id,
+        );
+        expect(
+          await db.customSelect('PRAGMA foreign_key_check;').get(),
+          isEmpty,
+        );
 
-      final now = DateTime.now();
-      final youtube = TracksCompanion.insert(
-        id: 'youtube_dQw4w9WgXcQ',
-        youtubeVideoId: const Value('dQw4w9WgXcQ'),
-        sourceId: 'source_youtube_music',
-        title: 'New Track',
-        normalizedTitle: 'new track',
-        createdAt: now,
-        updatedAt: now,
-      );
-      await db.into(db.tracks).insert(youtube);
-      expect(await db.select(db.tracks).get(), hasLength(2));
-    });
+        final now = DateTime.now();
+        final youtube = TracksCompanion.insert(
+          id: 'youtube_dQw4w9WgXcQ',
+          youtubeVideoId: const Value('dQw4w9WgXcQ'),
+          sourceId: 'source_youtube_music',
+          title: 'New Track',
+          normalizedTitle: 'new track',
+          createdAt: now,
+          updatedAt: now,
+        );
+        await db.into(db.tracks).insert(youtube);
+        expect(await db.select(db.tracks).get(), hasLength(2));
+      },
+    );
 
     test(
       'migration from v16 creates the local YouTube Music library',
@@ -397,13 +409,13 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           ),
-          17,
+          18,
         );
       },
     );
 
     test(
-      'fresh database creation initializes at schemaVersion 17 with all tables',
+      'fresh database creation initializes at schemaVersion 18 with all tables',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -416,11 +428,12 @@ void main() {
 
         expect(await db.select(db.pendingListenBrainzListens).get(), isEmpty);
         expect(await db.select(db.onlineLyrics).get(), isEmpty);
+        expect(await db.select(db.downloadedCollections).get(), isEmpty);
 
         final userVersionResult = await db
             .customSelect('PRAGMA user_version;')
             .getSingle();
-        expect(userVersionResult.read<int>('user_version'), 17);
+        expect(userVersionResult.read<int>('user_version'), 18);
       },
     );
 
@@ -445,7 +458,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 17);
+      expect(uvResult.read<int>('user_version'), 18);
 
       // Verify columns in discovered_files exist and can be inserted/selected
       final now = DateTime.now();
@@ -529,7 +542,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 17);
+      expect(uvResult.read<int>('user_version'), 18);
     });
 
     test('migration from schema v5 (with legacy discovered_files without is_processed) to v13', () async {
@@ -553,7 +566,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 17);
+      expect(uvResult.read<int>('user_version'), 18);
 
       // Ensure newly added columns can be written and read
       final now = DateTime.now();
@@ -622,7 +635,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 17);
+      expect(uvResult.read<int>('user_version'), 18);
     });
 
     test('idempotency: re-running onUpgrade with existing tables/columns does not error', () async {

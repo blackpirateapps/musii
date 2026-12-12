@@ -8293,6 +8293,695 @@ class CacheEntriesCompanion extends UpdateCompanion<CacheEntry> {
   }
 }
 
+class $DownloadedCollectionsTable extends DownloadedCollections
+    with TableInfo<$DownloadedCollectionsTable, DownloadedCollectionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DownloadedCollectionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _isAlbumMeta = const VerificationMeta(
+    'isAlbum',
+  );
+  @override
+  late final GeneratedColumn<bool> isAlbum = GeneratedColumn<bool>(
+    'is_album',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_album" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _albumSourceMeta = const VerificationMeta(
+    'albumSource',
+  );
+  @override
+  late final GeneratedColumn<String> albumSource = GeneratedColumn<String>(
+    'album_source',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _albumIdMeta = const VerificationMeta(
+    'albumId',
+  );
+  @override
+  late final GeneratedColumn<String> albumId = GeneratedColumn<String>(
+    'album_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _albumBrowseIdMeta = const VerificationMeta(
+    'albumBrowseId',
+  );
+  @override
+  late final GeneratedColumn<String> albumBrowseId = GeneratedColumn<String>(
+    'album_browse_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _artistMeta = const VerificationMeta('artist');
+  @override
+  late final GeneratedColumn<String> artist = GeneratedColumn<String>(
+    'artist',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _yearMeta = const VerificationMeta('year');
+  @override
+  late final GeneratedColumn<int> year = GeneratedColumn<int>(
+    'year',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _artworkPathMeta = const VerificationMeta(
+    'artworkPath',
+  );
+  @override
+  late final GeneratedColumn<String> artworkPath = GeneratedColumn<String>(
+    'artwork_path',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _artworkUrlMeta = const VerificationMeta(
+    'artworkUrl',
+  );
+  @override
+  late final GeneratedColumn<String> artworkUrl = GeneratedColumn<String>(
+    'artwork_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _trackIdsJsonMeta = const VerificationMeta(
+    'trackIdsJson',
+  );
+  @override
+  late final GeneratedColumn<String> trackIdsJson = GeneratedColumn<String>(
+    'track_ids_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    title,
+    isAlbum,
+    albumSource,
+    albumId,
+    albumBrowseId,
+    artist,
+    year,
+    artworkPath,
+    artworkUrl,
+    trackIdsJson,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'downloaded_collections';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<DownloadedCollectionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('is_album')) {
+      context.handle(
+        _isAlbumMeta,
+        isAlbum.isAcceptableOrUnknown(data['is_album']!, _isAlbumMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_isAlbumMeta);
+    }
+    if (data.containsKey('album_source')) {
+      context.handle(
+        _albumSourceMeta,
+        albumSource.isAcceptableOrUnknown(
+          data['album_source']!,
+          _albumSourceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('album_id')) {
+      context.handle(
+        _albumIdMeta,
+        albumId.isAcceptableOrUnknown(data['album_id']!, _albumIdMeta),
+      );
+    }
+    if (data.containsKey('album_browse_id')) {
+      context.handle(
+        _albumBrowseIdMeta,
+        albumBrowseId.isAcceptableOrUnknown(
+          data['album_browse_id']!,
+          _albumBrowseIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('artist')) {
+      context.handle(
+        _artistMeta,
+        artist.isAcceptableOrUnknown(data['artist']!, _artistMeta),
+      );
+    }
+    if (data.containsKey('year')) {
+      context.handle(
+        _yearMeta,
+        year.isAcceptableOrUnknown(data['year']!, _yearMeta),
+      );
+    }
+    if (data.containsKey('artwork_path')) {
+      context.handle(
+        _artworkPathMeta,
+        artworkPath.isAcceptableOrUnknown(
+          data['artwork_path']!,
+          _artworkPathMeta,
+        ),
+      );
+    }
+    if (data.containsKey('artwork_url')) {
+      context.handle(
+        _artworkUrlMeta,
+        artworkUrl.isAcceptableOrUnknown(data['artwork_url']!, _artworkUrlMeta),
+      );
+    }
+    if (data.containsKey('track_ids_json')) {
+      context.handle(
+        _trackIdsJsonMeta,
+        trackIdsJson.isAcceptableOrUnknown(
+          data['track_ids_json']!,
+          _trackIdsJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_trackIdsJsonMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  DownloadedCollectionRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return DownloadedCollectionRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      isAlbum: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_album'],
+      )!,
+      albumSource: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}album_source'],
+      ),
+      albumId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}album_id'],
+      ),
+      albumBrowseId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}album_browse_id'],
+      ),
+      artist: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artist'],
+      ),
+      year: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}year'],
+      ),
+      artworkPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artwork_path'],
+      ),
+      artworkUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artwork_url'],
+      ),
+      trackIdsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}track_ids_json'],
+      )!,
+    );
+  }
+
+  @override
+  $DownloadedCollectionsTable createAlias(String alias) {
+    return $DownloadedCollectionsTable(attachedDatabase, alias);
+  }
+}
+
+class DownloadedCollectionRow extends DataClass
+    implements Insertable<DownloadedCollectionRow> {
+  final String id;
+  final String title;
+  final bool isAlbum;
+  final String? albumSource;
+  final String? albumId;
+  final String? albumBrowseId;
+  final String? artist;
+  final int? year;
+  final String? artworkPath;
+  final String? artworkUrl;
+  final String trackIdsJson;
+  const DownloadedCollectionRow({
+    required this.id,
+    required this.title,
+    required this.isAlbum,
+    this.albumSource,
+    this.albumId,
+    this.albumBrowseId,
+    this.artist,
+    this.year,
+    this.artworkPath,
+    this.artworkUrl,
+    required this.trackIdsJson,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['title'] = Variable<String>(title);
+    map['is_album'] = Variable<bool>(isAlbum);
+    if (!nullToAbsent || albumSource != null) {
+      map['album_source'] = Variable<String>(albumSource);
+    }
+    if (!nullToAbsent || albumId != null) {
+      map['album_id'] = Variable<String>(albumId);
+    }
+    if (!nullToAbsent || albumBrowseId != null) {
+      map['album_browse_id'] = Variable<String>(albumBrowseId);
+    }
+    if (!nullToAbsent || artist != null) {
+      map['artist'] = Variable<String>(artist);
+    }
+    if (!nullToAbsent || year != null) {
+      map['year'] = Variable<int>(year);
+    }
+    if (!nullToAbsent || artworkPath != null) {
+      map['artwork_path'] = Variable<String>(artworkPath);
+    }
+    if (!nullToAbsent || artworkUrl != null) {
+      map['artwork_url'] = Variable<String>(artworkUrl);
+    }
+    map['track_ids_json'] = Variable<String>(trackIdsJson);
+    return map;
+  }
+
+  DownloadedCollectionsCompanion toCompanion(bool nullToAbsent) {
+    return DownloadedCollectionsCompanion(
+      id: Value(id),
+      title: Value(title),
+      isAlbum: Value(isAlbum),
+      albumSource: albumSource == null && nullToAbsent
+          ? const Value.absent()
+          : Value(albumSource),
+      albumId: albumId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(albumId),
+      albumBrowseId: albumBrowseId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(albumBrowseId),
+      artist: artist == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artist),
+      year: year == null && nullToAbsent ? const Value.absent() : Value(year),
+      artworkPath: artworkPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artworkPath),
+      artworkUrl: artworkUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artworkUrl),
+      trackIdsJson: Value(trackIdsJson),
+    );
+  }
+
+  factory DownloadedCollectionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return DownloadedCollectionRow(
+      id: serializer.fromJson<String>(json['id']),
+      title: serializer.fromJson<String>(json['title']),
+      isAlbum: serializer.fromJson<bool>(json['isAlbum']),
+      albumSource: serializer.fromJson<String?>(json['albumSource']),
+      albumId: serializer.fromJson<String?>(json['albumId']),
+      albumBrowseId: serializer.fromJson<String?>(json['albumBrowseId']),
+      artist: serializer.fromJson<String?>(json['artist']),
+      year: serializer.fromJson<int?>(json['year']),
+      artworkPath: serializer.fromJson<String?>(json['artworkPath']),
+      artworkUrl: serializer.fromJson<String?>(json['artworkUrl']),
+      trackIdsJson: serializer.fromJson<String>(json['trackIdsJson']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'title': serializer.toJson<String>(title),
+      'isAlbum': serializer.toJson<bool>(isAlbum),
+      'albumSource': serializer.toJson<String?>(albumSource),
+      'albumId': serializer.toJson<String?>(albumId),
+      'albumBrowseId': serializer.toJson<String?>(albumBrowseId),
+      'artist': serializer.toJson<String?>(artist),
+      'year': serializer.toJson<int?>(year),
+      'artworkPath': serializer.toJson<String?>(artworkPath),
+      'artworkUrl': serializer.toJson<String?>(artworkUrl),
+      'trackIdsJson': serializer.toJson<String>(trackIdsJson),
+    };
+  }
+
+  DownloadedCollectionRow copyWith({
+    String? id,
+    String? title,
+    bool? isAlbum,
+    Value<String?> albumSource = const Value.absent(),
+    Value<String?> albumId = const Value.absent(),
+    Value<String?> albumBrowseId = const Value.absent(),
+    Value<String?> artist = const Value.absent(),
+    Value<int?> year = const Value.absent(),
+    Value<String?> artworkPath = const Value.absent(),
+    Value<String?> artworkUrl = const Value.absent(),
+    String? trackIdsJson,
+  }) => DownloadedCollectionRow(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    isAlbum: isAlbum ?? this.isAlbum,
+    albumSource: albumSource.present ? albumSource.value : this.albumSource,
+    albumId: albumId.present ? albumId.value : this.albumId,
+    albumBrowseId: albumBrowseId.present
+        ? albumBrowseId.value
+        : this.albumBrowseId,
+    artist: artist.present ? artist.value : this.artist,
+    year: year.present ? year.value : this.year,
+    artworkPath: artworkPath.present ? artworkPath.value : this.artworkPath,
+    artworkUrl: artworkUrl.present ? artworkUrl.value : this.artworkUrl,
+    trackIdsJson: trackIdsJson ?? this.trackIdsJson,
+  );
+  DownloadedCollectionRow copyWithCompanion(
+    DownloadedCollectionsCompanion data,
+  ) {
+    return DownloadedCollectionRow(
+      id: data.id.present ? data.id.value : this.id,
+      title: data.title.present ? data.title.value : this.title,
+      isAlbum: data.isAlbum.present ? data.isAlbum.value : this.isAlbum,
+      albumSource: data.albumSource.present
+          ? data.albumSource.value
+          : this.albumSource,
+      albumId: data.albumId.present ? data.albumId.value : this.albumId,
+      albumBrowseId: data.albumBrowseId.present
+          ? data.albumBrowseId.value
+          : this.albumBrowseId,
+      artist: data.artist.present ? data.artist.value : this.artist,
+      year: data.year.present ? data.year.value : this.year,
+      artworkPath: data.artworkPath.present
+          ? data.artworkPath.value
+          : this.artworkPath,
+      artworkUrl: data.artworkUrl.present
+          ? data.artworkUrl.value
+          : this.artworkUrl,
+      trackIdsJson: data.trackIdsJson.present
+          ? data.trackIdsJson.value
+          : this.trackIdsJson,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DownloadedCollectionRow(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('isAlbum: $isAlbum, ')
+          ..write('albumSource: $albumSource, ')
+          ..write('albumId: $albumId, ')
+          ..write('albumBrowseId: $albumBrowseId, ')
+          ..write('artist: $artist, ')
+          ..write('year: $year, ')
+          ..write('artworkPath: $artworkPath, ')
+          ..write('artworkUrl: $artworkUrl, ')
+          ..write('trackIdsJson: $trackIdsJson')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    title,
+    isAlbum,
+    albumSource,
+    albumId,
+    albumBrowseId,
+    artist,
+    year,
+    artworkPath,
+    artworkUrl,
+    trackIdsJson,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is DownloadedCollectionRow &&
+          other.id == this.id &&
+          other.title == this.title &&
+          other.isAlbum == this.isAlbum &&
+          other.albumSource == this.albumSource &&
+          other.albumId == this.albumId &&
+          other.albumBrowseId == this.albumBrowseId &&
+          other.artist == this.artist &&
+          other.year == this.year &&
+          other.artworkPath == this.artworkPath &&
+          other.artworkUrl == this.artworkUrl &&
+          other.trackIdsJson == this.trackIdsJson);
+}
+
+class DownloadedCollectionsCompanion
+    extends UpdateCompanion<DownloadedCollectionRow> {
+  final Value<String> id;
+  final Value<String> title;
+  final Value<bool> isAlbum;
+  final Value<String?> albumSource;
+  final Value<String?> albumId;
+  final Value<String?> albumBrowseId;
+  final Value<String?> artist;
+  final Value<int?> year;
+  final Value<String?> artworkPath;
+  final Value<String?> artworkUrl;
+  final Value<String> trackIdsJson;
+  final Value<int> rowid;
+  const DownloadedCollectionsCompanion({
+    this.id = const Value.absent(),
+    this.title = const Value.absent(),
+    this.isAlbum = const Value.absent(),
+    this.albumSource = const Value.absent(),
+    this.albumId = const Value.absent(),
+    this.albumBrowseId = const Value.absent(),
+    this.artist = const Value.absent(),
+    this.year = const Value.absent(),
+    this.artworkPath = const Value.absent(),
+    this.artworkUrl = const Value.absent(),
+    this.trackIdsJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  DownloadedCollectionsCompanion.insert({
+    required String id,
+    required String title,
+    required bool isAlbum,
+    this.albumSource = const Value.absent(),
+    this.albumId = const Value.absent(),
+    this.albumBrowseId = const Value.absent(),
+    this.artist = const Value.absent(),
+    this.year = const Value.absent(),
+    this.artworkPath = const Value.absent(),
+    this.artworkUrl = const Value.absent(),
+    required String trackIdsJson,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       title = Value(title),
+       isAlbum = Value(isAlbum),
+       trackIdsJson = Value(trackIdsJson);
+  static Insertable<DownloadedCollectionRow> custom({
+    Expression<String>? id,
+    Expression<String>? title,
+    Expression<bool>? isAlbum,
+    Expression<String>? albumSource,
+    Expression<String>? albumId,
+    Expression<String>? albumBrowseId,
+    Expression<String>? artist,
+    Expression<int>? year,
+    Expression<String>? artworkPath,
+    Expression<String>? artworkUrl,
+    Expression<String>? trackIdsJson,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (title != null) 'title': title,
+      if (isAlbum != null) 'is_album': isAlbum,
+      if (albumSource != null) 'album_source': albumSource,
+      if (albumId != null) 'album_id': albumId,
+      if (albumBrowseId != null) 'album_browse_id': albumBrowseId,
+      if (artist != null) 'artist': artist,
+      if (year != null) 'year': year,
+      if (artworkPath != null) 'artwork_path': artworkPath,
+      if (artworkUrl != null) 'artwork_url': artworkUrl,
+      if (trackIdsJson != null) 'track_ids_json': trackIdsJson,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  DownloadedCollectionsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? title,
+    Value<bool>? isAlbum,
+    Value<String?>? albumSource,
+    Value<String?>? albumId,
+    Value<String?>? albumBrowseId,
+    Value<String?>? artist,
+    Value<int?>? year,
+    Value<String?>? artworkPath,
+    Value<String?>? artworkUrl,
+    Value<String>? trackIdsJson,
+    Value<int>? rowid,
+  }) {
+    return DownloadedCollectionsCompanion(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      isAlbum: isAlbum ?? this.isAlbum,
+      albumSource: albumSource ?? this.albumSource,
+      albumId: albumId ?? this.albumId,
+      albumBrowseId: albumBrowseId ?? this.albumBrowseId,
+      artist: artist ?? this.artist,
+      year: year ?? this.year,
+      artworkPath: artworkPath ?? this.artworkPath,
+      artworkUrl: artworkUrl ?? this.artworkUrl,
+      trackIdsJson: trackIdsJson ?? this.trackIdsJson,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (isAlbum.present) {
+      map['is_album'] = Variable<bool>(isAlbum.value);
+    }
+    if (albumSource.present) {
+      map['album_source'] = Variable<String>(albumSource.value);
+    }
+    if (albumId.present) {
+      map['album_id'] = Variable<String>(albumId.value);
+    }
+    if (albumBrowseId.present) {
+      map['album_browse_id'] = Variable<String>(albumBrowseId.value);
+    }
+    if (artist.present) {
+      map['artist'] = Variable<String>(artist.value);
+    }
+    if (year.present) {
+      map['year'] = Variable<int>(year.value);
+    }
+    if (artworkPath.present) {
+      map['artwork_path'] = Variable<String>(artworkPath.value);
+    }
+    if (artworkUrl.present) {
+      map['artwork_url'] = Variable<String>(artworkUrl.value);
+    }
+    if (trackIdsJson.present) {
+      map['track_ids_json'] = Variable<String>(trackIdsJson.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DownloadedCollectionsCompanion(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('isAlbum: $isAlbum, ')
+          ..write('albumSource: $albumSource, ')
+          ..write('albumId: $albumId, ')
+          ..write('albumBrowseId: $albumBrowseId, ')
+          ..write('artist: $artist, ')
+          ..write('year: $year, ')
+          ..write('artworkPath: $artworkPath, ')
+          ..write('artworkUrl: $artworkUrl, ')
+          ..write('trackIdsJson: $trackIdsJson, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $SyncRunsTable extends SyncRuns
     with TableInfo<$SyncRunsTable, SyncRunRow> {
   @override
@@ -16008,6 +16697,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $RecentlyPlayedTable recentlyPlayed = $RecentlyPlayedTable(this);
   late final $PlaybackQueueTable playbackQueue = $PlaybackQueueTable(this);
   late final $CacheEntriesTable cacheEntries = $CacheEntriesTable(this);
+  late final $DownloadedCollectionsTable downloadedCollections =
+      $DownloadedCollectionsTable(this);
   late final $SyncRunsTable syncRuns = $SyncRunsTable(this);
   late final $DiscoveredFilesTable discoveredFiles = $DiscoveredFilesTable(
     this,
@@ -16050,6 +16741,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     recentlyPlayed,
     playbackQueue,
     cacheEntries,
+    downloadedCollections,
     syncRuns,
     discoveredFiles,
     syncErrors,
@@ -20583,6 +21275,361 @@ typedef $$CacheEntriesTableProcessedTableManager =
       CacheEntry,
       PrefetchHooks Function()
     >;
+typedef $$DownloadedCollectionsTableCreateCompanionBuilder =
+    DownloadedCollectionsCompanion Function({
+      required String id,
+      required String title,
+      required bool isAlbum,
+      Value<String?> albumSource,
+      Value<String?> albumId,
+      Value<String?> albumBrowseId,
+      Value<String?> artist,
+      Value<int?> year,
+      Value<String?> artworkPath,
+      Value<String?> artworkUrl,
+      required String trackIdsJson,
+      Value<int> rowid,
+    });
+typedef $$DownloadedCollectionsTableUpdateCompanionBuilder =
+    DownloadedCollectionsCompanion Function({
+      Value<String> id,
+      Value<String> title,
+      Value<bool> isAlbum,
+      Value<String?> albumSource,
+      Value<String?> albumId,
+      Value<String?> albumBrowseId,
+      Value<String?> artist,
+      Value<int?> year,
+      Value<String?> artworkPath,
+      Value<String?> artworkUrl,
+      Value<String> trackIdsJson,
+      Value<int> rowid,
+    });
+
+class $$DownloadedCollectionsTableFilterComposer
+    extends Composer<_$AppDatabase, $DownloadedCollectionsTable> {
+  $$DownloadedCollectionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isAlbum => $composableBuilder(
+    column: $table.isAlbum,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get albumSource => $composableBuilder(
+    column: $table.albumSource,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get albumId => $composableBuilder(
+    column: $table.albumId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get albumBrowseId => $composableBuilder(
+    column: $table.albumBrowseId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artist => $composableBuilder(
+    column: $table.artist,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get year => $composableBuilder(
+    column: $table.year,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artworkPath => $composableBuilder(
+    column: $table.artworkPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get trackIdsJson => $composableBuilder(
+    column: $table.trackIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$DownloadedCollectionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $DownloadedCollectionsTable> {
+  $$DownloadedCollectionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isAlbum => $composableBuilder(
+    column: $table.isAlbum,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get albumSource => $composableBuilder(
+    column: $table.albumSource,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get albumId => $composableBuilder(
+    column: $table.albumId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get albumBrowseId => $composableBuilder(
+    column: $table.albumBrowseId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artist => $composableBuilder(
+    column: $table.artist,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get year => $composableBuilder(
+    column: $table.year,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artworkPath => $composableBuilder(
+    column: $table.artworkPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get trackIdsJson => $composableBuilder(
+    column: $table.trackIdsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$DownloadedCollectionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $DownloadedCollectionsTable> {
+  $$DownloadedCollectionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<bool> get isAlbum =>
+      $composableBuilder(column: $table.isAlbum, builder: (column) => column);
+
+  GeneratedColumn<String> get albumSource => $composableBuilder(
+    column: $table.albumSource,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get albumId =>
+      $composableBuilder(column: $table.albumId, builder: (column) => column);
+
+  GeneratedColumn<String> get albumBrowseId => $composableBuilder(
+    column: $table.albumBrowseId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get artist =>
+      $composableBuilder(column: $table.artist, builder: (column) => column);
+
+  GeneratedColumn<int> get year =>
+      $composableBuilder(column: $table.year, builder: (column) => column);
+
+  GeneratedColumn<String> get artworkPath => $composableBuilder(
+    column: $table.artworkPath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get artworkUrl => $composableBuilder(
+    column: $table.artworkUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get trackIdsJson => $composableBuilder(
+    column: $table.trackIdsJson,
+    builder: (column) => column,
+  );
+}
+
+class $$DownloadedCollectionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $DownloadedCollectionsTable,
+          DownloadedCollectionRow,
+          $$DownloadedCollectionsTableFilterComposer,
+          $$DownloadedCollectionsTableOrderingComposer,
+          $$DownloadedCollectionsTableAnnotationComposer,
+          $$DownloadedCollectionsTableCreateCompanionBuilder,
+          $$DownloadedCollectionsTableUpdateCompanionBuilder,
+          (
+            DownloadedCollectionRow,
+            BaseReferences<
+              _$AppDatabase,
+              $DownloadedCollectionsTable,
+              DownloadedCollectionRow
+            >,
+          ),
+          DownloadedCollectionRow,
+          PrefetchHooks Function()
+        > {
+  $$DownloadedCollectionsTableTableManager(
+    _$AppDatabase db,
+    $DownloadedCollectionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DownloadedCollectionsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$DownloadedCollectionsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$DownloadedCollectionsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<bool> isAlbum = const Value.absent(),
+                Value<String?> albumSource = const Value.absent(),
+                Value<String?> albumId = const Value.absent(),
+                Value<String?> albumBrowseId = const Value.absent(),
+                Value<String?> artist = const Value.absent(),
+                Value<int?> year = const Value.absent(),
+                Value<String?> artworkPath = const Value.absent(),
+                Value<String?> artworkUrl = const Value.absent(),
+                Value<String> trackIdsJson = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DownloadedCollectionsCompanion(
+                id: id,
+                title: title,
+                isAlbum: isAlbum,
+                albumSource: albumSource,
+                albumId: albumId,
+                albumBrowseId: albumBrowseId,
+                artist: artist,
+                year: year,
+                artworkPath: artworkPath,
+                artworkUrl: artworkUrl,
+                trackIdsJson: trackIdsJson,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String title,
+                required bool isAlbum,
+                Value<String?> albumSource = const Value.absent(),
+                Value<String?> albumId = const Value.absent(),
+                Value<String?> albumBrowseId = const Value.absent(),
+                Value<String?> artist = const Value.absent(),
+                Value<int?> year = const Value.absent(),
+                Value<String?> artworkPath = const Value.absent(),
+                Value<String?> artworkUrl = const Value.absent(),
+                required String trackIdsJson,
+                Value<int> rowid = const Value.absent(),
+              }) => DownloadedCollectionsCompanion.insert(
+                id: id,
+                title: title,
+                isAlbum: isAlbum,
+                albumSource: albumSource,
+                albumId: albumId,
+                albumBrowseId: albumBrowseId,
+                artist: artist,
+                year: year,
+                artworkPath: artworkPath,
+                artworkUrl: artworkUrl,
+                trackIdsJson: trackIdsJson,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $DownloadedCollectionsTable,
+                    DownloadedCollectionRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $DownloadedCollectionsTable,
+                    DownloadedCollectionRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$DownloadedCollectionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $DownloadedCollectionsTable,
+      DownloadedCollectionRow,
+      $$DownloadedCollectionsTableFilterComposer,
+      $$DownloadedCollectionsTableOrderingComposer,
+      $$DownloadedCollectionsTableAnnotationComposer,
+      $$DownloadedCollectionsTableCreateCompanionBuilder,
+      $$DownloadedCollectionsTableUpdateCompanionBuilder,
+      (
+        DownloadedCollectionRow,
+        BaseReferences<
+          _$AppDatabase,
+          $DownloadedCollectionsTable,
+          DownloadedCollectionRow
+        >,
+      ),
+      DownloadedCollectionRow,
+      PrefetchHooks Function()
+    >;
 typedef $$SyncRunsTableCreateCompanionBuilder = SyncRunsCompanion Function({
   required String id,
   required String sourceId,
@@ -24600,6 +25647,8 @@ class $AppDatabaseManager {
       $$PlaybackQueueTableTableManager(_db, _db.playbackQueue);
   $$CacheEntriesTableTableManager get cacheEntries =>
       $$CacheEntriesTableTableManager(_db, _db.cacheEntries);
+  $$DownloadedCollectionsTableTableManager get downloadedCollections =>
+      $$DownloadedCollectionsTableTableManager(_db, _db.downloadedCollections);
   $$SyncRunsTableTableManager get syncRuns =>
       $$SyncRunsTableTableManager(_db, _db.syncRuns);
   $$DiscoveredFilesTableTableManager get discoveredFiles =>

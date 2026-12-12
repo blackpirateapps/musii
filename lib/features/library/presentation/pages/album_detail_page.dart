@@ -2,6 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
+import '../../../cache/presentation/collection_download_button.dart';
+import '../../../cache/presentation/collection_downloads.dart';
 import '../../../favorites/domain/album_favorite.dart';
 import '../widgets/album_detail_view.dart';
 import '../widgets/empty_state.dart';
@@ -41,17 +43,26 @@ class AlbumDetailPage extends ConsumerWidget {
 
     final album = data.album;
     final artistId = album.artistId;
+    final release = (
+      identity: (source: AlbumSource.drive, id: album.id),
+      browseId: album.id,
+      title: album.title,
+      artist: album.artistName,
+      year: album.year,
+      artworkPath: album.artworkPath,
+      artworkUrl: null,
+    );
     return AlbumDetailView(
-      album: (
-        identity: (source: AlbumSource.drive, id: album.id),
-        browseId: album.id,
-        title: album.title,
-        artist: album.artistName,
-        year: album.year,
-        artworkPath: album.artworkPath,
-        artworkUrl: null,
-      ),
+      album: release,
       tracks: data.tracks,
+      downloadAction: data.tracks.isEmpty
+          ? null
+          : CollectionDownloadButton(
+              collection: DownloadCollection.album(release),
+              compact: true,
+              visibleTracks: data.tracks,
+              loadTracks: () async => data.tracks,
+            ),
       onArtist: artistId == null
           ? null
           : () => Navigator.of(context).push(

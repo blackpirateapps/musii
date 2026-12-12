@@ -13,10 +13,13 @@ import 'package:musii/app/router/app_router.dart';
 import 'package:musii/app/theme/app_theme.dart';
 import 'package:musii/core/error/failures.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
+import 'package:musii/features/cache/presentation/collection_downloads.dart';
+import 'package:musii/features/favorites/domain/album_favorite.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/domain/entities/sync_progress.dart';
 import 'package:musii/features/library/presentation/pages/album_detail_page.dart';
 import 'package:musii/features/library/presentation/pages/artist_detail_page.dart';
+import 'package:musii/features/library/presentation/widgets/album_detail_view.dart';
 import 'package:musii/features/library/presentation/widgets/artist_detail_view.dart';
 import 'package:musii/features/library/presentation/widgets/library_surfaces.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
@@ -159,6 +162,7 @@ void main() {
     List<Track> driveTracks = const [_driveSong, _otherSong],
     List<Album> driveAlbums = const [_driveAlbum],
     List<Track> favorites = const [],
+    List<DownloadedCollection> downloads = const [],
     YouTubeMusicAccount? account = _owner,
     PlayerStateSnapshot player = const PlayerStateSnapshot(),
     Size size = const Size(400, 865),
@@ -210,6 +214,9 @@ void main() {
           ),
           playbackHistoryProvider.overrideWith((_) => Stream.value([])),
           favoriteTracksProvider.overrideWith((_) => Stream.value(favorites)),
+          downloadedCollectionsProvider.overrideWith(
+            (_) => Stream.value(downloads),
+          ),
           allTracksProvider('recent')
               .overrideWith((_) => Stream.value(driveTracks)),
           allTracksProvider(null)
@@ -291,6 +298,46 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, find.text('Exit'));
     expect(exits, 1);
+  });
+
+  testWidgets('downloaded albums open from Library using local tracks', (
+    tester,
+  ) async {
+    final downloaded = _youtubeSong.copyWith(
+      isPinnedOffline: true,
+      isCached: true,
+    );
+    final collection = DownloadCollection.album((
+      identity: (source: AlbumSource.youtube, id: 'saved_album'),
+      browseId: 'saved_album',
+      title: 'Offline Release',
+      artist: 'Test Artist',
+      year: null,
+      artworkPath: null,
+      artworkUrl: null,
+    ));
+    await mount(
+      tester,
+      account: null,
+      driveTracks: [downloaded, _driveSong],
+      downloads: [
+        (collection: collection, trackIds: [downloaded.id, _driveSong.id]),
+      ],
+    );
+
+    await _tap(tester, find.text('Downloads'));
+    final card = find.text(collection.title);
+    await tester.ensureVisible(card);
+    await _tap(tester, card);
+
+    final album = tester.widget<AlbumDetailView>(find.byType(AlbumDetailView));
+    expect(album.album.title, collection.title);
+    expect(album.tracks.map((track) => track.id), [downloaded.id]);
+    await _tap(tester, find.text('Play').first);
+    verify(
+      () =>
+          playback.playCollection([downloaded], startIndex: 0, shuffle: false),
+    ).called(1);
   });
 
   testWidgets('Library Favorites shows local favorites across sources', (

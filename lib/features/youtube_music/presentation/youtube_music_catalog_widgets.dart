@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/bootstrap/providers.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/error/failures.dart';
+import '../../cache/presentation/collection_download_button.dart';
+import '../../cache/presentation/collection_downloads.dart';
 import '../../favorites/domain/album_favorite.dart';
 import '../../jam/presentation/jam_providers.dart';
 import '../../library/domain/entities/music_entities.dart';
@@ -351,6 +353,45 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     return null;
   }
 
+  Future<List<Track>> _loadTracksForDownload() async {
+    final repository = ref.read(youtubeMusicRepositoryProvider);
+    final account = widget.account;
+    final collection = widget.collection;
+    final header = _albumHeader;
+    final tracks = <Track>[];
+    final pages = <String>{};
+    String? nextPage;
+    do {
+      if (collection.category == YouTubeMusicCategory.albums) {
+        final page = await repository.browseAlbum(
+          (
+            browseId: collection.browseId,
+            category: collection.category,
+            title: header?.title ?? collection.title,
+            subtitle: collection.subtitle,
+            artworkUrl: header?.artworkUrl ?? collection.artworkUrl,
+          ),
+          nextPage: nextPage,
+          account: account,
+        );
+        tracks.addAll(page.tracks);
+        nextPage = page.nextPage;
+      } else {
+        final page = await repository.browseCollection(
+          collection.browseId,
+          nextPage: nextPage,
+          account: account,
+        );
+        tracks.addAll(page.sections.expand((section) => section.tracks));
+        nextPage = page.nextPage;
+      }
+      if (nextPage != null && !pages.add(nextPage)) {
+        throw const CacheFailure('YouTube Music repeated a page. Try again.');
+      }
+    } while (nextPage != null);
+    return tracks;
+  }
+
   Widget _buildAlbum(BuildContext context) {
     final collection = widget.collection;
     final header = _albumHeader;
@@ -363,17 +404,26 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
         _albumTracks.firstOrNull?.artistName ??
         collection.subtitle?.split(' • ').firstOrNull;
     final artistId = header?.artistId;
+    final AlbumFavorite album = (
+      identity: (source: AlbumSource.youtube, id: playlistId ?? browseId),
+      browseId: browseId,
+      title: header?.title ?? collection.title,
+      artist: artist,
+      year: header?.year,
+      artworkPath: null,
+      artworkUrl: header?.artworkUrl ?? collection.artworkUrl,
+    );
     return AlbumDetailView(
-      album: (
-        identity: (source: AlbumSource.youtube, id: playlistId ?? browseId),
-        browseId: browseId,
-        title: header?.title ?? collection.title,
-        artist: artist,
-        year: header?.year,
-        artworkPath: null,
-        artworkUrl: header?.artworkUrl ?? collection.artworkUrl,
-      ),
+      album: album,
       tracks: _albumTracks,
+      downloadAction: _albumTracks.isEmpty && _nextPage == null
+          ? null
+          : CollectionDownloadButton(
+              collection: DownloadCollection.album(album),
+              visibleTracks: _albumTracks,
+              loadTracks: _loadTracksForDownload,
+              compact: true,
+            ),
       onArtist: artist == null || artistId == null
           ? null
           : () => openYouTubeMusicCollection(context, (
@@ -584,9 +634,22 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     if (collection.category == YouTubeMusicCategory.artists) {
       return _buildArtist();
     }
+    final tracks = _sections.expand((section) => section.tracks).toList();
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         middle: Text(collection.title, overflow: TextOverflow.ellipsis),
+        trailing: tracks.isEmpty && _nextPage == null
+            ? null
+            : CollectionDownloadButton(
+                collection: DownloadCollection(
+                  id: 'playlist:youtube:${collection.browseId}',
+                  title: collection.title,
+                  artworkUrl: collection.artworkUrl,
+                ),
+                visibleTracks: tracks,
+                loadTracks: _loadTracksForDownload,
+                compact: true,
+              ),
       ),
       child: SafeArea(
         child: CustomScrollView(
@@ -618,10 +681,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                   ),
                 ),
               ),
-            YouTubeMusicTrackSliver(
-              tracks: [for (final section in _sections) ...section.tracks],
-              showPlayButton: true,
-            ),
+            YouTubeMusicTrackSliver(tracks: tracks, showPlayButton: true),
             SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
           ],
