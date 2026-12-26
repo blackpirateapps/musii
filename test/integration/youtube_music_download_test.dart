@@ -206,7 +206,11 @@ void main() {
       final localFile = await reopened.getCachedAudioFile(track.id);
       expect(await localFile?.readAsBytes(), [1, 2, 3, 4, 5]);
       expect(await reopened.getOfflinePinnedCount(), 1);
+      expect(await reopened.watchOfflineDownloads().first, [
+        (trackId: track.id, title: track.title, artist: null, bytes: 5),
+      ]);
       expect((await reopened.unpinTrackOffline(track.id)).isSuccess, isTrue);
+      expect(await reopened.watchOfflineDownloads().first, isEmpty);
       expect(await reopened.getCachedAudioFile(track.id), isNull);
       expect(await localFile?.exists(), isFalse);
       verifyZeroInteractions(drive);

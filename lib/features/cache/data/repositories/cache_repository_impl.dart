@@ -15,7 +15,8 @@ import '../../../settings/data/repositories/settings_repository_impl.dart';
 import '../../../youtube_music/data/youtube_music_client.dart';
 import '../../../youtube_music/domain/youtube_music_link.dart';
 import '../youtube_audio_download.dart';
-import '../../domain/entities/cache_entry.dart' show CacheRepository;
+import '../../domain/entities/cache_entry.dart'
+    show CacheRepository, OfflineDownload;
 
 class CacheRepositoryImpl implements CacheRepository {
   final AppDatabase _database;
@@ -27,6 +28,7 @@ class CacheRepositoryImpl implements CacheRepository {
   static const _youtubeCacheLimit = 5;
 
   String? _currentlyPlayingTrackId;
+  final _pendingOfflineRemovals = <String>{};
   final Map<String, StreamController<double?>> _progressControllers = {};
   final Map<String, Future<Result<File, AppFailure>>> _inFlightDownloads = {};
   final Map<String, _YouTubeDownload> _youtubeDownloads = {};
@@ -44,7 +46,42 @@ class CacheRepositoryImpl implements CacheRepository {
 
   @override
   void setCurrentlyPlayingTrackId(String? trackId) {
+    final previous = _currentlyPlayingTrackId;
     _currentlyPlayingTrackId = trackId;
+    if (previous != null &&
+        previous != trackId &&
+        _pendingOfflineRemovals.remove(previous)) {
+      unawaited(_removeReleasedDownload(previous));
+    }
+  }
+
+  Future<void> _removeReleasedDownload(String trackId) async {
+    try {
+      final removed = await _database.transaction(() async {
+        final entry =
+            await (_database.select(_database.cacheEntries)..where(
+                  (row) =>
+                      row.trackId.equals(trackId) &
+                      row.isPinnedOffline.equals(false) &
+                      row.state.equals('cached'),
+                ))
+                .getSingleOrNull();
+        if (entry == null) return false;
+        if (trackId == _currentlyPlayingTrackId) {
+          _pendingOfflineRemovals.add(trackId);
+          return false;
+        }
+        await _discardEntry(entry);
+        return true;
+      });
+      if (removed) await _removeUnreferencedAudio();
+    } catch (error) {
+      AppLogger.warning(
+        LogCategory.cache,
+        'Could not remove released download',
+        error,
+      );
+    }
   }
 
   Future<TrackRow?> _findTrack(String trackId) => (_database.select(
@@ -505,18 +542,19 @@ class CacheRepositoryImpl implements CacheRepository {
   Future<Result<void, AppFailure>> unpinTrackOffline(String trackId) async {
     try {
       final removed = await _database.transaction(() async {
-        await _setPinned(trackId, false);
         final track = await _findTrack(trackId);
-        if (track?.youtubeVideoId == null) return false;
-        if (trackId == _currentlyPlayingTrackId) {
-          await _trimYouTubeCache(limit: _youtubeCacheLimit);
-          return true;
-        }
+        if (track?.isPinnedOffline != true) return false;
+        await _setPinned(trackId, false);
         final entry = await (_database.select(
           _database.cacheEntries,
         )..where((row) => row.trackId.equals(trackId))).getSingleOrNull();
-        if (entry != null) await _discardEntry(entry);
-        return entry != null;
+        if (entry == null) return false;
+        if (trackId == _currentlyPlayingTrackId) {
+          _pendingOfflineRemovals.add(trackId);
+          return false;
+        }
+        await _discardEntry(entry);
+        return true;
       });
       if (removed) await _removeUnreferencedAudio();
       return const Result.success(null);
@@ -687,6 +725,41 @@ class CacheRepositoryImpl implements CacheRepository {
       _database.tracks,
     )..where((tbl) => tbl.isPinnedOffline.equals(true))).get();
     return count.length;
+  }
+
+  @override
+  Stream<List<OfflineDownload>> watchOfflineDownloads() {
+    final tracks = _database.tracks;
+    final entries = _database.cacheEntries;
+    final query =
+        _database.select(entries).join([
+            innerJoin(tracks, tracks.id.equalsExp(entries.trackId)),
+          ])
+          ..where(
+            entries.isPinnedOffline.equals(true) &
+                entries.state.equals('cached'),
+          )
+          ..orderBy([
+            OrderingTerm.asc(tracks.normalizedTitle),
+            OrderingTerm.asc(tracks.id),
+          ]);
+    return query.watch().asyncMap((rows) async {
+      final downloads = <OfflineDownload>[];
+      for (final row in rows) {
+        final track = row.readTable(tracks);
+        final entry = row.readTable(entries);
+        final stat = await FileStat.stat(entry.localPath);
+        if (stat.type == FileSystemEntityType.file) {
+          downloads.add((
+            trackId: track.id,
+            title: track.title,
+            artist: track.artistName,
+            bytes: stat.size,
+          ));
+        }
+      }
+      return downloads;
+    });
   }
 
   @override

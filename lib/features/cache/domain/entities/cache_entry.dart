@@ -47,6 +47,13 @@ class CacheEntry {
   });
 }
 
+typedef OfflineDownload = ({
+  String trackId,
+  String title,
+  String? artist,
+  int bytes,
+});
+
 abstract class CacheRepository {
   Future<Result<File, AppFailure>> getOrDownloadTrack(
     Track track, {
@@ -61,6 +68,7 @@ abstract class CacheRepository {
   Future<Result<void, AppFailure>> clearCache({bool includePinned = false});
   Future<int> getTotalCacheSize();
   Future<int> getOfflinePinnedCount();
+  Stream<List<OfflineDownload>> watchOfflineDownloads();
   Stream<int> watchCacheSize();
   Stream<double?> watchDownloadProgress(String trackId);
   Future<bool> isTrackCached(String trackId);

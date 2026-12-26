@@ -19,6 +19,7 @@ import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
 import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
 import '../../domain/entities/app_theme_mode.dart';
+import 'manage_downloads_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -312,7 +313,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 CupertinoIcons.tray_fill,
                 CupertinoColors.systemIndigo,
               ),
-              title: const Text('Current Cache Usage'),
+              title: const Text('Audio Storage Used'),
               trailing: Text(
                 _formatBytes(cacheSize),
                 style: TextStyle(
@@ -333,6 +334,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
                   color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                ),
+              ),
+            ),
+            CupertinoListTile.notched(
+              leading: const _SettingsIcon(
+                CupertinoIcons.cloud_download,
+                CupertinoColors.systemGreen,
+              ),
+              title: const Text('Manage Downloads'),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () => Navigator.of(context).push(
+                CupertinoPageRoute<void>(
+                  builder: (_) => const ManageDownloadsPage(),
                 ),
               ),
             ),

@@ -9,7 +9,9 @@ import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/constants/app_constants.dart';
 import 'package:musii/core/database/app_database.dart';
+import 'package:musii/core/result/result.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
+import 'package:musii/features/cache/domain/entities/cache_entry.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/domain/entities/sync_progress.dart';
@@ -26,6 +28,8 @@ import 'package:musii/features/settings/presentation/pages/settings_page.dart';
 class _MusicLibrary extends Mock implements MusicLibraryRepository {}
 
 class _Playback extends Mock implements PlaybackRepository {}
+
+class _Cache extends Mock implements CacheRepository {}
 
 void main() {
   setUp(() {
@@ -495,6 +499,15 @@ void main() {
       (tester) async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
+        final cache = _Cache();
+        final downloads = StreamController<List<OfflineDownload>>();
+        addTearDown(downloads.close);
+        when(cache.watchOfflineDownloads).thenAnswer((_) => downloads.stream);
+        when(() => cache.unpinTrackOffline(sampleTrack.id))
+            .thenAnswer((_) async {
+              downloads.add([]);
+              return const Success(null);
+            });
         tester.view.physicalSize = const Size(800, 1400);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
@@ -504,6 +517,7 @@ void main() {
           ProviderScope(
             overrides: [
               appDatabaseProvider.overrideWithValue(db),
+              cacheRepositoryProvider.overrideWithValue(cache),
               currentUserProvider.overrideWith((ref) => Stream.value(null)),
               cacheSizeProvider.overrideWith(
                 (ref) => Stream.value(1024 * 1024 * 50),
@@ -527,8 +541,29 @@ void main() {
         expect(find.text('Appearance'), findsOneWidget);
         expect(find.text('About'), findsOneWidget);
         expect(find.text('Gapless Playback'), findsOneWidget);
-        expect(find.text('Current Cache Usage'), findsOneWidget);
+        expect(find.text('Audio Storage Used'), findsOneWidget);
         expect(find.text('Automatic Cache Limit'), findsOneWidget);
+        await tester.tap(find.text('Manage Downloads'));
+        downloads.add([
+          (
+            trackId: sampleTrack.id,
+            title: sampleTrack.title,
+            artist: sampleTrack.artistName,
+            bytes: 1024 * 1024 * 50,
+          ),
+        ]);
+        await tester.pumpAndSettle();
+        expect(find.text('1 song · 50.0 MB'), findsOneWidget);
+        expect(find.text(sampleTrack.title), findsOneWidget);
+        await tester.tap(find.byIcon(CupertinoIcons.trash));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Remove'));
+        await tester.pumpAndSettle();
+        expect(find.text('No Downloaded Songs'), findsOneWidget);
+        verify(() => cache.unpinTrackOffline(sampleTrack.id)).called(1);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
         await tester.tap(find.text('Music Sources'));
         await tester.pumpAndSettle();
         expect(find.text('Google Drive'), findsOneWidget);
