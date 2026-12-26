@@ -10,11 +10,15 @@ import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.
 import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/widgets/audio_info_sheet.dart';
+import 'package:musii/features/playback/data/repositories/playback_repository_impl.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
+import 'package:musii/features/playback/domain/entities/sleep_timer.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
 
 class MockPlaybackRepository extends Mock implements PlaybackRepository {}
+
+class _MockAudioHandler extends Mock implements MusiiAudioHandler {}
 
 void main() {
   const testTrack = Track(
@@ -30,6 +34,64 @@ void main() {
     durationMs: 243000,
     fileSize: 21500000,
   );
+
+  testWidgets('Now Playing can set and cancel an end-of-song sleep timer', (
+    tester,
+  ) async {
+    final timer = SoloSleepTimerController();
+    addTearDown(timer.dispose);
+    final audio = _MockAudioHandler();
+    when(() => audio.setSleepTimer(minutes: 30, endOfSong: true))
+        .thenAnswer((_) {
+          timer.start(const SoloSleepTimer.atSongEnd('current'), () {});
+          return true;
+        });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          musiiAudioHandlerProvider.overrideWithValue(audio),
+          soloSleepTimerProvider.overrideWithValue(timer),
+          playerStateProvider.overrideWith(
+            (ref) => Stream.value(
+              const PlayerStateSnapshot(
+                currentTrack: testTrack,
+                duration: Duration(minutes: 4),
+                position: Duration(minutes: 1),
+                isPlaying: true,
+              ),
+            ),
+          ),
+          isTrackFavoriteProvider(testTrack.id)
+              .overrideWith((ref) => Stream.value(false)),
+          trackLyricsProvider(testTrack.id)
+              .overrideWith((ref) => Stream.value(null)),
+        ],
+        child: const CupertinoApp(home: NowPlayingPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final moon = find.byKey(const Key('sleep-timer-button'));
+    await tester.ensureVisible(moon);
+    await tester.tap(moon);
+    await tester.pumpAndSettle();
+    expect(find.text('Sleep Timer'), findsOneWidget);
+    expect(find.text('15 minutes'), findsOneWidget);
+    await tester.tap(find.byType(CupertinoSwitch));
+    await tester.pumpAndSettle();
+    expect(find.text('15 minutes'), findsNothing);
+    await tester.tap(find.text('Start Timer'));
+    await tester.pumpAndSettle();
+    verify(() => audio.setSleepTimer(minutes: 30, endOfSong: true)).called(1);
+    expect(find.text('Sleep timer · 3:00', findRichText: true), findsOneWidget);
+
+    await tester.ensureVisible(moon);
+    await tester.tap(moon);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel Sleep Timer'));
+    await tester.pumpAndSettle();
+    expect(timer.value, isNull);
+    expect(find.text('Sleep timer · 3:00', findRichText: true), findsNothing);
+  });
 
   testWidgets('NowPlayingPage renders complete visual authority components', (
     tester,
@@ -124,7 +186,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Action Sheet items
-    expect(find.byType(TrackOverflowSheet), findsOneWidget);
+    final overflow = find.byType(TrackOverflowSheet);
+    expect(
+      ModalRoute.of(tester.element(overflow)),
+      isA<CupertinoSheetRoute<void>>(),
+    );
     expect(find.text('Play Next'), findsOneWidget);
     expect(find.text('Add to Queue'), findsOneWidget);
     expect(find.text('Add to Playlist'), findsOneWidget);
@@ -132,6 +198,10 @@ void main() {
     expect(find.text('Download for Offline'), findsOneWidget);
     expect(find.text('Lyrics'), findsOneWidget);
     expect(find.text('Audio Information'), findsOneWidget);
+
+    await tester.tapAt(const Offset(100, 16));
+    await tester.pumpAndSettle();
+    expect(overflow, findsNothing);
   });
 
   testWidgets('YouTube audio information updates from the selected stream', (
@@ -328,7 +398,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Playing Next'), findsOneWidget);
+    final queueTitle = find.text('Playing Next');
+    expect(
+      ModalRoute.of(tester.element(queueTitle)),
+      isA<CupertinoSheetRoute<void>>(),
+    );
   });
 
   testWidgets(

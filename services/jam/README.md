@@ -27,7 +27,7 @@ Workers Free allows 100,000 Worker requests per day. SQLite-backed Durable Objec
 
 Each member can request 10 socket tickets and send 60 ordinary playback or queue commands per rolling minute. Valid commands count even when rejected, such as adding to a full queue. Authorized `next` and `playTrack` commands are exempt.
 
-The queue accepts up to 50 entries. Longer titles and artist names can reach the serialized size limit sooner. The Worker calculates the queue budget using the legacy 8 KiB snapshot and reserves 2,000 bytes for changes in playback and membership. `QUEUE_FULL` signals the 50-entry cap and `QUEUE_METADATA_LIMIT` signals the serialized size cap.
+Updated clients advertise `largeQueue: true` on their socket tickets. They can start a collection with its first song and send the rest with `appendCollection`. The Worker preserves the order and acknowledges each batch. Clear Up Next cancels pending imports. Expanded rooms hold up to 200 upcoming entries. Older clients receive a preview containing up to 50 entries within the legacy snapshot size. Rooms using the legacy queue retain the 50-entry and metadata size limits until an updated client submits a collection.
 
 ## Song Turn
 

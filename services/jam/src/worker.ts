@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { RoomChat } from './chat';
 import {
   type Ack, type ServerMessage, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ChatErrorCode, chatBody, chatClientId, isTurnAction, maxMembers, maxMessageBytes, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ChatErrorCode, chatBody, chatClientId, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
@@ -25,7 +25,7 @@ const releaseAppLinks = {
 };
 
 type SocketAttachment = {
-  memberId: string; socketId: string; reportedEntry?: string; chat?: boolean;
+  memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -174,7 +174,7 @@ export class JamRoom extends DurableObject<Env> {
     });
   }
 
-  private publish(state: State, removedId?: string) {
+  private publish(state: State, removedId?: string, sleepDepartures?: ReadonlySet<string>) {
     for (const socket of this.ctx.getWebSockets()) {
       const attachment = socket.deserializeAttachment() as SocketAttachment;
       if (isTerminal(state)) {
@@ -183,8 +183,13 @@ export class JamRoom extends DurableObject<Env> {
       } else {
         const member = state.members.find((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId);
         if (member) {
-          send(socket, snapshot(state, attachment.memberId, member.songTurn));
+          send(socket, snapshot(state, attachment.memberId, member.songTurn, attachment.sleepTimer, attachment.largeQueue));
         } else {
+          if (sleepDepartures?.has(attachment.memberId)) {
+            send(socket, { type: 'room_ended', reason: 'SLEEP_TIMER_EXPIRED' });
+            close(socket, 'SLEEP_TIMER_EXPIRED');
+            continue;
+          }
           if (attachment.memberId === removedId) send(socket, { type: 'room_ended', reason: 'REMOVED' });
           close(socket, 'MEMBERSHIP_REPLACED');
         }
@@ -210,9 +215,10 @@ export class JamRoom extends DurableObject<Env> {
       return;
     }
     const previousRevision = stored.revision;
-    const next = advance(stored, now);
+    const sleepDepartures = new Set<string>();
+    const next = advance(stored, now, sleepDepartures);
     await this.commit(next, now);
-    if (isTerminal(next) || next.revision !== previousRevision) this.publish(next);
+    if (isTerminal(next) || next.revision !== previousRevision) this.publish(next, undefined, sleepDepartures);
     return next;
   }
 
@@ -355,7 +361,10 @@ export class JamRoom extends DurableObject<Env> {
     if (presenceChanged) room.revision++;
     await this.commit(room);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ memberId: found.memberId, socketId: found.socketId } satisfies SocketAttachment);
+    server.serializeAttachment({
+      memberId: found.memberId, socketId: found.socketId, sleepTimer: authorization.sleepTimer === true,
+      largeQueue: authorization.largeQueue === true,
+    } satisfies SocketAttachment);
     this.publish(room);
     return new Response(null, {
       status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': protocol, 'Cache-Control': 'no-store' },
@@ -415,7 +424,11 @@ export class JamRoom extends DurableObject<Env> {
           if (!takeRateSlot(sender.ticketUse, now, 10)) throw new RequestError('RATE_LIMITED', 429);
           const ticket = id(32);
           sender.tickets = sender.tickets.filter((item) => item.expires > now);
-          sender.tickets.push({ hash: await digest(ticket), expires: now + 30_000, songTurn: capabilities.songTurn === true });
+          sender.tickets.push({
+            hash: await digest(ticket), expires: now + 30_000,
+            songTurn: capabilities.songTurn === true, sleepTimer: capabilities.sleepTimer === true,
+            largeQueue: capabilities.largeQueue === true,
+          });
           await this.commit(state);
           return json({ ticket });
         }
@@ -498,12 +511,22 @@ export class JamRoom extends DurableObject<Env> {
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     const received = this.now();
     return this.ordered(async () => {
-      if (typeof message !== 'string' || encoder.encode(message).length > maxMessageBytes) {
+      const attachment = socket.deserializeAttachment() as SocketAttachment;
+      const maxBytes = attachment.largeQueue ? maxCollectionMessageBytes : maxMessageBytes;
+      const bytes = typeof message === 'string' && message.length <= maxBytes ? encoder.encode(message).length : Infinity;
+      if (typeof message !== 'string' || bytes > maxBytes) {
         socket.close(1009, 'MESSAGE_TOO_LARGE');
         return;
       }
       let data: Record<string, unknown>;
-      try { data = object(JSON.parse(message)); } catch { return; }
+      try { data = object(JSON.parse(message)); } catch {
+        if (bytes > maxMessageBytes) socket.close(1009, 'MESSAGE_TOO_LARGE');
+        return;
+      }
+      if (bytes > maxMessageBytes && (data.type !== 'command' || !isCollectionAction(data.action))) {
+        socket.close(1009, 'MESSAGE_TOO_LARGE');
+        return;
+      }
       const chatting = data.type === 'chat_sync' || data.type === 'chat_send';
       const chatRejection = (code: ChatErrorCode) => {
         if (chatting) send(socket, {
@@ -523,7 +546,6 @@ export class JamRoom extends DurableObject<Env> {
         close(socket, 'ROOM_ENDED');
         return;
       }
-      const attachment = socket.deserializeAttachment() as SocketAttachment;
       const { memberId, socketId } = attachment;
       const sender = state.members.find((m) => m.memberId === memberId && m.socketId === socketId);
       if (!sender) {
@@ -574,14 +596,14 @@ export class JamRoom extends DurableObject<Env> {
       let ack: Ack;
       let allowed = false;
       try {
-        const parsed = command(data);
+        const parsed = command(data, attachment.largeQueue);
         // Track changes are coalesced for listeners even in a long burst.
         allowed = hasCommandOutcome(state, sender, parsed.commandId, now) ||
           coalescesTrackChange(parsed.action) && (sender.role === 'host' || state.guestControls === true) ||
           takeRateSlot(sender.commandUse, now, 60);
         if (!allowed) throw new RequestError('RATE_LIMITED', 429);
         // Keep collection retries idempotent without storing whole track lists in the room record.
-        const payload = parsed.action === 'playCollection' || parsed.action === 'enqueueCollection'
+        const payload = isCollectionAction(parsed.action)
           ? 'sha256:' + await digest(JSON.stringify(parsed)) : undefined;
         ack = commandOutcome(state, sender, parsed, now, payload);
       } catch (error) {
@@ -596,7 +618,7 @@ export class JamRoom extends DurableObject<Env> {
       send(socket, ack);
       if (ack.code === 'STALE_PLAYBACK' || ack.code === 'STALE_QUEUE' || ack.code === 'HOST_ONLY' ||
           (isTurnAction(data.action) && !ack.accepted)) {
-        send(socket, snapshot(state, memberId, sender.songTurn));
+        send(socket, snapshot(state, memberId, sender.songTurn, attachment.sleepTimer, attachment.largeQueue));
       }
     });
   }

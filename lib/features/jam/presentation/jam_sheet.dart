@@ -10,8 +10,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/bootstrap/providers.dart';
 import '../../cache/presentation/track_title.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
+import '../../playback/presentation/widgets/sleep_timer_sheet.dart';
 import '../../youtube_music/domain/youtube_music_collection.dart';
 import '../../youtube_music/presentation/youtube_music_search_provider.dart';
 import '../data/jam_chat.dart';
@@ -49,14 +51,23 @@ Future<void> showJamSheet(
   JamController controller, {
   bool create = false,
   JamInvite? invite,
+  bool fromNowPlaying = false,
 }) async {
   if (_openJamSheets[controller] case final open?) {
     if (invite == null) return;
     await open;
     if (!context.mounted) return;
-    return showJamSheet(context, controller, invite: invite);
+    return showJamSheet(
+      context,
+      controller,
+      invite: invite,
+      fromNowPlaying: fromNowPlaying,
+    );
   }
-  final sheet = showCupertinoModalPopup<void>(
+  final showSheet = fromNowPlaying
+      ? showCupertinoModalSheet
+      : showCupertinoModalPopup<void>;
+  final sheet = showSheet(
     context: context,
     barrierColor: const Color(0x4D000000),
     semanticsDismissible: true,

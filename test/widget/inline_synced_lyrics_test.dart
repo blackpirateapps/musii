@@ -692,7 +692,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Full LyricsSheet should now be displayed
-      expect(find.byType(LyricsSheet), findsOneWidget);
+      expect(
+        ModalRoute.of(tester.element(find.byType(LyricsSheet))),
+        isA<CupertinoSheetRoute<void>>(),
+      );
       expect(find.text('Lyrics'), findsOneWidget);
     });
 

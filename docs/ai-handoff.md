@@ -55,6 +55,13 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
 ## 3. Subsystems & Features
 
 The [Now Playing and lyrics audit](now-playing-audit.md) tracks playback UI fixes and the Android performance baseline.
+
+### Sleep timer
+
+Now Playing opens a Cupertino sleep-timer sheet from the moon button. The audio handler pauses solo playback at a preset deadline or at the current queue item's completion, before auto-advance or repeat. Skipping an armed song also triggers the timer. The local timer belongs to the audio handler and clears when joining Jam.
+
+Mobile and browser clients opt in with `sleepTimer: true` when they request a socket ticket. Their Jam snapshots include `sleepTimers`. The Durable Object owns expiry and uses its playback anchor for end-of-song timers, so pausing or seeking updates the countdown. A guest's timer removes that member. A host's timer ends the room or promotes the chosen connected guest in the same room update, preserving the queue and playback anchor. If the guest is unavailable, the room ends. The promoted member's existing guest timer clears because their role changed. The updated Worker must be deployed for the app to enable Jam timers.
+
 Both rounds of the music library audit are resolved. The reports retain the original reproductions and record the fix for each of the 25 findings. [Round 1](music-library-audit.md) · [Round 2](music-library-audit-round-2.md)
 
 The music library regressions cover Unicode identity repair on incremental sync, literal search and live search refresh, shared-account membership, resumed deletion checks, verified offline audio, and precise playlist entry removal. The audit reports contain the verification results for their respective revisions.
@@ -93,6 +100,7 @@ Located in `lib/features/playback/presentation/pages/now_playing_page.dart`:
 - **Left-Aligned Track Metadata**: Song title, artist name, and album name with Cupertino typography and ellipsis truncation.
 - **Technical Pill Badge**: Displays exact audio format and bitrate (e.g., `FLAC · 706 kbps`, `MP3 · 320 kbps`) in a translucent rounded pill container with adaptive background contrast (`isDarkBackground`).
 - **More Actions Button**: Circular translucent Cupertino button (`...`) opening a contextual action sheet (Album, Artist, Lyrics, Share, Favorite, Download).
+- Now Playing opens More, Lyrics, Jam, and Playing Next with the same native Cupertino sheet transition as Sleep Timer. The playback sheets keep their bottom-aligned layouts, scroll behavior, and tap-outside dismissal.
 - **Apple Music-Style Scrubber**: Custom Material `SliderTheme` + `Slider` with thin 4px track, small 6px thumb radius, white active track, and semi-transparent gray inactive track. Uses selective Material import (`show Slider, SliderTheme, SliderThemeData, ...`).
 - **5-Control Playback Cluster**:
   - Shuffle toggle with active highlight.
@@ -552,7 +560,9 @@ Now Playing and the Jam sheet enable Play when the room has a resumable track or
 
 When a burst fills the in-flight command limit, Android keeps the latest unsubmitted direct song selection and sends it when a command is acknowledged. The catalog dock and Now Playing show that the selection is waiting. A disconnect or a newer Next action cancels the deferred selection.
 
-Collection Play and Shuffle submit the loaded songs in one ordered Jam command. A member with playback controls starts the first eligible song and puts the remaining songs ahead of the existing queue. A guest without playback controls appends the ordered songs. The Worker acknowledges how many songs fit, and the catalog dock lists any skipped titles. Individual song taps and **Add to Jam** still submit one song.
+Collection Play and Shuffle start the first eligible song on an updated Worker, then add the remaining songs in ordered background batches. The playlist Play button follows YouTube Music continuation pages. Missing durations use saved track metadata or a batched catalog lookup before individual fallbacks. The Worker inserts a playing collection ahead of the old queue, appends collections from guests without playback control, and rejects pending additions after Clear Up Next. The catalog dock reports accepted and skipped songs.
+
+Updated Android and browser clients negotiate the expanded Jam queue when requesting a socket ticket. The Worker supports 200 upcoming entries and sends legacy clients a bounded queue preview. Older Workers still use the one-command collection path and its smaller limits.
 
 **Clear Up Next** is available on Android and the browser when the Worker advertises support and the member has queue-edit permission. One command removes every upcoming occurrence and updates any pending queue transition. The current song continues on its existing playback anchor.
 

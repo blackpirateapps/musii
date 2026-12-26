@@ -47,6 +47,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
                 "getHome", "getExplore", "searchSongs", "searchCollections", "getCollection", "getAlbumNames",
+                "getTrackDurations",
             )
         ) {
             result.notImplemented()
@@ -99,6 +100,9 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                         session,
                     )
                     "getAlbumNames" -> catalog.getAlbumNames(
+                        call.argument<List<String>>("videoIds").orEmpty(),
+                    )
+                    "getTrackDurations" -> catalog.getTrackDurations(
                         call.argument<List<String>>("videoIds").orEmpty(),
                     )
                     "getLyrics" -> catalog.getLyrics(videoId!!)

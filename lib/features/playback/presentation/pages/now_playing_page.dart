@@ -28,6 +28,7 @@ import '../../../lyrics/presentation/pages/lyrics_sheet.dart';
 import '../../../last_fm/presentation/providers/last_fm_providers.dart';
 import '../../domain/entities/playback_state.dart';
 import '../widgets/now_playing_inline_lyrics.dart';
+import '../widgets/sleep_timer_sheet.dart';
 import 'queue_page.dart';
 import '../../../cache/presentation/track_title.dart';
 
@@ -102,6 +103,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     final track = ref.watch(currentTrackDetailsProvider).track;
     final jam = ref.watch(jamControlsProvider).value;
     final inJam = jam?.joined == true;
+    final jamController = inJam ? ref.watch(jamControllerProvider) : null;
     final emptyJam = inJam && track == null;
     final locallySuspended = jam?.suspended ?? false;
     final sharedControls = !inJam || jam!.transport;
@@ -285,6 +287,19 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                 ],
                               ),
                             ),
+
+                            if (jamController != null)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm,
+                                ),
+                                child: JamSleepCountdowns(
+                                  jam: jamController,
+                                  allowEditing: true,
+                                ),
+                              )
+                            else
+                              const SoloSleepCountdown(),
 
                             // Floating Artwork with Left/Right Swipe Gestures
                             Padding(
@@ -764,7 +779,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
 
                                 const SizedBox(height: AppSpacing.xl),
 
-                                // Bottom Secondary Controls (Favorite, Lyrics, Queue)
+                                // Bottom secondary controls.
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: AppSpacing.xxl,
@@ -846,6 +861,8 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                           ),
                                         ),
                                       ),
+
+                                      SleepTimerButton(jam: jamController),
 
                                       // Queue
                                       CupertinoButton(

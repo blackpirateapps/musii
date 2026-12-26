@@ -17,6 +17,7 @@ import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/listenbrainz/data/listenbrainz_playback_coordinator.dart';
 import 'package:musii/features/playback/data/repositories/playback_repository_impl.dart';
+import 'package:musii/features/playback/domain/entities/sleep_timer.dart';
 import 'package:musii/features/recently_played/data/repositories/recently_played_repository_impl.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
@@ -570,6 +571,99 @@ void main() {
         playback.playbackState.value.shuffleMode,
         AudioServiceShuffleMode.none,
       );
+    },
+  );
+
+  test(
+    'a solo song-end sleep timer pauses before the queue advances',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      const client = YouTubeMusicClient(channel);
+      const current = Track(
+        id: 'youtube_dQw4w9WgXcQ',
+        sourceId: 'source_youtube_music',
+        youtubeVideoId: videoId,
+        title: 'Current song',
+        normalizedTitle: 'current song',
+        albumName: 'Album',
+        durationMs: 23_000,
+      );
+    registerFallbackValue(current);
+      final catalog = YouTubeMusicRepository(
+        database,
+        client,
+        YouTubeMusicAccountRepository(InMemoryCredentialStore(), client),
+      );
+      await catalog.saveTracks([current]);
+
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {'url': 'https://example.com/audio'},
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final player = _Player();
+      final states = StreamController<PlayerState>.broadcast(sync: true);
+      addTearDown(states.close);
+      final completed = Completer<void>();
+      final recents = _Recents();
+      when(() => recents.recordPlayback(current.id, 23_000, true))
+          .thenAnswer((_) async {
+            completed.complete();
+          });
+      when(() => player.errorStream).thenAnswer((_) => const Stream.empty());
+      when(() => player.playbackEventStream)
+          .thenAnswer((_) => const Stream.empty());
+      when(() => player.playerStateStream).thenAnswer((_) => states.stream);
+      when(() => player.positionStream).thenAnswer((_) => const Stream.empty());
+      when(() => player.durationStream).thenAnswer((_) => const Stream.empty());
+      when(() => player.play()).thenAnswer((_) async {});
+      when(() => player.pause()).thenAnswer((_) async {});
+      when(() => player.position).thenReturn(Duration.zero);
+      when(() => player.duration).thenReturn(const Duration(seconds: 23));
+      when(() => player.playing).thenReturn(false);
+      when(() => player.speed).thenReturn(1);
+      when(() => player.bufferedPosition).thenReturn(Duration.zero);
+      when(() => player.processingState).thenReturn(ProcessingState.ready);
+      when(
+        () => player.setUrl(
+          any(),
+          initialPosition: any(named: 'initialPosition'),
+        ),
+      ).thenAnswer((_) async => const Duration(seconds: 23));
+      final connectivity = _Connectivity();
+      when(() => connectivity.isWifiConnected()).thenAnswer((_) async => false);
+      final sleepTimer = SoloSleepTimerController();
+      addTearDown(sleepTimer.dispose);
+      final handler = MusiiAudioHandler(
+        cacheRepository: _DriveCache(),
+        recentlyPlayedRepository: recents,
+        database: database,
+        connectivityService: connectivity,
+        youtubeMusic: client,
+        player: player,
+        sleepTimer: sleepTimer,
+      );
+      await handler.loadAndPlayTrack(current, queue: [current, current]);
+      expect(handler.setSleepTimer(endOfSong: true), isTrue);
+      clearInteractions(player);
+      when(() => player.pause()).thenAnswer((_) async {
+        await Future<void>.value();
+        states.add(PlayerState(false, ProcessingState.completed));
+      });
+      when(() => player.position).thenReturn(const Duration(seconds: 23));
+      when(() => player.processingState).thenReturn(ProcessingState.completed);
+      states.add(PlayerState(true, ProcessingState.completed));
+      await completed.future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(sleepTimer.value, isNull);
+      expect(handler.currentSnapshot.isPlaying, isFalse);
+      expect(handler.currentSnapshot.queueIndex, 0);
+      verify(() => player.pause()).called(1);
+      verifyNever(() => player.play());
     },
   );
 

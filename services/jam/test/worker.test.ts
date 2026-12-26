@@ -44,8 +44,9 @@ function post(mf: Miniflare, path: string, body?: unknown, session?: Session) {
   });
 }
 
-async function ticket(mf: Miniflare, session: Session, songTurn = false): Promise<string> {
-  const response = await post(mf, '/' + session.roomId + '/socket-ticket', songTurn ? { songTurn } : undefined, session);
+async function ticket(mf: Miniflare, session: Session, songTurn = false, sleepTimer = false, largeQueue = false): Promise<string> {
+  const response = await post(mf, '/' + session.roomId + '/socket-ticket',
+    songTurn || sleepTimer || largeQueue ? { songTurn, sleepTimer, largeQueue } : undefined, session);
   assert.equal(response.status, 200);
   return (await response.json() as { ticket: string }).ticket;
 }
@@ -83,6 +84,128 @@ async function attach(mf: Miniflare, session: Session, selectedTicket?: string) 
 }
 
 const snapshot = (msg: ServerMessage): msg is Snapshot => msg.type === 'room_snapshot';
+
+test('a large playlist starts with one song and appends the other 99 ahead of the old queue', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host', initialQueue: [fixtures[1]] })).json() as Session;
+  const leader = await attach(mf, host, await ticket(mf, host, true, true, true));
+  const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
+  const guest = await (await post(mf, '/' + host.roomId + '/join', { displayName: 'Guest', invite })).json() as Session;
+  const legacy = await attach(mf, guest);
+  const first = await leader.until(snapshot);
+  assert.equal(first.collectionQueueLimit, 200);
+  assert.deepEqual(first.queue.map((entry) => entry.videoId), [fixtures[1].videoId]);
+  const tracks = Array.from({ length: 100 }, (_, index) => ({
+    videoId: 'video' + String(index).padStart(6, '0'), title: `Song ${index} ${'🎵'.repeat(45)}`,
+    artist: 'é'.repeat(60), durationMs: 180_000,
+  }));
+  const collectionId = host.roomId;
+  const send = async (command: Record<string, unknown>) => {
+    leader.send({ type: 'command', ...command });
+    return leader.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === command.commandId);
+  };
+  const started = await send({
+    action: 'playCollection', commandId: 'start', expectedPlaybackRevision: first.playbackRevision,
+    data: { tracks: tracks.slice(0, 1), collectionId },
+  });
+  assert.equal(started.addedTracks, 1);
+  const playing = await leader.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.currentTrack?.videoId === tracks[0].videoId);
+  assert.equal(playing.queue.length, 1);
+
+  for (let i = 1; i < tracks.length; i += 25) {
+    const batch = tracks.slice(i, i + 25);
+    const command = { action: 'appendCollection', commandId: 'append-' + i, data: { tracks: batch, collectionId } };
+    assert.equal((await send(command)).addedTracks, batch.length);
+    leader.send({ type: 'command', ...command });
+  }
+  const full = await leader.until((msg): msg is Snapshot => snapshot(msg) && msg.queue.length === 100);
+  assert.deepEqual(full.queue.map((entry) => entry.videoId), [...tracks.slice(1).map((item) => item.videoId), fixtures[1].videoId]);
+  assert.equal(full.active?.transitionId, playing.active?.transitionId);
+  const limited = await legacy.until((msg): msg is Snapshot => snapshot(msg) && msg.revision === full.revision);
+  assert.equal(limited.collectionQueueLimit, undefined);
+  assert.ok(limited.queue.length < full.queue.length);
+  assert.ok(Buffer.byteLength(JSON.stringify(limited)) < maxMessageBytes);
+  assert.deepEqual(limited.queue.map((entry) => entry.videoId), full.queue.slice(0, limited.queue.length).map((entry) => entry.videoId));
+
+  const largerPlaylist = Array.from({ length: 105 }, (_, index) => ({
+    ...tracks[0], videoId: 'video' + String(index + 100).padStart(6, '0'),
+  }));
+  assert.equal((await send({
+    action: 'appendCollection', commandId: 'fill-room', data: { tracks: largerPlaylist, collectionId },
+  })).addedTracks, 100);
+  const capacity = await leader.until((msg): msg is Snapshot => snapshot(msg) && msg.queue.length === 200);
+  assert.equal(capacity.queue[199].videoId, fixtures[1].videoId);
+  assert.equal((await send({
+    action: 'appendCollection', commandId: 'over-capacity', data: { tracks: [tracks[0]], collectionId },
+  })).code, 'QUEUE_FULL');
+
+  assert.equal((await send({ action: 'clearUpNext', commandId: 'clear' })).accepted, true);
+  assert.equal((await send({
+    action: 'appendCollection', commandId: 'late-batch', data: { tracks: tracks.slice(1, 2), collectionId },
+  })).code, 'COLLECTION_STOPPED');
+  await leader.until((msg): msg is Snapshot => snapshot(msg) && msg.revision > capacity.revision && msg.queue.length === 0);
+});
+
+test('sleep timers are shared, cancelable, and hand off a room when the host goes offline', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {
+    displayName: 'Host', initialTrack: { ...fixtures[0], durationMs: 600_000 },
+    initialPlaying: true, initialQueue: [fixtures[1]],
+  })).json() as Session;
+  const now = host.snapshot.active!.effectiveAtServerMs;
+  const path = '/' + host.roomId;
+  const guest = await (await post(mf, path + '/join', {
+    displayName: 'Guest', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const leader = await attach(mf, host, await ticket(mf, host, false, true));
+  const listener = await attach(mf, guest, await ticket(mf, guest, false, true));
+  await setClock(mf, host, now + 1000);
+  const send = async (peer: typeof leader, action: string, commandId: string, data?: unknown) => {
+    peer.send({ type: 'command', action, commandId, data });
+    return peer.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === commandId);
+  };
+  assert.equal((await send(listener, 'setSleepTimer', 'guest-forged', {
+    minutes: 5, successorId: host.memberId,
+  })).code, 'HOST_ONLY');
+  assert.ok((await send(listener, 'setSleepTimer', 'guest-timer', { minutes: 5 })).accepted);
+  const withTimer = await leader.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.sleepTimers?.[0]?.memberId === guest.memberId);
+  assert.equal(withTimer.sleepTimers?.[0].endsAtServerMs, now + 301_000);
+  const canceled = await send(listener, 'cancelSleepTimer', 'guest-cancel');
+  assert.ok(canceled.accepted);
+  await leader.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.revision >= canceled.revision && msg.sleepTimers?.length === 0);
+
+  assert.ok((await send(listener, 'setSleepTimer', 'guest-later', { minutes: 15 })).accepted);
+  assert.ok((await send(leader, 'setSleepTimer', 'host-handoff', {
+    minutes: 5, successorId: guest.memberId,
+  })).accepted);
+  await listener.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.sleepTimers?.[0]?.successorId === guest.memberId);
+  leader.socket.close(1000, 'test');
+  await listener.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.members.some((item) => item.role === 'host' && !item.connected));
+  for (let elapsed = 40_000; elapsed < 301_000; elapsed += 40_000) {
+    await setClock(mf, host, now + elapsed);
+    const probeId = 'guest-' + elapsed;
+    listener.send({ type: 'clock_ping', probeId });
+    await listener.until((msg): msg is Extract<ServerMessage, { type: 'clock_pong' }> =>
+      msg.type === 'clock_pong' && msg.probeId === probeId);
+  }
+  await setClock(mf, host, now + 301_000, true);
+  const handedOff = await listener.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.members.length === 1 && msg.members[0]?.role === 'host');
+  assert.equal(handedOff.members[0].memberId, guest.memberId);
+  assert.deepEqual(handedOff.sleepTimers, []);
+  assert.equal(handedOff.playbackRevision, host.snapshot.playbackRevision);
+  assert.deepEqual(handedOff.queue, host.snapshot.queue);
+  assert.deepEqual(handedOff.active, host.snapshot.active);
+  assert.equal((await post(mf, path + '/settings', { guestControls: true }, guest)).status, 200);
+  assert.equal((await post(mf, path + '/socket-ticket', undefined, host)).status, 401);
+});
 
 test('creation carries over active playback and the queue while joining keeps the room state', async (t) => {
   const mf = worker(undefined, true);

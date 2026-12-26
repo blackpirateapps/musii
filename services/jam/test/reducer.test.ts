@@ -25,6 +25,50 @@ function command(room: Room, action: Command['action'], id: string, data?: Comma
   return { type: 'command', commandId: id, action, expectedPlaybackRevision: room.playbackRevision, data };
 }
 
+test('a guest song-end timer follows a pause and seek, then leaves without stopping the queue', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  room.queue = [second];
+  assert.ok(commandOutcome(room, guest, command(room, 'setSleepTimer', 'guest-sleep', {
+    entryId: first.entryId,
+  }), time).accepted);
+  const timers = () => snapshot(room, undefined, false, true).sleepTimers;
+  assert.equal(snapshot(room).sleepTimers, undefined);
+  assert.equal(timers()?.[0].endsAtServerMs, time + 5000);
+  assert.ok(commandOutcome(room, host, command(room, 'pause', 'pause'), time + 250).accepted);
+  advance(room, time + 1000);
+  assert.equal(timers()?.[0].endsAtServerMs, undefined);
+  assert.equal(timers()?.[0].remainingMs, 4000);
+  assert.ok(commandOutcome(room, host, command(room, 'seek', 'seek', { positionMs: 4000 }), time + 2000).accepted);
+  advance(room, time + 2750);
+  assert.equal(timers()?.[0].remainingMs, 1000);
+  assert.ok(commandOutcome(room, host, command(room, 'play', 'play'), time + 6000).accepted);
+  advance(room, time + 6750);
+  assert.equal(timers()?.[0].endsAtServerMs, time + 7750);
+  const departures = new Set<string>();
+  advance(room, time + 7750, departures);
+  assert.deepEqual([...departures], [guest.memberId]);
+  assert.equal(room.active?.entryId, second.entryId);
+  assert.equal(room.active?.playing, true);
+  assert.deepEqual(timers(), []);
+});
+
+test('a host timer ends the room at the song boundary if the handoff guest has left', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  guest.socketId = 'guest-socket';
+  room.queue = [second];
+  assert.ok(commandOutcome(room, host, command(room, 'setSleepTimer', 'handoff', {
+    entryId: first.entryId, successorId: guest.memberId,
+  }), time).accepted);
+  guest.socketId = null;
+  advance(room, time + 3500);
+  assert.deepEqual(advance(room, time + 5000), {
+    reason: 'SLEEP_JAM_ENDED', until: time + 5000 + 24 * 60 * 60_000,
+  });
+  assert.equal(room.currentTrack, first);
+});
+
 function turnRoom() {
   const room = roomAt();
   const [host, guest] = room.members;

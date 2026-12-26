@@ -25,6 +25,7 @@ import '../../../youtube_music/data/youtube_music_client.dart';
 import '../../../youtube_music/data/youtube_music_playback_history.dart';
 import '../../domain/entities/playback_repository.dart';
 import '../../domain/entities/playback_state.dart';
+import '../../domain/entities/sleep_timer.dart';
 
 class MusiiAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
@@ -34,6 +35,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   final AppDatabase _database;
   final ConnectivityService _connectivityService;
   final YouTubeMusicClient _youtubeMusic;
+  final SoloSleepTimerController _sleepTimer;
   LastFmPlaybackCoordinator? _lastFmCoordinator;
   JamPlaybackDelegate? _jam;
   String? _jamEntryId;
@@ -74,7 +76,9 @@ class MusiiAudioHandler extends BaseAudioHandler
     this.youtubeMusicHistory,
     YouTubeMusicClient youtubeMusic = const YouTubeMusicClient(),
     AudioPlayer? player,
+    SoloSleepTimerController? sleepTimer,
   }) : _player = player ?? AudioPlayer(),
+       _sleepTimer = sleepTimer ?? SoloSleepTimerController(),
        _cacheRepository = cacheRepository,
        _recentlyPlayedRepository = recentlyPlayedRepository,
        _database = database,
@@ -90,6 +94,29 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   PlayerStateSnapshot get currentSnapshot => _snapshot;
   Stream<PlayerStateSnapshot> get snapshotStream => _stateController.stream;
+
+  bool setSleepTimer({int? minutes, bool endOfSong = false}) {
+    if (_jam != null) return false;
+    final SoloSleepTimer timer;
+    if (endOfSong) {
+      final item = _currentQueueItem;
+      if (item == null || _snapshot.duration <= _snapshot.position) {
+        return false;
+      }
+      timer = SoloSleepTimer.atSongEnd(item.id);
+    } else {
+      if (!sleepTimerMinutes.contains(minutes)) return false;
+      timer = SoloSleepTimer.timed(
+        minutes: minutes!,
+        endsAt: DateTime.now().add(Duration(minutes: minutes)),
+      );
+    }
+    _sleepTimer.start(timer, () {
+      _sleepTimer.cancel();
+      unawaited(pause());
+    });
+    return true;
+  }
 
   Future<void> _initAudioSession() async {
     try {
@@ -141,6 +168,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     JamSnapshot? createdRoom,
   }) async {
     if (_jam != null) return false;
+    _sleepTimer.cancel();
     final current = _snapshot.currentTrack;
     final anchor = createdRoom?.active;
     final continueTrack =
@@ -507,7 +535,10 @@ class MusiiAudioHandler extends BaseAudioHandler
               state.processingState == ProcessingState.loading,
         ),
       );
-      if (state.processingState == ProcessingState.completed) {
+      if (state.processingState == ProcessingState.completed &&
+          (state.playing ||
+              jam != null ||
+              _sleepTimer.value?.endOfSong == true)) {
         _onTrackCompleted();
       }
     });
@@ -595,6 +626,14 @@ class MusiiAudioHandler extends BaseAudioHandler
     }
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
+    final stopAtEnd =
+        !inJam &&
+        _sleepTimer.value?.endOfSong == true &&
+        _sleepTimer.value?.queueItemId == _currentQueueItem?.id;
+    if (stopAtEnd) {
+      _sleepTimer.cancel();
+      await _player.pause();
+    }
     youtubeMusicHistory?.endSession(completed: true);
     if (current != null) {
       listenBrainzCoordinator?.complete(
@@ -611,7 +650,10 @@ class MusiiAudioHandler extends BaseAudioHandler
     }
     if (inJam || generation != _loadGeneration) return;
 
-    if (_repeatMode == AudioRepeatMode.one) {
+    if (stopAtEnd) {
+      _broadcastPlaybackState();
+      await _persistState();
+    } else if (_repeatMode == AudioRepeatMode.one) {
       await seek(Duration.zero);
       if (current != null) {
         _lastFmCoordinator?.onTrackReplayed(current);
@@ -714,6 +756,11 @@ class MusiiAudioHandler extends BaseAudioHandler
     bool Function()? stillCurrent,
     Future<YouTubeAudioStream?>? prefetched,
   }) async {
+    final stopAtSelection =
+        _jam == null &&
+        _sleepTimer.value?.endOfSong == true &&
+        _sleepTimer.value?.queueItemId != _currentQueueItem?.id;
+    if (stopAtSelection) _sleepTimer.cancel();
     _updateListeningPlayback(playing: false);
     if (!retryingStream) {
       listenBrainzCoordinator?.endSession();
@@ -768,7 +815,7 @@ class MusiiAudioHandler extends BaseAudioHandler
           },
           androidCompactActionIndices: const [0, 1, 2],
           processingState: AudioProcessingState.loading,
-          playing: true,
+          playing: autoplay && !stopAtSelection,
           updatePosition: position,
           bufferedPosition: Duration.zero,
           speed: 1.0,
@@ -851,7 +898,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       );
 
       // just_audio's play future stays pending while the track is playing.
-      if (autoplay) unawaited(_startPlayback());
+      if (autoplay && !stopAtSelection) unawaited(_startPlayback());
       if (_jam case final jam?) {
         _broadcastPlaybackState();
         jam.playbackReady(reloaded: true);
@@ -875,6 +922,7 @@ class MusiiAudioHandler extends BaseAudioHandler
           await _recoverStream(
             targetTrack,
             position,
+            autoplay: autoplay && !stopAtSelection,
             stillCurrent: stillCurrent,
           );
         } else {
@@ -945,6 +993,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   Future<void> _recoverStream(
     Track track,
     Duration position, {
+    bool? autoplay,
     bool Function()? stillCurrent,
   }) async {
     if (_retryingStream) {
@@ -954,7 +1003,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         track,
         position: position,
         retryingStream: true,
-        autoplay: _jam == null,
+        autoplay: autoplay ?? _jam == null,
         stillCurrent: stillCurrent,
       );
     }

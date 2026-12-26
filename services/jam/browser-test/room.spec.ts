@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import type { ServerMessage, Session } from '../src/protocol';
 
 async function create(page: Page): Promise<string> {
@@ -32,6 +32,10 @@ test('room creation and joining work when browser storage is unavailable', async
   });
   const invite = await create(page);
   const guest = await context.newPage();
+  let socket: WebSocketRoute | undefined;
+  await guest.routeWebSocket(/\/api\/v1\/rooms\/[^/]+\/ws$/, (route) => {
+    socket = route.connectToServer();
+  });
   guest.on('pageerror', (error) => errors.push(error));
   await guest.addInitScript(() => {
     for (const storage of ['localStorage', 'sessionStorage']) {
@@ -42,6 +46,18 @@ test('room creation and joining work when browser storage is unavailable', async
   });
   await join(guest, invite, 'Guest');
   await expect(guest.getByRole('status')).toHaveText('Connected');
+  await test.step('both clients see the guest’s sleep countdown and its cancellation', async () => {
+    expect(socket).toBeDefined();
+    socket!.send(JSON.stringify({
+      type: 'command', commandId: 'guest-sleep', action: 'setSleepTimer', data: { minutes: 5 },
+    }));
+    const countdown = (client: Page) => client.getByRole('list', { name: 'Sleep timers' });
+    await expect(countdown(page)).toContainText(/Guest leaves in \d+:\d{2}/);
+    await expect(countdown(guest)).toContainText(/You’ll leave in \d+:\d{2}/);
+    socket!.send(JSON.stringify({ type: 'command', commandId: 'guest-cancel', action: 'cancelSleepTimer' }));
+    await expect(countdown(page)).toBeHidden();
+    await expect(countdown(guest)).toBeHidden();
+  });
   await action(guest, 'Leave').click();
   await expect(guest.getByRole('status')).toHaveText('You left the room.');
   expect(errors).toEqual([]);

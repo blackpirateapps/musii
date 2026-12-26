@@ -51,6 +51,7 @@ Future<void> bootstrap() async {
         lastFmCoordinator: preflightContainer.read(
           lastFmPlaybackCoordinatorProvider,
         ),
+        sleepTimer: preflightContainer.read(soloSleepTimerProvider),
       ),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'com.blackpirateapps.musii.channel.audio',
@@ -85,6 +86,7 @@ Future<void> bootstrap() async {
       lastFmCoordinator: preflightContainer.read(
         lastFmPlaybackCoordinatorProvider,
       ),
+      sleepTimer: preflightContainer.read(soloSleepTimerProvider),
     );
   }
 
@@ -95,6 +97,9 @@ Future<void> bootstrap() async {
         preflightContainer.read(appDatabaseProvider),
       ),
       musiiAudioHandlerProvider.overrideWithValue(audioHandler),
+      soloSleepTimerProvider.overrideWithValue(
+        preflightContainer.read(soloSleepTimerProvider),
+      ),
     ],
   );
 

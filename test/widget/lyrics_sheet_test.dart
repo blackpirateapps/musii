@@ -237,7 +237,7 @@ void main() {
       final menu = find.text('Lyrics Source');
       Future<void> settleRoute() async {
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 360));
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump();
       }
 
@@ -316,7 +316,7 @@ void main() {
       );
 
       await tester.tap(find.byIcon(CupertinoIcons.xmark));
-      await settleRoute();
+      await tester.pumpAndSettle();
       expect(
         find.byWidgetPredicate(
           (widget) =>
@@ -334,7 +334,7 @@ void main() {
       );
 
       await tester.tap(find.byIcon(CupertinoIcons.xmark));
-      await settleRoute();
+      await tester.pumpAndSettle();
       player.add(PlayerStateSnapshot(currentTrack: nextTrack));
       await settleRoute();
       player.add(const PlayerStateSnapshot(currentTrack: testTrack));

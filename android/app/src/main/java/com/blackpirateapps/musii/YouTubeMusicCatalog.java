@@ -496,13 +496,9 @@ final class YouTubeMusicCatalog {
 
     Map<String, String> getAlbumNames(List<String> videoIds) throws IOException, ExtractionException {
         if (videoIds.isEmpty()) return Collections.emptyMap();
-        if (videoIds.size() > 50 || videoIds.stream().anyMatch(id -> !VIDEO_ID.matcher(id).matches())) {
-            throw new IllegalArgumentException("Invalid music video IDs");
-        }
-        JsonObject response = request("music/get_queue", "videoIds", videoIds, null, null, null);
         Set<String> requestedIds = new HashSet<>(videoIds);
         Map<String, String> names = new HashMap<>();
-        for (Object value : response.getArray("queueDatas")) {
+        for (Object value : queueData(videoIds)) {
             if (!(value instanceof JsonObject data)) continue;
             List<JsonObject> renditions = queueRenditions(data.getObject("content"));
             // A wrapped queue item can link the video to its official audio counterpart.
@@ -520,6 +516,29 @@ final class YouTubeMusicCatalog {
             }
         }
         return names;
+    }
+
+    Map<String, Long> getTrackDurations(List<String> videoIds) throws IOException, ExtractionException {
+        if (videoIds.isEmpty()) return Collections.emptyMap();
+        Set<String> requestedIds = new HashSet<>(videoIds);
+        Map<String, Long> durations = new HashMap<>();
+        for (Object value : queueData(videoIds)) {
+            if (!(value instanceof JsonObject data)) continue;
+            for (JsonObject rendition : queueRenditions(data.getObject("content"))) {
+                String id = rendition.getString("videoId", "");
+                if (!requestedIds.contains(id)) continue;
+                long seconds = durationSeconds(text(rendition.getObject("lengthText")).trim());
+                if (seconds > 0 && seconds <= 7200) durations.put(id, seconds * 1000);
+            }
+        }
+        return durations;
+    }
+
+    private JsonArray queueData(List<String> videoIds) throws IOException, ExtractionException {
+        if (videoIds.size() > 50 || videoIds.stream().anyMatch(id -> !VIDEO_ID.matcher(id).matches())) {
+            throw new IllegalArgumentException("Invalid music video IDs");
+        }
+        return request("music/get_queue", "videoIds", videoIds, null, null, null).getArray("queueDatas");
     }
 
     Map<String, Object> getTrackCollections(String videoId) throws IOException, ExtractionException {

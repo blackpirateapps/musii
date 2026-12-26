@@ -21,6 +21,8 @@ class _Catalog extends Mock implements YouTubeMusicRepository {}
 class _Transport extends Mock implements JamTransport {}
 
 void main() {
+  setUpAll(() => registerFallbackValue(<String>{}));
+
   test(
     'room creation seeds the playing song and eligible Up Next occurrences',
     () async {
@@ -93,6 +95,149 @@ void main() {
           jam.dispose();
         }
       }
+    },
+  );
+
+  test(
+    'a paginated 100-song playlist starts before its durations are ready',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final roomId = jamId();
+      final memberId = jamId();
+      final snapshot = <String, dynamic>{
+        'type': 'room_snapshot',
+        'clockEpoch': 'clock',
+        'revision': 1,
+        'playbackRevision': 0,
+        'collectionPlayback': true,
+        'collectionQueueLimit': 200,
+        'queue': [],
+        'members': [
+          {
+            'memberId': memberId,
+            'displayName': 'Host',
+            'role': 'host',
+            'connected': true,
+          },
+        ],
+      };
+      final commands = <JamJson>[];
+      final firstCommand = Completer<JamJson>();
+      server.listen((request) async {
+        switch (request.uri.path.split('/').last) {
+          case 'join':
+            await request.drain<void>();
+            request.response.write(
+              jsonEncode({
+                'roomId': roomId,
+                'memberId': memberId,
+                'credential': 'A' * 43,
+                'snapshot': snapshot,
+              }),
+            );
+          case 'socket-ticket':
+            await request.drain<void>();
+            request.response.write(jsonEncode({'ticket': 'B' * 43}));
+          case 'ws':
+            final socket = await WebSocketTransformer.upgrade(
+              request,
+              protocolSelector: (_) => jamProtocol,
+            );
+            addTearDown(() async {
+              await socket.close();
+            });
+            socket.add(jsonEncode(snapshot));
+            socket.listen((event) {
+              final command = jsonDecode(event as String) as JamJson;
+              if (command['type'] != 'command') return;
+              commands.add(command);
+              if (!firstCommand.isCompleted) firstCommand.complete(command);
+              socket.add(
+                jsonEncode({
+                  'type': 'command_ack',
+                  'commandId': command['commandId'],
+                  'accepted': true,
+                  'addedTracks': (command['data']['tracks'] as List).length,
+                  'revision': 1,
+                }),
+              );
+            });
+            return;
+        }
+        await request.response.close();
+      });
+      final audio = _Audio();
+      final catalog = _Catalog();
+      final jam = JamController(
+        transport: JamTransport(Uri.parse('http://127.0.0.1:${server.port}')),
+        storage: InMemoryCredentialStore(),
+        audio: audio,
+        catalog: catalog,
+      );
+      addTearDown(jam.dispose);
+      when(() => audio.currentSnapshot).thenReturn(const PlayerStateSnapshot());
+      when(() => audio.beginJam(jam, createdRoom: null))
+          .thenAnswer((_) async => false);
+      when(() => audio.updateJamControls()).thenReturn(null);
+      final durationGate = Completer<void>();
+      when(() => catalog.resolveTrackDurationsMs(any()))
+          .thenAnswer((invocation) async {
+            await durationGate.future;
+            final ids = invocation.positionalArguments.single as Set<String>;
+            return {for (final id in ids) id: 180000};
+          });
+      final connected = Completer<void>();
+      jam.addListener(() {
+        if (jam.controlsPlayback && !connected.isCompleted) {
+          connected.complete();
+        }
+      });
+      expect(await jam.join('Host', JamInvite(roomId, 'C' * 43)), isTrue);
+      await connected.future.timeout(const Duration(seconds: 3));
+
+      final songs = List.generate(100, (index) {
+        final id = 'video${index.toString().padLeft(6, '0')}';
+        return Track(
+          id: 'youtube_$id',
+          sourceId: 'source_youtube_music',
+          youtubeVideoId: id,
+          title: 'Song $index',
+          normalizedTitle: 'song $index',
+          durationMs: index == 0 ? 180000 : 0,
+        );
+      });
+      final playing = jam.playCollection(
+        songs.take(50).toList(),
+        loadMore: (_) async {
+          expect(commands.first['action'], 'playCollection');
+          return songs.skip(50).toList();
+        },
+      );
+      final starter = await firstCommand.future.timeout(
+        const Duration(seconds: 3),
+      );
+      expect(starter['action'], 'playCollection');
+      expect(starter['data']['tracks'], [JamEntry.trackPayload(songs.first)]);
+      expect(commands, hasLength(1));
+      expect(jam.catalogFeedback?.pending, isTrue);
+      durationGate.complete();
+      await playing.timeout(const Duration(seconds: 5));
+      expect(commands.skip(1).map((item) => item['action']).toSet(), {
+        'appendCollection',
+      });
+      expect(commands.map((item) => item['data']['collectionId']).toSet(), {
+        starter['data']['collectionId'],
+      });
+      expect(
+        commands.expand(
+          (item) =>
+              (item['data']['tracks'] as List).map((track) => track['videoId']),
+        ),
+        songs.map((song) => song.youtubeVideoId),
+      );
+      expect(jam.catalogFeedback?.text, 'Added 100 songs to Jam.');
+      expect(jam.skippedCollectionSongs, isNull);
     },
   );
 
@@ -188,6 +333,8 @@ void main() {
           case 'socket-ticket':
             expect(jsonDecode(await utf8.decoder.bind(request).join()), {
               'songTurn': true,
+              'sleepTimer': true,
+              'largeQueue': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),
@@ -352,6 +499,8 @@ void main() {
       );
       when(() => catalog.resolveTrackDurationMs('djV11Xbc914'))
           .thenAnswer((_) async => 228000);
+      when(() => catalog.resolveTrackDurationsMs(any()))
+          .thenAnswer((_) async => {});
       when(() => audio.currentSnapshot).thenReturn(
         const PlayerStateSnapshot(
           currentTrack: selection,
@@ -733,7 +882,7 @@ void main() {
       );
       expect(
         jam.catalogFeedback?.text,
-        'Added 1 of 3 songs to Jam. 2 skipped.',
+        'Added 1 of 3 songs to Jam. 2 skipped. The Jam queue is full.',
       );
       expect(jam.skippedCollectionSongs, [
         'Unavailable song',
