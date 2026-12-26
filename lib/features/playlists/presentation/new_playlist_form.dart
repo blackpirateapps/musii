@@ -8,16 +8,25 @@ Future<bool> showNewPlaylistForm(
   BuildContext context, {
   Track? initialTrack,
 }) async =>
-    await showCupertinoDialog<bool>(
+    await showCupertinoSheet<bool>(
       context: context,
-      builder: (_) => _NewPlaylistForm(initialTrack: initialTrack),
+      enableDrag: false,
+      topGap: 0.14,
+      scrollableBuilder: (_, controller) => _NewPlaylistForm(
+        initialTrack: initialTrack,
+        scrollController: controller,
+      ),
     ) ??
     false;
 
 class _NewPlaylistForm extends ConsumerStatefulWidget {
-  const _NewPlaylistForm({this.initialTrack});
+  const _NewPlaylistForm({
+    required this.initialTrack,
+    required this.scrollController,
+  });
 
   final Track? initialTrack;
+  final ScrollController scrollController;
 
   @override
   ConsumerState<_NewPlaylistForm> createState() => _NewPlaylistFormState();
@@ -70,61 +79,117 @@ class _NewPlaylistFormState extends ConsumerState<_NewPlaylistForm> {
     final canSyncTrack =
         widget.initialTrack == null ||
         widget.initialTrack?.youtubeVideoId != null;
+    final background = CupertinoColors.systemGroupedBackground.resolveFrom(
+      context,
+    );
+    final hint = !canSyncTrack
+        ? 'Only YouTube Music songs can be synced.'
+        : account == null
+        ? 'Sign in to YouTube Music in Settings to sync playlists.'
+        : 'Creates a private playlist in your YouTube Music account.';
     return PopScope(
       canPop: !_saving,
-      child: CupertinoAlertDialog(
-        title: const Text('New Playlist'),
-        content: Column(
-          children: [
-            const SizedBox(height: 12),
-            CupertinoTextField(
-              controller: _name,
-              placeholder: 'Playlist Name',
-              autofocus: true,
-              enabled: !_saving,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => setState(() => _error = null),
-              onSubmitted: (_) => _create(),
-            ),
-            const SizedBox(height: 12),
-            CupertinoListTile(
-              padding: EdgeInsets.zero,
-              title: const Text('Sync with YouTube Music', maxLines: 3),
-              trailing: CupertinoSwitch(
-                value: _sync,
-                onChanged:
-                    _saving || (!_sync && (!canSyncTrack || account == null))
-                    ? null
-                    : (value) => setState(() {
-                        _sync = value;
-                        _error = null;
-                      }),
-              ),
-            ),
-            Text(
-              !canSyncTrack
-                  ? 'Only YouTube Music songs can be synced.'
-                  : account == null
-                  ? 'Sign in to YouTube Music in Settings to sync playlists.'
-                  : 'Create a private playlist in your YouTube Music account.',
-            ),
-            if (_error case final message?)
-              Semantics(liveRegion: true, child: Text(message)),
-          ],
-        ),
-        actions: [
-          CupertinoDialogAction(
+      child: CupertinoPageScaffold(
+        backgroundColor: background,
+        navigationBar: CupertinoNavigationBar(
+          backgroundColor: background,
+          middle: const Text('New Playlist'),
+          automaticallyImplyLeading: false,
+          leading: CupertinoButton(
+            minimumSize: const Size.square(44),
+            padding: EdgeInsets.zero,
             onPressed: _saving ? null : () => Navigator.pop(context),
             child: const Text('Cancel'),
           ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
+          trailing: CupertinoButton(
+            minimumSize: const Size.square(44),
+            padding: EdgeInsets.zero,
             onPressed: _canCreate ? _create : null,
             child: _saving
                 ? const CupertinoActivityIndicator()
-                : const Text('Create'),
+                : const Text(
+                    'Create',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
           ),
-        ],
+        ),
+        child: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
+              child: ListView(
+                controller: widget.scrollController,
+                padding: const EdgeInsets.only(top: 12, bottom: 24),
+                children: [
+                  CupertinoFormSection.insetGrouped(
+                    header: const Text('Name'),
+                    children: [
+                      CupertinoTextFormFieldRow(
+                        controller: _name,
+                        placeholder: 'Playlist Name',
+                        autofocus: true,
+                        enabled: !_saving,
+                        textInputAction: TextInputAction.done,
+                        textCapitalization: TextCapitalization.sentences,
+                        onChanged: (_) => setState(() => _error = null),
+                        onFieldSubmitted: (_) => _create(),
+                      ),
+                    ],
+                  ),
+                  CupertinoFormSection.insetGrouped(
+                    footer: Text(hint),
+                    children: [
+                      MergeSemantics(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              const Expanded(
+                                child: Text('Sync with YouTube Music'),
+                              ),
+                              const SizedBox(width: 12),
+                              CupertinoSwitch(
+                                value: _sync,
+                                onChanged:
+                                    _saving ||
+                                        (!_sync &&
+                                            (!canSyncTrack || account == null))
+                                    ? null
+                                    : (value) => setState(() {
+                                        _sync = value;
+                                        _error = null;
+                                      }),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_error case final message?)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          message,
+                          style: TextStyle(
+                            color: CupertinoColors.destructiveRed.resolveFrom(
+                              context,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
