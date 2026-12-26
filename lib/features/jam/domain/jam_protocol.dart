@@ -8,9 +8,10 @@ import '../../library/domain/entities/music_entities.dart';
 
 const jamProtocol = 'musii-jam.v1';
 const jamMessageBytes = 8192;
-const jamSnapshotBytes = 32768;
+const jamSnapshotBytes = 256 * 1024;
 const jamMaxMembers = 5;
 const jamMaxQueueEntries = 50;
+const jamMaxLargeQueueEntries = 200;
 const jamDriftToleranceMs = 5000;
 final _roomId = RegExp(r'^[A-Za-z0-9_-]{22}$');
 final _opaque = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -88,6 +89,7 @@ enum JamAction {
   playTrack,
   playCollection,
   enqueueCollection,
+  appendCollection,
   play,
   pause,
   seek,
@@ -112,11 +114,17 @@ enum JamAction {
 
   bool get isSleepTimer => this == setSleepTimer || this == cancelSleepTimer;
 
+  bool get isCollection =>
+      this == playCollection ||
+      this == enqueueCollection ||
+      this == appendCollection;
+
   bool get usesPlaybackRevision =>
       !isSongTurn &&
       !isSleepTimer &&
       this != enqueue &&
       this != enqueueCollection &&
+      this != appendCollection &&
       this != playNext &&
       this != removeEntry &&
       this != moveEntry &&
@@ -313,6 +321,11 @@ class JamSnapshot {
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       canGoPrevious = data['canGoPrevious'] as bool?,
       supportsCollectionPlayback = data['collectionPlayback'] == true,
+      collectionQueueLimit =
+          (data['collectionQueueLimit'] as int? ?? jamMaxQueueEntries).clamp(
+            jamMaxQueueEntries,
+            jamMaxLargeQueueEntries,
+          ),
       supportsClearUpNext = data['clearUpNext'] == true,
       supportsChat = data['chat'] == true,
       supportsSleepTimer = data['sleepTimers'] is List,
@@ -348,6 +361,7 @@ class JamSnapshot {
   final int inviteVersion;
   final bool? canGoPrevious;
   final bool supportsCollectionPlayback;
+  final int collectionQueueLimit;
   final bool supportsClearUpNext;
   final bool supportsChat;
   final bool supportsSleepTimer;
@@ -487,6 +501,7 @@ String jamStatusMessage(String? code) => switch (code) {
   'TURN_TRANSITION' => 'Playback is changing. Try again in a moment.',
   'QUEUE_FULL' => 'The Jam queue is full.',
   'QUEUE_METADATA_LIMIT' => 'Track titles and artists reached the queue size limit. Let a queued track start before adding more.',
+  'COLLECTION_STOPPED' => 'Adding songs stopped because the Jam queue changed.',
   'QUEUE_EMPTY' => 'Add a YouTube Music track first.',
   'HISTORY_EMPTY' => 'There is no previous song in this Jam.',
   'STALE_QUEUE' => 'The queue changed. Check Up next and try again.',

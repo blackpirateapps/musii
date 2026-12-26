@@ -326,6 +326,31 @@ class YouTubeMusicRepository {
   Future<int> resolveTrackDurationMs(String videoId) async =>
       (await _client.getTrack(videoId)).durationMs;
 
+  Future<Map<String, int>> resolveTrackDurationsMs(Set<String> videoIds) async {
+    if (videoIds.isEmpty) return {};
+    final tracks = _database.tracks;
+    final saved =
+        await (_database.selectOnly(tracks)
+              ..addColumns([tracks.youtubeVideoId, tracks.durationMs])
+              ..where(tracks.youtubeVideoId.isIn(videoIds)))
+            .get();
+    final durations = <String, int>{
+      for (final row in saved)
+        if (row.read(tracks.durationMs) case final duration?
+            when duration > 0 && duration <= 7200000)
+          row.read(tracks.youtubeVideoId)!: duration,
+    };
+    final missing = videoIds.difference(durations.keys.toSet()).toList();
+    if (missing.isNotEmpty) {
+      try {
+        durations.addAll(await _client.getTrackDurations(missing));
+      } on AppFailure {
+        // A missing catalog response can still be resolved song by song.
+      }
+    }
+    return durations;
+  }
+
   Future<({String? artworkPath, String? artworkUrl, String? albumName})?>
   savedTrackArtwork(String trackId) async {
     final row = await (_database.select(

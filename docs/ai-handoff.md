@@ -560,7 +560,9 @@ Now Playing and the Jam sheet enable Play when the room has a resumable track or
 
 When a burst fills the in-flight command limit, Android keeps the latest unsubmitted direct song selection and sends it when a command is acknowledged. The catalog dock and Now Playing show that the selection is waiting. A disconnect or a newer Next action cancels the deferred selection.
 
-Collection Play and Shuffle submit the loaded songs in one ordered Jam command. A member with playback controls starts the first eligible song and puts the remaining songs ahead of the existing queue. A guest without playback controls appends the ordered songs. The Worker acknowledges how many songs fit, and the catalog dock lists any skipped titles. Individual song taps and **Add to Jam** still submit one song.
+Collection Play and Shuffle start the first eligible song on an updated Worker, then add the remaining songs in ordered background batches. The playlist Play button follows YouTube Music continuation pages. Missing durations use saved track metadata or a batched catalog lookup before individual fallbacks. The Worker inserts a playing collection ahead of the old queue, appends collections from guests without playback control, and rejects pending additions after Clear Up Next. The catalog dock reports accepted and skipped songs.
+
+Updated Android and browser clients negotiate the expanded Jam queue when requesting a socket ticket. The Worker supports 200 upcoming entries and sends legacy clients a bounded queue preview. Older Workers still use the one-command collection path and its smaller limits.
 
 **Clear Up Next** is available on Android and the browser when the Worker advertises support and the member has queue-edit permission. One command removes every upcoming occurrence and updates any pending queue transition. The current song continues on its existing playback anchor.
 

@@ -1,7 +1,9 @@
 export const protocol = 'musii-jam.v1';
 export const maxMessageBytes = 8192;
+export const maxCollectionMessageBytes = 160 * 1024;
 export const maxMembers = 5;
 export const maxQueueEntries = 50;
+export const maxLargeQueueEntries = 200;
 export const chatRetentionMs = 15 * 60_000;
 export const chatCleanupDelayMs = 30_000;
 export const chatRateWindowMs = 10_000;
@@ -52,6 +54,7 @@ export type Snapshot = {
   inviteVersion?: number;
   canGoPrevious?: boolean;
   collectionPlayback?: boolean;
+  collectionQueueLimit?: number;
   clearUpNext?: boolean;
   chat?: boolean;
   songTurn?: SongTurn | null;
@@ -71,9 +74,11 @@ export type TurnData = {
 };
 export const isTurnAction = (action: unknown): action is TurnAction =>
   action === 'giveTurn' || action === 'endTurn' || action === 'passTurn' || action === 'pickTurn';
-export type CollectionData = { tracks: Track[] };
+export type CollectionData = { tracks: Track[]; largeQueue?: true; collectionId?: string };
+export const isCollectionAction = (action: unknown): action is 'playCollection' | 'enqueueCollection' | 'appendCollection' =>
+  action === 'playCollection' || action === 'enqueueCollection' || action === 'appendCollection';
 export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
-  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'setSleepTimer' | 'cancelSleepTimer' | TurnAction;
+  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'setSleepTimer' | 'cancelSleepTimer' | TurnAction;
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
   data?: Track | CollectionData | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData;
@@ -156,7 +161,7 @@ export function track(value: unknown): Track {
   };
 }
 
-export function command(value: Record<string, unknown>): Command {
+export function command(value: Record<string, unknown>, supportsLargeQueue = false): Command {
   const { commandId, action, expectedPlaybackRevision } = value;
   if (typeof commandId !== 'string' || !/^[\w-]{1,64}$/.test(commandId)) throw new RequestError('INVALID_COMMAND');
   if (action === 'cancelSleepTimer') return { type: 'command', commandId, action };
@@ -191,12 +196,20 @@ export function command(value: Record<string, unknown>): Command {
   }
   if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
   if (action === 'clearUpNext') return { type: 'command', commandId, action };
-  if (action === 'playCollection' || action === 'enqueueCollection') {
-    const { tracks } = object(value.data);
-    const limit = maxQueueEntries + Number(action === 'playCollection');
+  if (isCollectionAction(action)) {
+    const { tracks, collectionId } = object(value.data);
+    if ((action === 'appendCollection' || collectionId !== undefined) && !supportsLargeQueue) {
+      throw new RequestError('INVALID_COMMAND');
+    }
+    const limit = (supportsLargeQueue ? maxLargeQueueEntries : maxQueueEntries) + Number(action === 'playCollection');
     if (!Array.isArray(tracks) || tracks.length === 0 || tracks.length > limit) throw new RequestError('INVALID_COMMAND');
     return {
-      type: 'command', commandId, action, data: { tracks: tracks.map(track) },
+      type: 'command', commandId, action,
+      data: {
+        tracks: tracks.map(track),
+        ...(supportsLargeQueue ? { largeQueue: true } : {}),
+        ...(action === 'appendCollection' || collectionId !== undefined ? { collectionId: turnId(collectionId) } : {}),
+      },
       ...(action === 'playCollection' ? { expectedPlaybackRevision: whole(expectedPlaybackRevision, 'INVALID_COMMAND') } : {}),
     };
   }

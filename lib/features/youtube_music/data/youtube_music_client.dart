@@ -459,6 +459,18 @@ class YouTubeMusicClient {
     return {for (final id in videoIds) id: ?_nonEmptyText(response[id])};
   }
 
+  Future<Map<String, int>> getTrackDurations(List<String> videoIds) async {
+    final response = await _request('getTrackDurations', {
+      'videoIds': videoIds,
+    }, timeout: const Duration(seconds: 12));
+    return {
+      for (final id in videoIds)
+        if (_positiveInt(response[id]) case final duration?
+            when duration <= 7200000)
+          id: duration,
+    };
+  }
+
   List<YouTubeTrackInfo> _tracks(Object? items) {
     if (items is! List) return [];
     return items

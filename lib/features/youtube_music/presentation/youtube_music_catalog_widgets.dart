@@ -36,6 +36,7 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
     this.visibleIndices,
     this.compact = false,
     this.ranks = const {},
+    this.loadMoreForJam,
   }) : horizontal = false;
 
   const YouTubeMusicTrackSliver.shelf({super.key, required this.tracks})
@@ -43,6 +44,7 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
       visibleIndices = null,
       compact = false,
       ranks = const {},
+      loadMoreForJam = null,
       horizontal = true;
 
   final List<Track> tracks;
@@ -51,6 +53,7 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
   final List<int>? visibleIndices;
   final bool compact;
   final Map<String, int> ranks;
+  final Future<List<Track>> Function(int remaining)? loadMoreForJam;
 
   @override
   ConsumerState<YouTubeMusicTrackSliver> createState() =>
@@ -65,19 +68,20 @@ class _YouTubeMusicTrackSliverState
     final tracks = widget.tracks;
     final generation = ++_playGeneration;
     try {
-      if (ref.read(jamControllerProvider)?.joined == true) {
+      final jam = ref.read(jamControllerProvider);
+      if (jam?.joined == true) {
         final playback = ref.read(playbackRepositoryProvider);
+        final loadMore = widget.loadMoreForJam;
         await Future.wait([
           ref
               .read(youtubeMusicRepositoryProvider)
               .saveTracks(collection ? tracks : [tracks[index]]),
-          collection
-              ? playback.playCollection(
-                  tracks,
-                  startIndex: index,
-                  shuffle: false,
-                )
-              : playback.playTrack(tracks[index]),
+          if (collection && loadMore != null)
+            jam!.playCollection(tracks.sublist(index), loadMore: loadMore)
+          else if (collection)
+            playback.playCollection(tracks, startIndex: index, shuffle: false)
+          else
+            playback.playTrack(tracks[index]),
         ]);
         return;
       }
@@ -433,6 +437,34 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     return tracks;
   }
 
+  Future<List<Track>> Function(int remaining)? _playlistContinuationForJam() {
+    final firstPage = _nextPage;
+    if (firstPage == null) return null;
+    final repository = ref.read(youtubeMusicRepositoryProvider);
+    final account = widget.account;
+    final browseId = widget.collection.browseId;
+    return (remaining) async {
+      final tracks = <Track>[];
+      final pages = <String>{};
+      String? nextPage = firstPage;
+      while (nextPage != null && tracks.length < remaining) {
+        if (!pages.add(nextPage)) {
+          throw const PlaybackFailure(
+            'YouTube Music repeated a playlist page.',
+          );
+        }
+        final page = await repository.browseCollection(
+          browseId,
+          nextPage: nextPage,
+          account: account,
+        );
+        tracks.addAll(page.sections.expand((section) => section.tracks));
+        nextPage = page.nextPage;
+      }
+      return tracks;
+    };
+  }
+
   Widget _buildAlbum(BuildContext context) {
     final collection = widget.collection;
     final header = _albumHeader;
@@ -722,7 +754,11 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                   ),
                 ),
               ),
-            YouTubeMusicTrackSliver(tracks: tracks, showPlayButton: true),
+            YouTubeMusicTrackSliver(
+              tracks: tracks,
+              showPlayButton: true,
+              loadMoreForJam: _playlistContinuationForJam(),
+            ),
             SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
           ],
