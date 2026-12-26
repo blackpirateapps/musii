@@ -96,6 +96,14 @@ void main() {
       expect(await cache.isTrackCached(tracks[1].id), isFalse);
       expect(await cache.isTrackCached(tracks[2].id), isTrue);
 
+      final offlineFile = (await cache.getCachedAudioFile(tracks[0].id))!;
+      final offlineWriter = await offlineFile.open(mode: FileMode.append);
+      await offlineWriter.truncate(budget);
+      await offlineWriter.close();
+      await database.customStatement(
+        'UPDATE cache_entries SET file_size = ? WHERE track_id = ?',
+        [budget, tracks[0].id],
+      );
       final largeFile = (await cache.getCachedAudioFile(tracks[6].id))!;
       final writer = await largeFile.open(mode: FileMode.append);
       await writer.truncate(budget);
@@ -109,7 +117,10 @@ void main() {
       await cache.cacheYouTubeStream(tracks[7], audio);
 
       expect(await largeFile.exists(), isFalse);
-      expect(await cache.getTotalCacheSize(), lessThanOrEqualTo(budget));
+      expect(
+        await cache.getTotalCacheSize() - await offlineFile.length(),
+        lessThanOrEqualTo(budget),
+      );
       expect(await cache.isTrackCached(tracks[0].id), isTrue);
       expect(await cache.isTrackCached(tracks[7].id), isTrue);
       expect(await cache.getOfflinePinnedCount(), 1);

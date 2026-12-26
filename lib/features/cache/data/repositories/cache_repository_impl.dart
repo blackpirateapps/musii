@@ -224,9 +224,10 @@ class CacheRepositoryImpl implements CacheRepository {
                 .getSingleOrNull();
         if (entry == null) return false;
         final size = await staging.length();
-        final limit = await _settings.getCacheLimitBytes();
-        await _removeUnreferencedAudio();
-        await _evictTo(math.max(0, limit - size));
+        if (!latest.isPinnedOffline) {
+          final limit = await _settings.getCacheLimitBytes();
+          await _evictTo(math.max(0, limit - size));
+        }
         await staging.rename(target.path);
         await (_database.update(
           _database.cacheEntries,
@@ -384,13 +385,11 @@ class CacheRepositoryImpl implements CacheRepository {
             'Track changed while downloading. Try again.',
           );
         }
-        final limit = await _settings.getCacheLimitBytes();
-        await _removeUnreferencedAudio();
-        final budget = limit - size;
-        final remaining = await _evictTo(math.max(0, budget));
         final pinned = pending.pin;
         if (!pinned) {
-          if (remaining > budget) {
+          final budget = await _settings.getCacheLimitBytes() - size;
+          if (budget < 0 ||
+              await _evictTo(budget, replacingTrackId: trackId) > budget) {
             throw const CacheFailure('The automatic audio cache is full.');
           }
           await _trimYouTubeCache(
@@ -555,17 +554,7 @@ class CacheRepositoryImpl implements CacheRepository {
     }
   }
 
-  Future<int> _evictTo(int maxAllowedBytes) async {
-    int currentTotal = await getTotalCacheSize();
-
-    if (currentTotal <= maxAllowedBytes) return currentTotal;
-
-    AppLogger.info(
-      LogCategory.cache,
-      'Cache exceeds threshold ($currentTotal > $maxAllowedBytes). Starting LRU eviction.',
-    );
-
-    // Query LRU non-pinned tracks
+  Future<int> _evictTo(int maxAllowedBytes, {String? replacingTrackId}) async {
     final candidates =
         await (_database.select(_database.cacheEntries)
               ..where(
@@ -575,23 +564,27 @@ class CacheRepositoryImpl implements CacheRepository {
               )
               ..orderBy([
                 (tbl) => OrderingTerm.asc(tbl.lastAccessedAt),
+                (tbl) => OrderingTerm.asc(tbl.downloadedAt),
                 (tbl) => OrderingTerm.asc(tbl.rowId),
               ]))
             .get();
 
+    final sizes = <CacheEntry, int>{};
+    var currentTotal = 0;
     for (final entry in candidates) {
+      if (entry.trackId == replacingTrackId) continue;
+      final stat = await FileStat.stat(entry.localPath);
+      final size = stat.type == FileSystemEntityType.file ? stat.size : 0;
+      sizes[entry] = size;
+      currentTotal += size;
+    }
+    if (currentTotal <= maxAllowedBytes) return currentTotal;
+
+    for (final MapEntry(key: entry, value: size) in sizes.entries) {
       if (entry.trackId == _currentlyPlayingTrackId) continue;
-
-      final file = File(entry.localPath);
-      if (await file.exists()) {
-        currentTotal -= await file.length();
-      }
-
       await _discardEntry(entry);
-
-      if (currentTotal <= (maxAllowedBytes * 0.90)) {
-        break; // Safely below watermark
-      }
+      currentTotal -= size;
+      if (currentTotal <= maxAllowedBytes) break;
     }
     return currentTotal;
   }
