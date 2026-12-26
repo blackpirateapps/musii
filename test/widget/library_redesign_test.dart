@@ -369,6 +369,7 @@ void main() {
     );
     await mount(tester, account: null, driveTracks: [_driveSong, downloaded]);
     await _tap(tester, find.text('Downloads'));
+    expect(find.text('Downloads (1)'), findsOneWidget);
     expect(_song('youtube:YTMfixture1'), findsOneWidget);
     expect(_song('drive:drive_song'), findsNothing);
 

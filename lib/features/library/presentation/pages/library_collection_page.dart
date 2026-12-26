@@ -310,13 +310,12 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
     final downloadedCollections = _downloads
         ? ref.watch(downloadedCollectionsProvider)
         : null;
+    final downloadedTracks = _downloads
+        ? localTracks.where((track) => track.isPinnedOffline && track.isCached)
+        : const Iterable<Track>.empty();
     final scopedDownloadIds = <String>{
-      if (_downloads)
-        for (final track in localTracks)
-          if (_source.includes(track) &&
-              track.isPinnedOffline &&
-              track.isCached)
-            track.id,
+      for (final track in downloadedTracks)
+        if (_source.includes(track)) track.id,
     };
     final groups = sortLibraryCollection<DownloadedCollection>(
       [
@@ -345,10 +344,9 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
             localTracks.where(
               (track) => switch (widget._songView) {
                 _LibrarySongView.collection => HomeSource.drive.includes(track),
-                _LibrarySongView.downloads =>
-                  _source.includes(track) &&
-                      track.isPinnedOffline &&
-                      track.isCached,
+                _LibrarySongView.downloads => scopedDownloadIds.contains(
+                  track.id,
+                ),
                 _LibrarySongView.favorites => _source.includes(track),
               },
             ),
@@ -390,7 +388,10 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
         !driveLoading &&
         !remoteLoading;
     final title = switch (widget._songView) {
-      _LibrarySongView.downloads => 'Downloads',
+      _LibrarySongView.downloads =>
+        trackFeed?.hasValue == true
+            ? 'Downloads (${downloadedTracks.length})'
+            : 'Downloads',
       _LibrarySongView.favorites => 'Favorites',
       _LibrarySongView.collection =>
         _recent ? 'Recently Added' : widget.category.label,
