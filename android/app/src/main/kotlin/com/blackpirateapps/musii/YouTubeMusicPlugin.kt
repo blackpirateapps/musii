@@ -40,9 +40,12 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         }
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
         val isHistory = call.method == "getPlaybackTracking" || call.method == "reportPlayback"
-        val needsVideo = isPlayback || call.method in setOf("getLyrics", "getTrackCollections", "getPlaybackTracking")
+        val needsVideo = isPlayback || call.method in setOf(
+            "getLyrics", "getTrackCollections", "getPlaybackTracking", "setSongLiked",
+        )
         val needsAccount = isHistory || call.method in setOf(
             "getLibrary", "getMixes", "getCommunityPlaylists", "getAccountProfile", "setCollectionInLibrary",
+            "setSongLiked",
         )
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
@@ -110,6 +113,11 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                     "getLibrary" -> catalog.getLibrary(
                         call.argument<String>("kind").orEmpty(),
                         call.argument<String>("nextPage"),
+                        session!!,
+                    )
+                    "setSongLiked" -> catalog.setSongLiked(
+                        videoId!!,
+                        call.argument<Boolean>("liked") ?: error("Missing song rating"),
                         session!!,
                     )
                     "setCollectionInLibrary" -> catalog.setCollectionInLibrary(

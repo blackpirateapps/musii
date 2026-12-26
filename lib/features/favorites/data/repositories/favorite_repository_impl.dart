@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 
 import '../../../../core/database/app_database.dart';
@@ -17,12 +19,16 @@ abstract class FavoriteRepository {
 class FavoriteRepositoryImpl implements FavoriteRepository {
   final AppDatabase _database;
   final AppFileSystem _fileSystem;
+  final Future<void> Function(String videoId, bool liked)? _syncLike;
+  final _pendingChanges = <String, Future<void>>{};
 
   FavoriteRepositoryImpl({
     required AppDatabase database,
     AppFileSystem? fileSystem,
+    Future<void> Function(String videoId, bool liked)? syncLike,
   }) : _database = database,
-       _fileSystem = fileSystem ?? AppFileSystem.instance;
+       _fileSystem = fileSystem ?? AppFileSystem.instance,
+       _syncLike = syncLike;
 
   String? _resolveArtworkPath(String? album, String? artist) {
     if (album == null && artist == null) return null;
@@ -94,36 +100,50 @@ class FavoriteRepositoryImpl implements FavoriteRepository {
   }
 
   @override
-  Future<Result<bool, AppFailure>> toggleFavorite(String trackId) async {
-    try {
-      return await _database.transaction(() async {
-        final existing = await (_database.select(
-          _database.favorites,
-        )..where((tbl) => tbl.trackId.equals(trackId))).getSingleOrNull();
-
-        final favorite = existing == null;
-        await _writeFavorite(trackId, favorite);
-        return Result.success(favorite);
-      });
-    } catch (e) {
-      return Result.failure(
-        DatabaseFailure('Failed to toggle favorite', cause: e),
-      );
-    }
-  }
+  Future<Result<bool, AppFailure>> toggleFavorite(String trackId) =>
+      _changeFavorite(trackId);
 
   @override
   Future<Result<void, AppFailure>> setFavorite(
     String trackId,
     bool favorite,
-  ) async {
+  ) async => (await _changeFavorite(trackId, favorite)).map((_) {});
+
+  Future<Result<bool, AppFailure>> _changeFavorite(
+    String trackId, [
+    bool? requested,
+  ]) async {
+    final previous = _pendingChanges[trackId];
+    final completion = Completer<void>();
+    _pendingChanges[trackId] = completion.future;
     try {
+      await previous;
+      final existing = await (_database.select(
+        _database.favorites,
+      )..where((row) => row.trackId.equals(trackId))).getSingleOrNull();
+      final favorite = requested ?? (existing == null);
+      if (favorite == (existing != null)) return Result.success(favorite);
+      if (_syncLike case final sync?) {
+        final track = await (_database.select(
+          _database.tracks,
+        )..where((row) => row.id.equals(trackId))).getSingleOrNull();
+        if (track?.youtubeVideoId case final videoId?) {
+          await sync(videoId, favorite);
+        }
+      }
       await _writeFavorite(trackId, favorite);
-      return const Result.success(null);
+      return Result.success(favorite);
+    } on AppFailure catch (failure) {
+      return Result.failure(failure);
     } catch (e) {
       return Result.failure(
         DatabaseFailure('Failed to update favorite', cause: e),
       );
+    } finally {
+      completion.complete();
+      if (identical(_pendingChanges[trackId], completion.future)) {
+        unawaited(_pendingChanges.remove(trackId));
+      }
     }
   }
 

@@ -7,6 +7,7 @@ import 'package:musii/core/database/app_database.dart';
 import 'package:musii/core/error/failures.dart';
 import 'package:musii/core/storage/secure_credential_store.dart';
 import 'package:musii/features/library/presentation/providers/library_feed_provider.dart';
+import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_client.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_repository.dart';
@@ -40,6 +41,65 @@ void main() {
     artworkUrl: null,
   );
   const playlistId = 'OLAK5uy_album';
+
+  test('the like setting mirrors later YouTube likes and unlikes', () async {
+    final database = AppDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    const client = YouTubeMusicClient(channel);
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(database),
+        youtubeMusicClientProvider.overrideWithValue(client),
+        youtubeMusicAccountRepositoryProvider.overrideWithValue(
+          YouTubeMusicAccountRepository(
+            InMemoryCredentialStore({
+              'youtube_music_session':
+                  '{"name":"Listener","cookie":"SAPISID=fixture"}',
+            }),
+            client,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    const videoId = 'dQw4w9WgXcQ';
+    const id = 'youtube_$videoId';
+    await container.read(youtubeMusicRepositoryProvider).saveTracks([
+      const Track(
+        id: id,
+        youtubeVideoId: videoId,
+        sourceId: 'source_youtube_music',
+        title: 'Song',
+        normalizedTitle: 'song',
+      ),
+    ]);
+    final calls = <bool>[];
+    var reject = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'setSongLiked');
+      expect(call.arguments['videoId'], videoId);
+      expect(call.arguments['cookie'], 'SAPISID=fixture');
+      calls.add(call.arguments['liked'] as bool);
+      if (reject) throw PlatformException(code: 'network');
+      return <String, Object>{};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final favorites = container.read(favoriteRepositoryProvider);
+    expect((await favorites.toggleFavorite(id)).dataOrNull, isTrue);
+    expect(calls, isEmpty);
+    await container
+        .read(settingsRepositoryProvider)
+        .setYouTubeMusicLikesEnabled(true);
+    expect((await favorites.toggleFavorite(id)).dataOrNull, isFalse);
+    expect((await favorites.setFavorite(id, true)).isSuccess, isTrue);
+    reject = true;
+    expect(
+      (await favorites.setFavorite(id, false)).failureOrNull,
+      isA<NetworkFailure>(),
+    );
+    expect(await favorites.watchIsFavorite(id).first, isTrue);
+    expect(calls, [false, true, false]);
+  });
 
   test(
     'community browse uses the restored session and shelf continuation',

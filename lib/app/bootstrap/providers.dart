@@ -129,7 +129,42 @@ final isAlbumFavoriteProvider = StreamProvider.autoDispose
 final favoriteRepositoryProvider = Provider<FavoriteRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   final fs = ref.watch(appFileSystemProvider);
-  return FavoriteRepositoryImpl(database: db, fileSystem: fs);
+  return FavoriteRepositoryImpl(
+    database: db,
+    fileSystem: fs,
+    syncLike: (videoId, liked) async {
+      final savedAccount = await ref.read(youtubeMusicAccountProvider.future);
+      if (savedAccount == null ||
+          !await ref
+              .read(settingsRepositoryProvider)
+              .getYouTubeMusicLikesEnabled()) {
+        return;
+      }
+      final account = ref.read(activeYouTubeMusicAccountProvider);
+      if (!identical(account, savedAccount)) {
+        throw const AuthenticationFailure(
+          'Reconnect YouTube Music to sync likes.',
+        );
+      }
+      final accounts = ref.read(youtubeMusicAccountRepositoryProvider);
+      try {
+        await ref
+            .read(youtubeMusicClientProvider)
+            .setSongLiked(
+              videoId,
+              liked: liked,
+              cookie: accounts.cookieFor(savedAccount),
+            );
+      } on AuthenticationFailure {
+        if (ref.mounted) {
+          ref
+              .read(youtubeMusicExpiredAccountProvider.notifier)
+              .expire(savedAccount);
+        }
+        rethrow;
+      }
+    },
+  );
 });
 
 final favoriteTracksProvider = StreamProvider<List<Track>>((ref) {

@@ -678,6 +678,7 @@ class _MusicSourcesPage extends ConsumerWidget {
           children: [
             YouTubeMusicAccountTile(showStatus: true, manageAccount: true),
             YouTubeMusicHistoryTile(),
+            YouTubeMusicLikesTile(),
           ],
         ),
       ],

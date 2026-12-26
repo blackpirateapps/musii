@@ -19,6 +19,8 @@ abstract class SettingsRepository {
   Future<void> setInlineLyricsEnabled(bool enabled);
   Future<bool> getYouTubeMusicHistoryEnabled();
   Future<void> setYouTubeMusicHistoryEnabled(bool enabled);
+  Future<bool> getYouTubeMusicLikesEnabled();
+  Future<void> setYouTubeMusicLikesEnabled(bool enabled);
 }
 
 class SettingsRepositoryImpl implements SettingsRepository {
@@ -114,4 +116,12 @@ class SettingsRepositoryImpl implements SettingsRepository {
   @override
   Future<void> setYouTubeMusicHistoryEnabled(bool enabled) =>
       _setValue('youtube_music_history_enabled', enabled.toString());
+
+  @override
+  Future<bool> getYouTubeMusicLikesEnabled() async =>
+      await _getValue('youtube_music_likes_enabled') == 'true';
+
+  @override
+  Future<void> setYouTubeMusicLikesEnabled(bool enabled) =>
+      _setValue('youtube_music_likes_enabled', enabled.toString());
 }

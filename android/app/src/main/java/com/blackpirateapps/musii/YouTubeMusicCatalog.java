@@ -315,6 +315,13 @@ final class YouTubeMusicCatalog {
         return browsePage(browse(id, continuation, session));
     }
 
+    Map<String, Object> setSongLiked(String videoId, boolean liked, YouTubeMusicSession session)
+            throws IOException, ExtractionException {
+        request(liked ? "like/like" : "like/removelike",
+            "target", Map.of("videoId", videoId), null, null, session);
+        return Collections.emptyMap();
+    }
+
     Map<String, Object> setCollectionInLibrary(String category, String browseId,
             String albumPlaylistId, boolean saved, YouTubeMusicSession session)
             throws IOException, ExtractionException {

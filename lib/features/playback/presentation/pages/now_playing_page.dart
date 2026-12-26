@@ -791,15 +791,44 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Favorite
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: () {
-                                          if (track != null) {
-                                            ref
-                                                .read(
-                                                  favoriteRepositoryProvider,
-                                                )
-                                                .toggleFavorite(track.id);
-                                          }
-                                        },
+                                        onPressed: track == null
+                                            ? null
+                                            : () async {
+                                                final result = await ref
+                                                    .read(
+                                                      favoriteRepositoryProvider,
+                                                    )
+                                                    .toggleFavorite(track.id);
+                                                final failure =
+                                                    result.failureOrNull;
+                                                if (failure == null ||
+                                                    !context.mounted) {
+                                                  return;
+                                                }
+                                                await showCupertinoDialog<void>(
+                                                  context: context,
+                                                  builder: (context) =>
+                                                      CupertinoAlertDialog(
+                                                        title: const Text(
+                                                          'Couldn’t Update Like',
+                                                        ),
+                                                        content: Text(
+                                                          failure.message,
+                                                        ),
+                                                        actions: [
+                                                          CupertinoDialogAction(
+                                                            onPressed: () =>
+                                                                Navigator.pop(
+                                                                  context,
+                                                                ),
+                                                            child: const Text(
+                                                              'OK',
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                );
+                                              },
                                         child: Container(
                                           width: 48,
                                           height: 48,

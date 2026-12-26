@@ -287,6 +287,24 @@ class YouTubeMusicClient {
     );
   }
 
+  Future<void> setSongLiked(
+    String videoId, {
+    required bool liked,
+    required String cookie,
+  }) async {
+    try {
+      await _request('setSongLiked', {
+        'videoId': videoId,
+        'liked': liked,
+        'cookie': cookie,
+      });
+    } on PlaybackFailure {
+      throw const NetworkFailure(
+        'Could not sync this song with YouTube Music.',
+      );
+    }
+  }
+
   Future<void> setCollectionInLibrary(
     YouTubeMusicCollection collection, {
     required bool saved,

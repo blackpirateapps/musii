@@ -276,3 +276,76 @@ class YouTubeMusicHistoryTile extends ConsumerWidget {
     );
   }
 }
+
+final _likesEnabledProvider = FutureProvider.autoDispose(
+  (ref) => ref.watch(settingsRepositoryProvider).getYouTubeMusicLikesEnabled(),
+  retry: (_, _) => null,
+);
+
+class YouTubeMusicLikesTile extends ConsumerStatefulWidget {
+  const YouTubeMusicLikesTile({super.key});
+
+  @override
+  ConsumerState<YouTubeMusicLikesTile> createState() =>
+      _YouTubeMusicLikesTileState();
+}
+
+class _YouTubeMusicLikesTileState extends ConsumerState<YouTubeMusicLikesTile> {
+  bool _saving = false;
+
+  Future<void> _setEnabled(bool enabled) async {
+    setState(() => _saving = true);
+    try {
+      await ref
+          .read(settingsRepositoryProvider)
+          .setYouTubeMusicLikesEnabled(enabled);
+      if (mounted) ref.invalidate(_likesEnabledProvider);
+    } catch (_) {
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('Couldn’t Save Like Sync'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final setting = ref.watch(_likesEnabledProvider);
+    final account = ref.watch(activeYouTubeMusicAccountProvider);
+    final enabled = setting.value ?? false;
+    return CupertinoListTile(
+      title: const Text('Sync Likes with YouTube Music'),
+      subtitle: Text(
+        setting.hasError
+            ? 'Tap to reload this setting'
+            : account == null
+            ? 'Sign in to sync song likes'
+            : 'Sync future likes and unlikes for YouTube Music songs',
+      ),
+      onTap: setting.hasError
+          ? () => ref.invalidate(_likesEnabledProvider)
+          : null,
+      trailing: CupertinoSwitch(
+        value: enabled,
+        onChanged:
+            _saving ||
+                setting.isLoading ||
+                setting.hasError ||
+                (account == null && !enabled)
+            ? null
+            : _setEnabled,
+      ),
+    );
+  }
+}
