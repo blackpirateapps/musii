@@ -58,9 +58,9 @@ The [Now Playing and lyrics audit](now-playing-audit.md) tracks playback UI fixe
 
 ### Sleep timer
 
-Now Playing opens a Cupertino sleep-timer sheet from the moon button. The audio handler pauses solo playback at a preset deadline or at the current queue item's completion, before auto-advance or repeat. Skipping an armed song also triggers the timer. The local timer belongs to the audio handler and clears when joining Jam.
+Now Playing opens a Cupertino sleep-timer sheet with duration presets. When time runs out, the audio handler lets the currently playing queue entry finish, then pauses before auto-advance or repeat. Playback that is already paused stays paused. Skipping the final song also triggers the stop. The local timer belongs to the audio handler and clears when joining Jam.
 
-Mobile and browser clients opt in with `sleepTimer: true` when they request a socket ticket. Their Jam snapshots include `sleepTimers`. The Durable Object owns expiry and uses its playback anchor for end-of-song timers, so pausing or seeking updates the countdown. A guest's timer removes that member. A host's timer ends the room or promotes the chosen connected guest in the same room update, preserving the queue and playback anchor. If the guest is unavailable, the room ends. The promoted member's existing guest timer clears because their role changed. The updated Worker must be deployed for the app to enable Jam timers.
+Mobile and browser clients opt in with `sleepTimer: true` when they request a socket ticket. The Worker advertises `sleepTimerFinishesSong` when timed departures can wait for the final song. At expiry the Durable Object uses the room playback anchor to follow the active entry to completion, including seeks and pauses during the last song. A guest's timer removes that member. A host's timer ends the room or promotes a connected guest at the same boundary. Handoff carries playback into the existing queue. If the guest is unavailable, the room ends. The promoted member's guest timer clears because their role changed. The Android sheet requires the updated Worker to schedule a timer.
 
 Both rounds of the music library audit are resolved. The reports retain the original reproductions and record the fix for each of the 25 findings. [Round 1](music-library-audit.md) · [Round 2](music-library-audit-round-2.md)
 

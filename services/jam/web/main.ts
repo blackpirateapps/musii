@@ -522,7 +522,10 @@ function renderSleepCountdowns() {
     const seconds = Math.max(0, Math.ceil(remaining / 1000));
     const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     const item = list.children[index] ?? list.appendChild(document.createElement('li'));
-    const label = paused ? title + ' · ' + time + ' remaining · Paused' : title + ' in ' + time;
+    const finishing = timer.finishingSong ? title + ' after this song' : title;
+    const label = paused
+      ? finishing + ' · ' + time + ' remaining · Paused'
+      : finishing + (timer.finishingSong ? ' · ' : ' in ') + time;
     if (item.textContent !== label) item.textContent = label;
   });
   while (list.children.length > timers.length) list.lastElementChild?.remove();

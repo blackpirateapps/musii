@@ -95,26 +95,25 @@ class MusiiAudioHandler extends BaseAudioHandler
   PlayerStateSnapshot get currentSnapshot => _snapshot;
   Stream<PlayerStateSnapshot> get snapshotStream => _stateController.stream;
 
-  bool setSleepTimer({int? minutes, bool endOfSong = false}) {
-    if (_jam != null) return false;
-    final SoloSleepTimer timer;
-    if (endOfSong) {
-      final item = _currentQueueItem;
-      if (item == null || _snapshot.duration <= _snapshot.position) {
-        return false;
-      }
-      timer = SoloSleepTimer.atSongEnd(item.id);
-    } else {
-      if (!sleepTimerMinutes.contains(minutes)) return false;
-      timer = SoloSleepTimer.timed(
-        minutes: minutes!,
+  bool setSleepTimer({required int minutes}) {
+    if (_jam != null || !sleepTimerMinutes.contains(minutes)) return false;
+    _sleepTimer.start(
+      SoloSleepTimer.timed(
+        minutes: minutes,
         endsAt: DateTime.now().add(Duration(minutes: minutes)),
-      );
-    }
-    _sleepTimer.start(timer, () {
-      _sleepTimer.cancel();
-      unawaited(pause());
-    });
+      ),
+      () {
+        final item = _currentQueueItem;
+        if (item != null &&
+            item.track.id == _loadedTrackId &&
+            _player.playing) {
+          _sleepTimer.finishSong(item.id);
+        } else {
+          _sleepTimer.cancel();
+          unawaited(pause());
+        }
+      },
+    );
     return true;
   }
 
@@ -538,7 +537,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (state.processingState == ProcessingState.completed &&
           (state.playing ||
               jam != null ||
-              _sleepTimer.value?.endOfSong == true)) {
+              _sleepTimer.value?.isFinishingSong == true)) {
         _onTrackCompleted();
       }
     });
@@ -626,10 +625,13 @@ class MusiiAudioHandler extends BaseAudioHandler
     }
     final generation = _loadGeneration;
     final current = _snapshot.currentTrack;
-    final stopAtEnd =
+    final itemId = _currentQueueItem?.id;
+    final timer = _sleepTimer.value;
+    var stopAtEnd =
         !inJam &&
-        _sleepTimer.value?.endOfSong == true &&
-        _sleepTimer.value?.queueItemId == _currentQueueItem?.id;
+        timer != null &&
+        ((itemId != null && timer.queueItemId == itemId) ||
+            timer.endsAt?.isAfter(DateTime.now()) == false);
     if (stopAtEnd) {
       _sleepTimer.cancel();
       await _player.pause();
@@ -649,6 +651,14 @@ class MusiiAudioHandler extends BaseAudioHandler
       );
     }
     if (inJam || generation != _loadGeneration) return;
+
+    if (!stopAtEnd &&
+        itemId != null &&
+        _sleepTimer.value?.queueItemId == itemId) {
+      stopAtEnd = true;
+      _sleepTimer.cancel();
+      await _player.pause();
+    }
 
     if (stopAtEnd) {
       _broadcastPlaybackState();
@@ -758,7 +768,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   }) async {
     final stopAtSelection =
         _jam == null &&
-        _sleepTimer.value?.endOfSong == true &&
+        _sleepTimer.value?.isFinishingSong == true &&
         _sleepTimer.value?.queueItemId != _currentQueueItem?.id;
     if (stopAtSelection) _sleepTimer.cancel();
     _updateListeningPlayback(playing: false);
@@ -1136,6 +1146,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       jam.suspendLocally();
       return;
     }
+    if (_sleepTimer.value?.isFinishingSong == true) _sleepTimer.cancel();
     _updateListeningPlayback(playing: false);
     listenBrainzCoordinator?.endSession();
     youtubeMusicHistory?.endSession();

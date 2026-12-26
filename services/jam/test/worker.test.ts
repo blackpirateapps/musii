@@ -188,21 +188,29 @@ test('sleep timers are shared, cancelable, and hand off a room when the host goe
   leader.socket.close(1000, 'test');
   await listener.until((msg): msg is Snapshot =>
     snapshot(msg) && msg.members.some((item) => item.role === 'host' && !item.connected));
-  for (let elapsed = 40_000; elapsed < 301_000; elapsed += 40_000) {
+  for (let elapsed = 40_000; elapsed < 600_000; elapsed += 40_000) {
     await setClock(mf, host, now + elapsed);
     const probeId = 'guest-' + elapsed;
     listener.send({ type: 'clock_ping', probeId });
     await listener.until((msg): msg is Extract<ServerMessage, { type: 'clock_pong' }> =>
       msg.type === 'clock_pong' && msg.probeId === probeId);
+    if (elapsed === 320_000) {
+      const finishing = await listener.until((msg): msg is Snapshot =>
+        snapshot(msg) && msg.sleepTimers?.[0]?.finishingSong === true);
+      assert.equal(finishing.sleepTimers?.[0].endsAtServerMs, now + 600_000);
+      assert.equal(finishing.currentTrack?.entryId, host.snapshot.currentTrack?.entryId);
+      assert.equal(finishing.members.length, 2);
+    }
   }
-  await setClock(mf, host, now + 301_000, true);
+  await setClock(mf, host, now + 600_000, true);
   const handedOff = await listener.until((msg): msg is Snapshot =>
     snapshot(msg) && msg.members.length === 1 && msg.members[0]?.role === 'host');
   assert.equal(handedOff.members[0].memberId, guest.memberId);
   assert.deepEqual(handedOff.sleepTimers, []);
-  assert.equal(handedOff.playbackRevision, host.snapshot.playbackRevision);
-  assert.deepEqual(handedOff.queue, host.snapshot.queue);
-  assert.deepEqual(handedOff.active, host.snapshot.active);
+  assert.ok(handedOff.playbackRevision > host.snapshot.playbackRevision);
+  assert.deepEqual(handedOff.queue, []);
+  assert.equal(handedOff.active?.entryId, host.snapshot.queue[0].entryId);
+  assert.equal(handedOff.active?.playing, true);
   assert.equal((await post(mf, path + '/settings', { guestControls: true }, guest)).status, 200);
   assert.equal((await post(mf, path + '/socket-ticket', undefined, host)).status, 401);
 });

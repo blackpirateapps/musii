@@ -35,17 +35,22 @@ void main() {
     fileSize: 21500000,
   );
 
-  testWidgets('Now Playing can set and cancel an end-of-song sleep timer', (
+  testWidgets('Now Playing can set and cancel a timed sleep timer', (
     tester,
   ) async {
     final timer = SoloSleepTimerController();
     addTearDown(timer.dispose);
     final audio = _MockAudioHandler();
-    when(() => audio.setSleepTimer(minutes: 30, endOfSong: true))
-        .thenAnswer((_) {
-          timer.start(const SoloSleepTimer.atSongEnd('current'), () {});
-          return true;
-        });
+    when(() => audio.setSleepTimer(minutes: 15)).thenAnswer((_) {
+      timer.start(
+        SoloSleepTimer.timed(
+          minutes: 15,
+          endsAt: DateTime.now().add(const Duration(minutes: 15)),
+        ),
+        () {},
+      );
+      return true;
+    });
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -75,14 +80,19 @@ void main() {
     await tester.tap(moon);
     await tester.pumpAndSettle();
     expect(find.text('Sleep Timer'), findsOneWidget);
-    expect(find.text('15 minutes'), findsOneWidget);
-    await tester.tap(find.byType(CupertinoSwitch));
+    expect(find.text('End of This Song'), findsNothing);
+    await tester.tap(find.text('15 min'));
     await tester.pumpAndSettle();
-    expect(find.text('15 minutes'), findsNothing);
     await tester.tap(find.text('Start Timer'));
     await tester.pumpAndSettle();
-    verify(() => audio.setSleepTimer(minutes: 30, endOfSong: true)).called(1);
-    expect(find.text('Sleep timer · 3:00', findRichText: true), findsOneWidget);
+    verify(() => audio.setSleepTimer(minutes: 15)).called(1);
+    expect(timer.value?.minutes, 15);
+    timer.finishSong('current');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Finishing song · 3:00', findRichText: true),
+      findsOneWidget,
+    );
 
     await tester.ensureVisible(moon);
     await tester.tap(moon);
@@ -90,7 +100,10 @@ void main() {
     await tester.tap(find.text('Cancel Sleep Timer'));
     await tester.pumpAndSettle();
     expect(timer.value, isNull);
-    expect(find.text('Sleep timer · 3:00', findRichText: true), findsNothing);
+    expect(
+      find.text('Finishing song · 3:00', findRichText: true),
+      findsNothing,
+    );
   });
 
   testWidgets('NowPlayingPage renders complete visual authority components', (

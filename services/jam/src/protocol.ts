@@ -31,7 +31,7 @@ export type SongTurn = { assignmentId: string; memberId: string };
 export const sleepMinutes = [5, 15, 30, 45, 60];
 export type SleepTimerData = ({ minutes: number } | { entryId: string }) & { successorId?: string };
 export type SleepTimerView = SleepTimerData & {
-  memberId: string; endsAtServerMs?: number; remainingMs?: number;
+  memberId: string; endsAtServerMs?: number; remainingMs?: number; finishingSong?: boolean;
 };
 export type Anchor = {
   transitionId: string;
@@ -60,6 +60,7 @@ export type Snapshot = {
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
   sleepTimers?: SleepTimerView[];
+  sleepTimerFinishesSong?: true;
   active: Anchor | null;
   pending: Anchor | null;
   currentTrack: Entry | null;

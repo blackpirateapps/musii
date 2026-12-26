@@ -8,16 +8,17 @@ class SoloSleepTimer {
   const SoloSleepTimer.timed({required this.minutes, required this.endsAt})
     : queueItemId = null;
 
-  const SoloSleepTimer.atSongEnd(String itemId)
-    : queueItemId = itemId,
-      minutes = null,
-      endsAt = null;
+  const SoloSleepTimer.finishingSong({
+    required this.minutes,
+    required String itemId,
+  }) : queueItemId = itemId,
+       endsAt = null;
 
-  final int? minutes;
+  final int minutes;
   final DateTime? endsAt;
   final String? queueItemId;
 
-  bool get endOfSong => queueItemId != null;
+  bool get isFinishingSong => queueItemId != null;
 }
 
 class SoloSleepTimerController extends ValueNotifier<SoloSleepTimer?> {
@@ -37,6 +38,17 @@ class SoloSleepTimerController extends ValueNotifier<SoloSleepTimer?> {
     _alarm?.cancel();
     _alarm = null;
     value = null;
+  }
+
+  void finishSong(String itemId) {
+    final timer = value;
+    if (timer == null) return;
+    _alarm?.cancel();
+    _alarm = null;
+    value = SoloSleepTimer.finishingSong(
+      minutes: timer.minutes,
+      itemId: itemId,
+    );
   }
 
   @override

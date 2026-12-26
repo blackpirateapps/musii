@@ -6,7 +6,7 @@ import {
 
 type Invite = { hash: string; expires: number; nonce?: string };
 type PlaybackView = Pick<Room, 'active' | 'currentTrack'>;
-type SleepTimer = SleepTimerData & { endsAtServerMs?: number };
+type SleepTimer = SleepTimerData & { endsAtServerMs?: number; finishingEntryId?: string };
 
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
@@ -70,6 +70,7 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     clearUpNext: true,
     chat: true,
     ...(supportsSleepTimers ? {
+      sleepTimerFinishesSong: true,
       sleepTimers: room.members.flatMap((item) => {
         const timer = item.sleepTimer;
         return timer ? [sleepTimerView(room, item.memberId, timer)] : [];
@@ -164,9 +165,10 @@ function trackEnd(active: Anchor): number {
 
 function sleepDeadline(room: Room, timer?: SleepTimer): number {
   if (!timer) return Infinity;
-  if (timer.endsAtServerMs !== undefined) return timer.endsAtServerMs;
+  const entryId = 'entryId' in timer ? timer.entryId : timer.finishingEntryId;
+  if (!entryId) return timer.endsAtServerMs ?? Infinity;
   const active = room.active;
-  if (!active || !('entryId' in timer) || active.entryId !== timer.entryId) {
+  if (!active || active.entryId !== entryId) {
     return active?.effectiveAtServerMs ?? room.activityAt;
   }
   return active.playing || active.positionMs >= active.durationMs ? trackEnd(active) : Infinity;
@@ -174,8 +176,10 @@ function sleepDeadline(room: Room, timer?: SleepTimer): number {
 
 function sleepTimerView(room: Room, memberId: string, timer: SleepTimer): SleepTimerView {
   const expires = sleepDeadline(room, timer);
+  const selection = 'entryId' in timer ? { entryId: timer.entryId } : { minutes: timer.minutes };
   return {
-    ...timer, memberId,
+    ...selection, memberId, successorId: timer.successorId,
+    ...(timer.finishingEntryId ? { finishingSong: true } : {}),
     ...(Number.isFinite(expires) ? { endsAtServerMs: expires } : {
       remainingMs: room.active!.durationMs - room.active!.positionMs,
     }),
@@ -207,8 +211,19 @@ export function deadline(state: State): number {
   );
 }
 
+function sleepSuccessor(room: Room, host: Member, at: number) {
+  return room.members.find((item) =>
+    item.memberId === host.sleepTimer?.successorId && item.role === 'guest' &&
+    item.socketId !== null && item.deadline > at && sleepDeadline(room, item.sleepTimer) > at);
+}
+
 function naturalTransition(room: Room, at: number) {
-  const head = room.queue[0];
+  const host = room.members[0];
+  const endsRoom = sleepDeadline(room, host.sleepTimer) <= at && !sleepSuccessor(room, host, at);
+  const head = endsRoom ? undefined : room.queue[0];
+  const target = head ?? room.currentTrack!;
+  if (room.natural && room.pending?.entryId === target.entryId &&
+      room.pending.playing === !!head && room.pending.effectiveAtServerMs === at) return;
   schedule(room, head ? anchor(head, 0, at, true) : anchor(room.currentTrack!, room.active!.durationMs, at, false), true);
 }
 
@@ -250,16 +265,26 @@ export function advance(room: Room, now: number, sleepDepartures = new Set<strin
 
   // An alarm can wake after multiple absolute track boundaries.
   while (true) {
+    if (room.natural && room.pending) naturalTransition(room, room.pending.effectiveAtServerMs);
     const sleepAt = Math.min(...room.members.map((item) => sleepDeadline(room, item.sleepTimer)));
     const playbackAt = room.pending?.effectiveAtServerMs ??
       (!room.trackChange && room.active?.playing ? trackEnd(room.active) : Infinity);
     if (sleepAt <= now && sleepAt <= playbackAt) {
-      const sleepers = room.members.filter((item) => sleepDeadline(room, item.sleepTimer) === sleepAt);
+      const sleepers = room.members.filter((item) => {
+        const timer = item.sleepTimer;
+        if (sleepDeadline(room, timer) !== sleepAt || !timer) return false;
+        const active = room.active;
+        if ('minutes' in timer && !timer.finishingEntryId && active?.playing &&
+            active.effectiveAtServerMs <= sleepAt && sleepAt < trackEnd(active)) {
+          timer.finishingEntryId = active.entryId;
+          room.revision++;
+          return false;
+        }
+        return true;
+      });
       const host = sleepers.find((item) => item.role === 'host');
       if (host) {
-        const successor = room.members.find((item) =>
-          item.memberId === host.sleepTimer?.successorId && item.role === 'guest' &&
-          item.socketId !== null && item.deadline > sleepAt && !sleepers.includes(item));
+        const successor = sleepSuccessor(room, host, sleepAt);
         if (!successor) return end('SLEEP_JAM_ENDED', now);
         successor.role = 'host';
         // A guest departure must not become an implicit timer to end the room.
@@ -502,6 +527,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
         sender.sleepTimer = { ...data, endsAtServerMs: now + data.minutes * 60_000 };
       }
     }
+    if (room.natural && room.pending) naturalTransition(room, room.pending.effectiveAtServerMs);
     room.activityAt = now;
     room.revision++;
     return;

@@ -69,6 +69,31 @@ test('a host timer ends the room at the song boundary if the handoff guest has l
   assert.equal(room.currentTrack, first);
 });
 
+test('a timed Jam ending finishes the active song without starting the queued song', () => {
+  const room = roomAt();
+  const host = room.members[0];
+  const long = { ...first, durationMs: 310_000 };
+  room.currentTrack = long;
+  room.active = anchor(long, 0, time, true);
+  room.queue = [second];
+  assert.ok(commandOutcome(room, host, command(room, 'setSleepTimer', 'timed', {
+    minutes: 5,
+  }), time).accepted);
+  const expires = time + 300_000;
+  assert.equal(deadline(room), time + graceMs);
+  advance(room, expires);
+  const finishing = snapshot(room, undefined, false, true).sleepTimers?.[0];
+  assert.equal(finishing?.finishingSong, true);
+  assert.equal(finishing?.endsAtServerMs, time + long.durationMs);
+  advance(room, time + long.durationMs - 1500);
+  assert.equal(room.pending?.entryId, first.entryId);
+  assert.equal(room.pending?.playing, false);
+  assert.deepEqual(advance(room, time + long.durationMs), {
+    reason: 'SLEEP_JAM_ENDED', until: time + long.durationMs + 24 * 60 * 60_000,
+  });
+  assert.deepEqual(room.queue, [second]);
+});
+
 function turnRoom() {
   const room = roomAt();
   const [host, guest] = room.members;

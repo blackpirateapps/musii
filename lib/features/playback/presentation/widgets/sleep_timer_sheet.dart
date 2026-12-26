@@ -126,7 +126,11 @@ class _SoloSleepStatus extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12),
       minimumSize: const Size.square(44),
       onPressed: () => showSleepTimerSheet(context),
-      child: _CountdownLabel('Sleep timer', remaining, paused: paused),
+      child: _CountdownLabel(
+        timer.isFinishingSong ? 'Finishing song' : 'Sleep timer',
+        remaining,
+        paused: paused,
+      ),
     );
     if (timer.endsAt case final deadline?) {
       return _Countdown(
@@ -194,10 +198,10 @@ class JamSleepCountdowns extends StatelessWidget {
       (false, _, false) => '${owner?.name ?? 'Guest'} leaves',
     };
     final label = _CountdownLabel(
-      title,
+      timer.finishingSong ? '$title after this song' : title,
       timer.remaining(jam.sleepTimerNow),
       paused: timer.endsAtMs == null,
-      shared: true,
+      shared: !timer.finishingSong,
     );
     if (own && allowEditing) {
       return CupertinoButton(
@@ -264,8 +268,8 @@ class _SleepTimerSheet extends ConsumerStatefulWidget {
 
 class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
   late final String? _roomId;
+  late final SoloSleepTimerController? _solo;
   int _minutes = 30;
-  bool _endOfSong = false;
   bool? _handOff;
   String? _successorId;
   bool _saving = false;
@@ -277,17 +281,18 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
     final jam = widget.jam;
     _roomId = jam?.roomId;
     final room = jam?.mySleepTimer;
-    final solo = jam == null ? ref.read(soloSleepTimerProvider).value : null;
-    _minutes = room?.minutes ?? solo?.minutes ?? _minutes;
-    _endOfSong = room?.entryId != null || solo?.endOfSong == true;
+    _solo = jam == null ? ref.read(soloSleepTimerProvider) : null;
+    _minutes = room?.minutes ?? _solo?.value?.minutes ?? _minutes;
     _successorId = room?.successorId;
     if (room != null && jam?.host == true) _handOff = _successorId != null;
     jam?.addListener(_roomChanged);
+    _solo?.addListener(_roomChanged);
   }
 
   @override
   void dispose() {
     widget.jam?.removeListener(_roomChanged);
+    _solo?.removeListener(_roomChanged);
     super.dispose();
   }
 
@@ -307,12 +312,11 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
       } else {
         final saved = ref
             .read(musiiAudioHandlerProvider)
-            .setSleepTimer(minutes: _minutes, endOfSong: _endOfSong);
+            .setSleepTimer(minutes: _minutes);
         error = saved ? null : 'SLEEP_SONG_UNAVAILABLE';
       }
     } else {
-      final entryId = jam.snapshot?.active?.entryId;
-      if (jam.roomId != _roomId || (_endOfSong && entryId == null && !cancel)) {
+      if (jam.roomId != _roomId) {
         error = 'SLEEP_SONG_UNAVAILABLE';
       } else {
         error = await jam.roomCommand(
@@ -320,7 +324,7 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
           data: cancel
               ? null
               : {
-                  if (_endOfSong) 'entryId': entryId else 'minutes': _minutes,
+                  'minutes': _minutes,
                   if (jam.host && _handOff == true) 'successorId': _successorId,
                 },
         );
@@ -373,19 +377,9 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
             jam.connection == JamConnection.connected &&
             room?.supportsSleepTimer == true);
     final active = jam == null
-        ? ref.watch(soloSleepTimerProvider).value != null
+        ? _solo?.value != null
         : jam.mySleepTimer != null;
-    final hasSong = jam == null
-        ? ref.watch(
-            playerStateProvider.select((state) {
-              final player = state.value;
-              return player?.currentTrack != null &&
-                  player!.duration > player.position;
-            }),
-          )
-        : room?.active != null &&
-              room!.active!.project(jam.sleepTimerNow) <
-                  room.active!.durationMs;
+    final canFinishSong = jam == null || room?.sleepTimerFinishesSong == true;
     final guests =
         room?.members
             .where((member) => !member.host && member.connected)
@@ -394,7 +388,7 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
     final canSave =
         !_saving &&
         connected &&
-        (!_endOfSong || hasSong) &&
+        canFinishSong &&
         (!host ||
             _handOff == false ||
             (_handOff == true &&
@@ -433,48 +427,26 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
               padding: const EdgeInsets.only(top: 8, bottom: 24),
               children: [
                 CupertinoListSection.insetGrouped(
+                  header: const Text('Duration'),
                   hasLeading: false,
                   backgroundColor: background,
-                  footer: hasSong || _endOfSong
-                      ? null
-                      : const Text('Play a song to use this option.'),
+                  footer: const Text(
+                    'The current song finishes when the timer runs out.',
+                  ),
                   children: [
-                    MergeSemantics(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          children: [
-                            const Expanded(child: Text('End of This Song')),
-                            CupertinoSwitch(
-                              value: _endOfSong,
-                              onChanged: _saving || (!hasSong && !_endOfSong)
-                                  ? null
-                                  : (value) =>
-                                        setState(() => _endOfSong = value),
-                            ),
-                          ],
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final minutes in sleepTimerMinutes)
+                            _durationButton(context, minutes),
+                        ],
                       ),
                     ),
                   ],
                 ),
-                if (!_endOfSong)
-                  CupertinoListSection.insetGrouped(
-                    header: const Text('Duration'),
-                    hasLeading: false,
-                    backgroundColor: background,
-                    children: [
-                      for (final minutes in sleepTimerMinutes)
-                        _option(
-                          '$minutes minutes',
-                          _minutes == minutes,
-                          () => setState(() => _minutes = minutes),
-                        ),
-                    ],
-                  ),
                 if (host)
                   CupertinoListSection.insetGrouped(
                     header: const Text('When You Leave'),
@@ -514,14 +486,14 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (_error != null || !connected)
+                      if (_error != null || !connected || !canFinishSong)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
                           child: Semantics(
                             liveRegion: true,
                             child: Text(
                               _error ??
-                                  (room?.supportsSleepTimer == false
+                                  (room != null && !canFinishSong
                                       ? 'Sleep timers require an updated Jam service.'
                                       : 'Reconnect to the Jam to change your timer.'),
                             ),
@@ -550,6 +522,35 @@ class _SleepTimerSheetState extends ConsumerState<_SleepTimerSheet> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _durationButton(BuildContext context, int minutes) {
+    final selected = _minutes == minutes;
+    final primary = CupertinoTheme.of(context).primaryColor;
+    return Semantics(
+      selected: selected,
+      label: '$minutes minutes',
+      child: CupertinoButton(
+        minimumSize: const Size(54, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        borderRadius: BorderRadius.circular(12),
+        color: selected
+            ? primary.withValues(alpha: 0.16)
+            : CupertinoColors.tertiarySystemFill.resolveFrom(context),
+        foregroundColor: selected
+            ? primary
+            : CupertinoColors.label.resolveFrom(context),
+        onPressed: _saving ? null : () => setState(() => _minutes = minutes),
+        child: ExcludeSemantics(
+          child: Text(
+            '$minutes min',
+            style: TextStyle(
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
         ),
