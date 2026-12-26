@@ -18,6 +18,7 @@ abstract class PlaylistRepository {
     String name, {
     String? description,
     String? initialTrackId,
+    bool syncWithYouTubeMusic = false,
   });
   Future<Result<void, AppFailure>> renamePlaylist(
     String playlistId,

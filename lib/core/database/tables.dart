@@ -140,6 +140,7 @@ class Playlists extends Table {
   TextColumn get name => text()();
   TextColumn get description => text().nullable()();
   TextColumn get artworkPath => text().nullable()();
+  TextColumn get youtubePlaylistId => text().nullable()();
   IntColumn get trackCount => integer().withDefault(const Constant(0))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();

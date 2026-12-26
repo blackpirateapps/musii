@@ -41,16 +41,31 @@ class PlaylistCard extends ConsumerWidget {
             child: PlaylistArtwork(playlist: playlist, tracks: tracks),
           ),
           const SizedBox(height: 12),
-          Text(
-            playlist.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.2,
-              color: isDark ? CupertinoColors.white : CupertinoColors.black,
-            ),
+          Row(
+            children: [
+              Flexible(
+                child: Text(
+                  playlist.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                    color: CupertinoColors.label.resolveFrom(context),
+                  ),
+                ),
+              ),
+              if (playlist.youtubePlaylistId != null) ...[
+                const SizedBox(width: 5),
+                Icon(
+                  CupertinoIcons.arrow_2_circlepath,
+                  size: 15,
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  semanticLabel: 'Synced with YouTube Music',
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 4),
           Text(

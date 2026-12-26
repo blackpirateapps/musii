@@ -19,6 +19,7 @@ import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
 import '../../../lyrics/presentation/pages/lyrics_sheet.dart';
 import '../../../playlists/domain/entities/playlist.dart';
+import '../../../playlists/presentation/new_playlist_form.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../../youtube_music/domain/youtube_music_link.dart';
 import '../../../youtube_music/presentation/youtube_music_catalog_widgets.dart';

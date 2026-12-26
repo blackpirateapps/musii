@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../playlists/domain/entities/playlist.dart';
+import '../../../playlists/presentation/new_playlist_form.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
 import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../../youtube_music/presentation/youtube_music_account_feed_page.dart';
@@ -83,38 +84,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       : SliverToBoxAdapter(child: child);
 
   void _showNewPlaylistDialog() {
-    final controller = TextEditingController();
-    showCupertinoDialog(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('New Playlist'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12.0),
-          child: CupertinoTextField(
-            controller: controller,
-            placeholder: 'Playlist Name',
-            autofocus: true,
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            child: const Text('Cancel'),
-            onPressed: () => Navigator.pop(ctx),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            child: const Text('Create'),
-            onPressed: () async {
-              final name = controller.text.trim();
-              if (name.isNotEmpty) {
-                Navigator.pop(ctx);
-                await ref.read(playlistRepositoryProvider).createPlaylist(name);
-              }
-            },
-          ),
-        ],
-      ),
-    );
+    showNewPlaylistForm(context);
   }
 
   Widget _buildTab(LibraryCategory category, bool isDark) {
@@ -193,7 +163,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
           )
         : const AsyncData<List<Track>>([]);
-    final playlistsAsync = showLocal && playlists
+    final playlistsAsync = playlists
         ? ref.watch(
             widget.drivePlaylistsOnly
                 ? drivePlaylistsProvider
@@ -219,8 +189,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       saved,
       remote?.asData?.value.collections ?? [],
     );
+    final linkedIds = {
+      for (final playlist in playlistsAsync.value ?? const <Playlist>[])
+        if (playlist.youtubePlaylistId case final id?) 'VL$id',
+    };
     final remoteCollections = filterAndSortLibraryItems(
-      collections,
+      collections.where((item) => !linkedIds.contains(item.browseId)).toList(),
       filter: _filter,
       sort: switch (sort) {
         LibrarySort.nameAscending || LibrarySort.nameDescending => sort,
@@ -336,8 +310,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               ),
             ),
           switch (_selectedCategory) {
-            LibraryCategory.artists || LibraryCategory.playlists
-                when !showLocal =>
+            LibraryCategory.artists when !showLocal =>
               const SliverToBoxAdapter(),
             // 0: Albums Grid
             LibraryCategory.albums => albumsAsync.when(
@@ -577,6 +550,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ),
               ),
               data: (allPlaylists) {
+                if (!showLocal) {
+                  allPlaylists = allPlaylists
+                      .where((item) => item.youtubePlaylistId != null)
+                      .toList();
+                  if (allPlaylists.isEmpty) return const SliverToBoxAdapter();
+                }
                 if (allPlaylists.isEmpty) {
                   final driveScope = scope == HomeSource.drive;
                   return _localStatus(
@@ -666,7 +645,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 collections: remoteCollections,
                 account: account,
               ),
-            if (collections.isNotEmpty && remoteCollections.isEmpty)
+            if (collections.any((item) => !linkedIds.contains(item.browseId)) &&
+                remoteCollections.isEmpty)
               _localNoMatches,
             SliverToBoxAdapter(
               child: LibraryAccountStatus(

@@ -4822,6 +4822,18 @@ class $PlaylistsTable extends Playlists
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _youtubePlaylistIdMeta = const VerificationMeta(
+    'youtubePlaylistId',
+  );
+  @override
+  late final GeneratedColumn<String> youtubePlaylistId =
+      GeneratedColumn<String>(
+        'youtube_playlist_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _trackCountMeta = const VerificationMeta(
     'trackCount',
   );
@@ -4862,6 +4874,7 @@ class $PlaylistsTable extends Playlists
     name,
     description,
     artworkPath,
+    youtubePlaylistId,
     trackCount,
     createdAt,
     updatedAt,
@@ -4906,6 +4919,15 @@ class $PlaylistsTable extends Playlists
         artworkPath.isAcceptableOrUnknown(
           data['artwork_path']!,
           _artworkPathMeta,
+        ),
+      );
+    }
+    if (data.containsKey('youtube_playlist_id')) {
+      context.handle(
+        _youtubePlaylistIdMeta,
+        youtubePlaylistId.isAcceptableOrUnknown(
+          data['youtube_playlist_id']!,
+          _youtubePlaylistIdMeta,
         ),
       );
     }
@@ -4956,6 +4978,10 @@ class $PlaylistsTable extends Playlists
         DriftSqlType.string,
         data['${effectivePrefix}artwork_path'],
       ),
+      youtubePlaylistId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}youtube_playlist_id'],
+      ),
       trackCount: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}track_count'],
@@ -4982,6 +5008,7 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
   final String name;
   final String? description;
   final String? artworkPath;
+  final String? youtubePlaylistId;
   final int trackCount;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -4990,6 +5017,7 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
     required this.name,
     this.description,
     this.artworkPath,
+    this.youtubePlaylistId,
     required this.trackCount,
     required this.createdAt,
     required this.updatedAt,
@@ -5004,6 +5032,9 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
     }
     if (!nullToAbsent || artworkPath != null) {
       map['artwork_path'] = Variable<String>(artworkPath);
+    }
+    if (!nullToAbsent || youtubePlaylistId != null) {
+      map['youtube_playlist_id'] = Variable<String>(youtubePlaylistId);
     }
     map['track_count'] = Variable<int>(trackCount);
     map['created_at'] = Variable<DateTime>(createdAt);
@@ -5021,6 +5052,9 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
       artworkPath: artworkPath == null && nullToAbsent
           ? const Value.absent()
           : Value(artworkPath),
+      youtubePlaylistId: youtubePlaylistId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(youtubePlaylistId),
       trackCount: Value(trackCount),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
@@ -5037,6 +5071,9 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
       name: serializer.fromJson<String>(json['name']),
       description: serializer.fromJson<String?>(json['description']),
       artworkPath: serializer.fromJson<String?>(json['artworkPath']),
+      youtubePlaylistId: serializer.fromJson<String?>(
+        json['youtubePlaylistId'],
+      ),
       trackCount: serializer.fromJson<int>(json['trackCount']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -5050,6 +5087,7 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
       'name': serializer.toJson<String>(name),
       'description': serializer.toJson<String?>(description),
       'artworkPath': serializer.toJson<String?>(artworkPath),
+      'youtubePlaylistId': serializer.toJson<String?>(youtubePlaylistId),
       'trackCount': serializer.toJson<int>(trackCount),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -5061,6 +5099,7 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
     String? name,
     Value<String?> description = const Value.absent(),
     Value<String?> artworkPath = const Value.absent(),
+    Value<String?> youtubePlaylistId = const Value.absent(),
     int? trackCount,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -5069,6 +5108,9 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
     name: name ?? this.name,
     description: description.present ? description.value : this.description,
     artworkPath: artworkPath.present ? artworkPath.value : this.artworkPath,
+    youtubePlaylistId: youtubePlaylistId.present
+        ? youtubePlaylistId.value
+        : this.youtubePlaylistId,
     trackCount: trackCount ?? this.trackCount,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -5083,6 +5125,9 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
       artworkPath: data.artworkPath.present
           ? data.artworkPath.value
           : this.artworkPath,
+      youtubePlaylistId: data.youtubePlaylistId.present
+          ? data.youtubePlaylistId.value
+          : this.youtubePlaylistId,
       trackCount: data.trackCount.present
           ? data.trackCount.value
           : this.trackCount,
@@ -5098,6 +5143,7 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
           ..write('name: $name, ')
           ..write('description: $description, ')
           ..write('artworkPath: $artworkPath, ')
+          ..write('youtubePlaylistId: $youtubePlaylistId, ')
           ..write('trackCount: $trackCount, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -5111,6 +5157,7 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
     name,
     description,
     artworkPath,
+    youtubePlaylistId,
     trackCount,
     createdAt,
     updatedAt,
@@ -5123,6 +5170,7 @@ class PlaylistRow extends DataClass implements Insertable<PlaylistRow> {
           other.name == this.name &&
           other.description == this.description &&
           other.artworkPath == this.artworkPath &&
+          other.youtubePlaylistId == this.youtubePlaylistId &&
           other.trackCount == this.trackCount &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -5133,6 +5181,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
   final Value<String> name;
   final Value<String?> description;
   final Value<String?> artworkPath;
+  final Value<String?> youtubePlaylistId;
   final Value<int> trackCount;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -5142,6 +5191,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
     this.name = const Value.absent(),
     this.description = const Value.absent(),
     this.artworkPath = const Value.absent(),
+    this.youtubePlaylistId = const Value.absent(),
     this.trackCount = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -5152,6 +5202,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
     required String name,
     this.description = const Value.absent(),
     this.artworkPath = const Value.absent(),
+    this.youtubePlaylistId = const Value.absent(),
     this.trackCount = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
@@ -5165,6 +5216,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
     Expression<String>? name,
     Expression<String>? description,
     Expression<String>? artworkPath,
+    Expression<String>? youtubePlaylistId,
     Expression<int>? trackCount,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -5175,6 +5227,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
       if (name != null) 'name': name,
       if (description != null) 'description': description,
       if (artworkPath != null) 'artwork_path': artworkPath,
+      if (youtubePlaylistId != null) 'youtube_playlist_id': youtubePlaylistId,
       if (trackCount != null) 'track_count': trackCount,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -5187,6 +5240,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
     Value<String>? name,
     Value<String?>? description,
     Value<String?>? artworkPath,
+    Value<String?>? youtubePlaylistId,
     Value<int>? trackCount,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
@@ -5197,6 +5251,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
       name: name ?? this.name,
       description: description ?? this.description,
       artworkPath: artworkPath ?? this.artworkPath,
+      youtubePlaylistId: youtubePlaylistId ?? this.youtubePlaylistId,
       trackCount: trackCount ?? this.trackCount,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -5218,6 +5273,9 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
     }
     if (artworkPath.present) {
       map['artwork_path'] = Variable<String>(artworkPath.value);
+    }
+    if (youtubePlaylistId.present) {
+      map['youtube_playlist_id'] = Variable<String>(youtubePlaylistId.value);
     }
     if (trackCount.present) {
       map['track_count'] = Variable<int>(trackCount.value);
@@ -5241,6 +5299,7 @@ class PlaylistsCompanion extends UpdateCompanion<PlaylistRow> {
           ..write('name: $name, ')
           ..write('description: $description, ')
           ..write('artworkPath: $artworkPath, ')
+          ..write('youtubePlaylistId: $youtubePlaylistId, ')
           ..write('trackCount: $trackCount, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -19341,6 +19400,7 @@ typedef $$PlaylistsTableCreateCompanionBuilder = PlaylistsCompanion Function({
   required String name,
   Value<String?> description,
   Value<String?> artworkPath,
+  Value<String?> youtubePlaylistId,
   Value<int> trackCount,
   required DateTime createdAt,
   required DateTime updatedAt,
@@ -19351,6 +19411,7 @@ typedef $$PlaylistsTableUpdateCompanionBuilder = PlaylistsCompanion Function({
   Value<String> name,
   Value<String?> description,
   Value<String?> artworkPath,
+  Value<String?> youtubePlaylistId,
   Value<int> trackCount,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
@@ -19383,6 +19444,11 @@ class $$PlaylistsTableFilterComposer
 
   ColumnFilters<String> get artworkPath => $composableBuilder(
     column: $table.artworkPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get youtubePlaylistId => $composableBuilder(
+    column: $table.youtubePlaylistId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -19431,6 +19497,11 @@ class $$PlaylistsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get youtubePlaylistId => $composableBuilder(
+    column: $table.youtubePlaylistId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get trackCount => $composableBuilder(
     column: $table.trackCount,
     builder: (column) => ColumnOrderings(column),
@@ -19469,6 +19540,11 @@ class $$PlaylistsTableAnnotationComposer
 
   GeneratedColumn<String> get artworkPath => $composableBuilder(
     column: $table.artworkPath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get youtubePlaylistId => $composableBuilder(
+    column: $table.youtubePlaylistId,
     builder: (column) => column,
   );
 
@@ -19519,6 +19595,7 @@ class $$PlaylistsTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<String?> description = const Value.absent(),
                 Value<String?> artworkPath = const Value.absent(),
+                Value<String?> youtubePlaylistId = const Value.absent(),
                 Value<int> trackCount = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -19528,6 +19605,7 @@ class $$PlaylistsTableTableManager
                 name: name,
                 description: description,
                 artworkPath: artworkPath,
+                youtubePlaylistId: youtubePlaylistId,
                 trackCount: trackCount,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
@@ -19539,6 +19617,7 @@ class $$PlaylistsTableTableManager
                 required String name,
                 Value<String?> description = const Value.absent(),
                 Value<String?> artworkPath = const Value.absent(),
+                Value<String?> youtubePlaylistId = const Value.absent(),
                 Value<int> trackCount = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
@@ -19548,6 +19627,7 @@ class $$PlaylistsTableTableManager
                 name: name,
                 description: description,
                 artworkPath: artworkPath,
+                youtubePlaylistId: youtubePlaylistId,
                 trackCount: trackCount,
                 createdAt: createdAt,
                 updatedAt: updatedAt,

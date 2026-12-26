@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 
 import '../../../../core/database/app_database.dart';
@@ -6,18 +8,26 @@ import '../../../../core/filesystem/app_file_system.dart';
 import '../../../../core/result/result.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../metadata/domain/services/metadata_normalization_service.dart';
+import '../../../youtube_music/data/youtube_music_client.dart';
 import '../../domain/entities/playlist.dart';
 import '../../domain/repositories/playlist_repository.dart';
 
 class PlaylistRepositoryImpl implements PlaylistRepository {
   final AppDatabase _database;
   final AppFileSystem _fileSystem;
+  final YouTubeMusicClient _youtubeMusic;
+  final Future<String> Function()? _youtubeMusicCookie;
+  final _pendingAdditions = <String, Future<void>>{};
 
   PlaylistRepositoryImpl({
     required AppDatabase database,
     AppFileSystem? fileSystem,
+    YouTubeMusicClient youtubeMusic = const YouTubeMusicClient(),
+    Future<String> Function()? youtubeMusicCookie,
   }) : _database = database,
-       _fileSystem = fileSystem ?? AppFileSystem.instance;
+       _fileSystem = fileSystem ?? AppFileSystem.instance,
+       _youtubeMusic = youtubeMusic,
+       _youtubeMusicCookie = youtubeMusicCookie;
 
   String? _resolveArtworkPath(String? album, String? artist) {
     if (album == null && artist == null) return null;
@@ -93,6 +103,7 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
               name: r.name,
               description: r.description,
               artworkPath: r.artworkPath,
+              youtubePlaylistId: r.youtubePlaylistId,
               trackCount: r.trackCount,
               createdAt: r.createdAt,
               updatedAt: r.updatedAt,
@@ -136,17 +147,41 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
     String name, {
     String? description,
     String? initialTrackId,
+    bool syncWithYouTubeMusic = false,
   }) async {
     try {
-      final id = 'pl_${DateTime.now().millisecondsSinceEpoch}';
+      final title = name.trim();
+      if (title.isEmpty) {
+        throw const ValidationFailure('Enter a playlist name.');
+      }
+      final notes = description?.trim();
+      String? youtubePlaylistId;
+      if (syncWithYouTubeMusic) {
+        if (title.contains('<') || title.contains('>')) {
+          throw const ValidationFailure(
+            'Remove < or > from the playlist name.',
+          );
+        }
+        final videoId = initialTrackId == null
+            ? null
+            : await _requireVideoId(initialTrackId);
+        youtubePlaylistId = await _youtubeMusic.createPrivatePlaylist(
+          title,
+          description: notes,
+          videoId: videoId,
+          cookie: await _requireCookie(),
+        );
+      }
+      final id = 'pl_${DateTime.now().microsecondsSinceEpoch}';
       await _database.transaction(() async {
         await _database
             .into(_database.playlists)
             .insert(
               PlaylistsCompanion(
                 id: Value(id),
-                name: Value(name.trim()),
-                description: Value(description?.trim()),
+                name: Value(title),
+                description: Value(notes),
+                youtubePlaylistId: Value(youtubePlaylistId),
                 trackCount: const Value(0),
                 createdAt: Value(DateTime.now()),
                 updatedAt: Value(DateTime.now()),
@@ -157,6 +192,8 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
         }
       });
       return Result.success(id);
+    } on AppFailure catch (failure) {
+      return Result.failure(failure);
     } catch (e) {
       return Result.failure(
         DatabaseFailure('Failed to create playlist', cause: e),
@@ -210,7 +247,37 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
     String playlistId,
     String trackId,
   ) async {
+    final previous = _pendingAdditions[playlistId];
+    final completion = Completer<void>();
+    _pendingAdditions[playlistId] = completion.future;
     try {
+      await previous;
+      final playlist = await (_database.select(
+        _database.playlists,
+      )..where((row) => row.id.equals(playlistId))).getSingleOrNull();
+      if (playlist == null) {
+        throw const ValidationFailure(
+          'The playlist is no longer in the library.',
+        );
+      }
+      final entries = _database.playlistTracks;
+      if (playlist.youtubePlaylistId case final youtubePlaylistId?) {
+        final existing =
+            await (_database.select(entries)
+                  ..where(
+                    (row) =>
+                        row.playlistId.equals(playlistId) &
+                        row.trackId.equals(trackId),
+                  )
+                  ..limit(1))
+                .getSingleOrNull();
+        if (existing != null) return const Result.success(null);
+        await _youtubeMusic.addToPlaylist(
+          youtubePlaylistId,
+          await _requireVideoId(trackId),
+          cookie: await _requireCookie(),
+        );
+      }
       await _database.transaction(() async {
         final existingTracks = await (_database.select(
           _database.playlistTracks,
@@ -219,11 +286,35 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
         await _appendTrack(playlistId, trackId, existingTracks.length);
       });
       return const Result.success(null);
+    } on AppFailure catch (failure) {
+      return Result.failure(failure);
     } catch (e) {
       return Result.failure(
         DatabaseFailure('Failed to add track to playlist', cause: e),
       );
+    } finally {
+      completion.complete();
+      if (identical(_pendingAdditions[playlistId], completion.future)) {
+        unawaited(_pendingAdditions.remove(playlistId));
+      }
     }
+  }
+
+  Future<String> _requireCookie() async {
+    if (_youtubeMusicCookie case final load?) return load();
+    throw const AuthenticationFailure(
+      'Sign in to YouTube Music to sync playlists.',
+    );
+  }
+
+  Future<String> _requireVideoId(String trackId) async {
+    final track = await (_database.select(
+      _database.tracks,
+    )..where((row) => row.id.equals(trackId))).getSingleOrNull();
+    if (track?.youtubeVideoId case final videoId?) return videoId;
+    throw const ValidationFailure(
+      'Synced playlists accept YouTube Music songs.',
+    );
   }
 
   Future<void> _appendTrack(

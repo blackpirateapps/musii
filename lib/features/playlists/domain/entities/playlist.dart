@@ -8,6 +8,7 @@ class Playlist {
   final String name;
   final String? description;
   final String? artworkPath;
+  final String? youtubePlaylistId;
   final int trackCount;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -17,6 +18,7 @@ class Playlist {
     required this.name,
     this.description,
     this.artworkPath,
+    this.youtubePlaylistId,
     this.trackCount = 0,
     required this.createdAt,
     required this.updatedAt,
@@ -36,6 +38,7 @@ class Playlist {
       name: name ?? this.name,
       description: description ?? this.description,
       artworkPath: artworkPath ?? this.artworkPath,
+      youtubePlaylistId: youtubePlaylistId,
       trackCount: trackCount ?? this.trackCount,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

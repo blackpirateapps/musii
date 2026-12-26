@@ -59,7 +59,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 18;
+  int get schemaVersion => 19;
 
   @override
   MigrationStrategy get migration {
@@ -282,6 +282,10 @@ class AppDatabase extends _$AppDatabase {
         }
         if (from < 18) {
           await _createTableSafely(m, downloadedCollections);
+        }
+        if (from < 19 &&
+            !await _columnExists('playlists', 'youtube_playlist_id')) {
+          await m.addColumn(playlists, playlists.youtubePlaylistId);
         }
       },
       beforeOpen: (details) async {

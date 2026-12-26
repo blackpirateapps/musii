@@ -28,19 +28,11 @@ class _PlaylistChoicesState extends ConsumerState<_PlaylistChoices> {
   }
 
   Future<void> _newPlaylist() async {
-    final name = await showCupertinoDialog<String>(
-      context: context,
-      builder: (_) => const _PlaylistNameDialog(),
+    final created = await showNewPlaylistForm(
+      context,
+      initialTrack: widget.track,
     );
-    if (name == null || !mounted) return;
-    final repository = ref.read(playlistRepositoryProvider);
-    await _save(() async {
-      final result = await repository.createPlaylist(
-        name,
-        initialTrackId: widget.track.id,
-      );
-      return result.failureOrNull;
-    });
+    if (created && mounted) widget.onAdded();
   }
 
   Future<void> _addTo(Playlist playlist) async {
@@ -156,56 +148,6 @@ class _PlaylistThumbnail extends ConsumerWidget {
       title: playlist.name,
       size: 46,
       borderRadius: 9,
-    );
-  }
-}
-
-class _PlaylistNameDialog extends StatefulWidget {
-  const _PlaylistNameDialog();
-
-  @override
-  State<_PlaylistNameDialog> createState() => _PlaylistNameDialogState();
-}
-
-class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
-  final _name = TextEditingController();
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _name.text.trim();
-    if (name.isNotEmpty) Navigator.pop(context, name);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return CupertinoAlertDialog(
-      title: const Text('New Playlist'),
-      content: Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: CupertinoTextField(
-          controller: _name,
-          placeholder: 'Playlist Name',
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => _submit(),
-        ),
-      ),
-      actions: [
-        CupertinoDialogAction(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        CupertinoDialogAction(
-          isDefaultAction: true,
-          onPressed: _submit,
-          child: const Text('Create'),
-        ),
-      ],
     );
   }
 }

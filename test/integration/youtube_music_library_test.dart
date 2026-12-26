@@ -42,6 +42,90 @@ void main() {
   );
   const playlistId = 'OLAK5uy_album';
 
+  test(
+    'a linked playlist creates remotely and mirrors new tracks once',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      const client = YouTubeMusicClient(channel);
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          youtubeMusicClientProvider.overrideWithValue(client),
+          youtubeMusicAccountRepositoryProvider.overrideWithValue(
+            YouTubeMusicAccountRepository(
+              InMemoryCredentialStore({
+                'youtube_music_session':
+                    '{"name":"Listener","cookie":"SAPISID=fixture"}',
+              }),
+              client,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final tracks = [
+        for (final videoId in ['abcdefghijk', 'lmnopqrstuv', '0123456789a'])
+          Track(
+            id: 'youtube_$videoId',
+            youtubeVideoId: videoId,
+            sourceId: 'source_youtube_music',
+            title: videoId,
+            normalizedTitle: videoId,
+          ),
+      ];
+      await container.read(youtubeMusicRepositoryProvider).saveTracks(tracks);
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        expect(call.arguments['cookie'], 'SAPISID=fixture');
+        if (call.method == 'createPrivatePlaylist') {
+          expect(call.arguments['title'], 'Private mix');
+          expect(call.arguments['videoId'], tracks[0].youtubeVideoId);
+          return {'playlistId': 'PL_fixture'};
+        }
+        expect(call.method, 'addToPlaylist');
+        expect(call.arguments['playlistId'], 'PL_fixture');
+        if (call.arguments['videoId'] == tracks[2].youtubeVideoId) {
+          throw PlatformException(code: 'network');
+        }
+        return <String, Object>{};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final playlists = container.read(playlistRepositoryProvider);
+      final result = await playlists.createPlaylist(
+        'Private mix',
+        initialTrackId: tracks[0].id,
+        syncWithYouTubeMusic: true,
+      );
+      final id = result.dataOrNull!;
+      expect(
+        (await playlists.watchPlaylists().first).single.youtubePlaylistId,
+        'PL_fixture',
+      );
+      final additions = await Future.wait([
+        playlists.addTrackToPlaylist(id, tracks[1].id),
+        playlists.addTrackToPlaylist(id, tracks[1].id),
+      ]);
+      expect(additions.every((result) => result.isSuccess), isTrue);
+      expect(
+        (await playlists.addTrackToPlaylist(id, tracks[2].id)).failureOrNull,
+        isA<NetworkFailure>(),
+      );
+      expect(
+        (await playlists.watchPlaylistTracks(id).first).map(
+          (track) => track.id,
+        ),
+        [tracks[0].id, tracks[1].id],
+      );
+      expect(calls.map((call) => call.method), [
+        'createPrivatePlaylist',
+        'addToPlaylist',
+        'addToPlaylist',
+      ]);
+    },
+  );
+
   test('the like setting mirrors later YouTube likes and unlikes', () async {
     final database = AppDatabase(NativeDatabase.memory());
     addTearDown(database.close);

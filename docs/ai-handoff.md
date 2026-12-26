@@ -35,7 +35,7 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
    - `constants/app_constants.dart`: Design tokens (`AppRadii`, `AppSpacing`, `AppAudioConstants`, `AppGreeting`).
    - `filesystem/app_file_system.dart`: Centralized cache directory management, `.partial` file staging, and atomic commits.
    - `storage/secure_credential_store.dart`: Abstract `SecureCredentialStore` with hardware-backed Android Keystore (`FlutterSecureStorage`) and in-memory test store.
-   - `database/`: Drift SQLite setup with schema v18, provider-scoped album favourites, ListenBrainz storage, local YouTube Music collections, and downloaded collection membership.
+   - `database/`: Drift SQLite setup with schema v19, linked YouTube Music playlists, provider-scoped album favourites, ListenBrainz storage, local YouTube Music collections, and downloaded collection membership.
 2. **Domain (`lib/features/*/domain/`)**:
    - Pure Dart entities (`Track`, `Album`, `Artist`, `Genre`, `Playlist`, `CacheEntry`, `PlayerStateSnapshot`, `TrackLyrics`, `LyricLine`, `LyricWord`, `LyricSource`, `SyncProgress`, `SyncPhase`, `SyncCancellationToken`).
    - Repository interfaces declaring business contracts (`MusicLibraryRepository`, `GoogleDriveRepository`, `CacheRepository`, `PlaybackRepository`, `LyricsRepository`, `PlaylistRepository`, etc.).
@@ -349,6 +349,8 @@ For `eac7633`, live signed-out Home loaded songs and collections in India and th
 ---
 
 ### 14. Track actions and playlist picker
+
+- **New Playlist** offers **Sync with YouTube Music** from Library and the track picker. It creates a private YouTube Music playlist and persists the returned ID in Drift v19. Adds to a linked playlist send YouTube Music video IDs to the remote playlist before updating Musii. Library shows a sync icon and merges linked playlists with the account feed by ID. [SimpMusic playlist requests](https://github.com/maxrave-dev/core/blob/multiplatform/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt#L706-L737)
 
 - The track overflow popup uses one scrollable sheet for its track actions and playlist picker. The picker uses local playlist artwork or the first available track cover. Playlist cards and detail headers use the same cover layout for Drive files and YouTube Music thumbnails. It watches the library for updates and creates a new playlist and its initial track in one database transaction. [Overflow](../lib/features/library/presentation/widgets/track_overflow_sheet.dart) · [Picker](../lib/features/library/presentation/widgets/track_playlist_picker.dart)
 - The Last.fm row watches the existing account provider and reads personal play counts through `track.getInfo`. Since December 1, 2026, the API key owner needs Last.fm Pro for this read. Error 33 shows the Pro requirement and a browser link to the connected listener's track history. Network and rate-limit failures can be retried. The Connect button opens Last.fm settings. [Last.fm API policy](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030) · [Providers](../lib/features/last_fm/presentation/providers/last_fm_providers.dart)

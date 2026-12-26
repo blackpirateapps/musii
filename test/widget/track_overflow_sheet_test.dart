@@ -247,6 +247,7 @@ void main() {
     await tester.tap(find.text('New Playlist'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(CupertinoTextField), ' Room ');
+    await tester.pump();
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     verify(() => playlists.createPlaylist('Room', initialTrackId: _track.id))

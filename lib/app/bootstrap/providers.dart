@@ -184,7 +184,21 @@ final isTrackFavoriteProvider = StreamProvider.family<bool, String>((
 final playlistRepositoryProvider = Provider<PlaylistRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   final fs = ref.watch(appFileSystemProvider);
-  return PlaylistRepositoryImpl(database: db, fileSystem: fs);
+  return PlaylistRepositoryImpl(
+    database: db,
+    fileSystem: fs,
+    youtubeMusic: ref.watch(youtubeMusicClientProvider),
+    youtubeMusicCookie: () async {
+      await ref.read(youtubeMusicAccountProvider.future);
+      final account = ref.read(activeYouTubeMusicAccountProvider);
+      if (account == null) {
+        throw const AuthenticationFailure(
+          'Connect YouTube Music to sync playlists.',
+        );
+      }
+      return ref.read(youtubeMusicAccountRepositoryProvider).cookieFor(account);
+    },
+  );
 });
 
 final playlistsProvider = StreamProvider<List<Playlist>>((ref) {

@@ -409,13 +409,33 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           ),
-          18,
+          19,
         );
       },
     );
 
+    test('v18 playlists survive the linked playlist migration', () async {
+      final file = createDbFile('v18_to_v19.sqlite');
+      final previous = AppDatabase(NativeDatabase(file));
+      await previous.customStatement(
+        'ALTER TABLE playlists DROP COLUMN youtube_playlist_id',
+      );
+      await previous.customStatement(
+        "INSERT INTO playlists (id, name, created_at, updated_at) "
+        "VALUES ('old', 'Keep Me', 1, 1)",
+      );
+      await previous.customStatement('PRAGMA user_version = 18');
+      await previous.close();
+
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      final playlist = await db.select(db.playlists).getSingle();
+      expect(playlist.name, 'Keep Me');
+      expect(playlist.youtubePlaylistId, isNull);
+    });
+
     test(
-      'fresh database creation initializes at schemaVersion 18 with all tables',
+      'fresh database creation initializes at schemaVersion 19 with all tables',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -433,7 +453,7 @@ void main() {
         final userVersionResult = await db
             .customSelect('PRAGMA user_version;')
             .getSingle();
-        expect(userVersionResult.read<int>('user_version'), 18);
+        expect(userVersionResult.read<int>('user_version'), 19);
       },
     );
 
@@ -458,7 +478,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 18);
+      expect(uvResult.read<int>('user_version'), 19);
 
       // Verify columns in discovered_files exist and can be inserted/selected
       final now = DateTime.now();
@@ -542,7 +562,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 18);
+      expect(uvResult.read<int>('user_version'), 19);
     });
 
     test('migration from schema v5 (with legacy discovered_files without is_processed) to v13', () async {
@@ -566,7 +586,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 18);
+      expect(uvResult.read<int>('user_version'), 19);
 
       // Ensure newly added columns can be written and read
       final now = DateTime.now();
@@ -635,7 +655,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 18);
+      expect(uvResult.read<int>('user_version'), 19);
     });
 
     test('idempotency: re-running onUpgrade with existing tables/columns does not error', () async {

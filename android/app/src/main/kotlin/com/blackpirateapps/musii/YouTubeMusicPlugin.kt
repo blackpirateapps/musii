@@ -41,11 +41,11 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         val isPlayback = call.method == "getTrack" || call.method == "resolveAudio"
         val isHistory = call.method == "getPlaybackTracking" || call.method == "reportPlayback"
         val needsVideo = isPlayback || call.method in setOf(
-            "getLyrics", "getTrackCollections", "getPlaybackTracking", "setSongLiked",
+            "getLyrics", "getTrackCollections", "getPlaybackTracking", "setSongLiked", "addToPlaylist",
         )
         val needsAccount = isHistory || call.method in setOf(
             "getLibrary", "getMixes", "getCommunityPlaylists", "getAccountProfile", "setCollectionInLibrary",
-            "setSongLiked",
+            "setSongLiked", "createPrivatePlaylist", "addToPlaylist",
         )
         if (!needsVideo && !needsAccount &&
             call.method !in setOf(
@@ -64,6 +64,10 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
         }
         val videoId = call.argument<String>("videoId")
         if (needsVideo && (videoId == null || !videoIdPattern.matches(videoId))) {
+            result.error("invalid_id", "Invalid video ID", null)
+            return
+        }
+        if (call.method == "createPrivatePlaylist" && videoId != null && !videoIdPattern.matches(videoId)) {
             result.error("invalid_id", "Invalid video ID", null)
             return
         }
@@ -118,6 +122,17 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                     "setSongLiked" -> catalog.setSongLiked(
                         videoId!!,
                         call.argument<Boolean>("liked") ?: error("Missing song rating"),
+                        session!!,
+                    )
+                    "createPrivatePlaylist" -> catalog.createPrivatePlaylist(
+                        call.argument<String>("title").orEmpty(),
+                        call.argument<String>("description"),
+                        videoId,
+                        session!!,
+                    )
+                    "addToPlaylist" -> catalog.addToPlaylist(
+                        call.argument<String>("playlistId").orEmpty(),
+                        videoId!!,
                         session!!,
                     )
                     "setCollectionInLibrary" -> catalog.setCollectionInLibrary(

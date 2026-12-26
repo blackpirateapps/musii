@@ -322,6 +322,41 @@ final class YouTubeMusicCatalog {
         return Collections.emptyMap();
     }
 
+    Map<String, Object> createPrivatePlaylist(String title, String description, String videoId,
+            YouTubeMusicSession session) throws IOException, ExtractionException {
+        if (title.trim().isEmpty() || title.contains("<") || title.contains(">")) {
+            throw new IllegalArgumentException("Invalid playlist name");
+        }
+        Map<String, Object> fields = new HashMap<>();
+        fields.put("title", title);
+        fields.put("description", description == null ? "" : description);
+        fields.put("privacyStatus", "PRIVATE");
+        if (videoId != null) fields.put("videoIds", List.of(videoId));
+        JsonObject response = request("playlist/create", null, fields, null, null, session);
+        String id = response.getString("playlistId", "");
+        if (!id.matches("[A-Za-z0-9_-]{2,180}")) {
+            throw new ParsingException("YouTube Music did not return a playlist ID");
+        }
+        return Map.of("playlistId", id);
+    }
+
+    Map<String, Object> addToPlaylist(String playlistId, String videoId, YouTubeMusicSession session)
+            throws IOException, ExtractionException {
+        if (!playlistId.matches("[A-Za-z0-9_-]{2,180}")) {
+            throw new IllegalArgumentException("Invalid playlist ID");
+        }
+        JsonObject response = request("browse/edit_playlist", null, Map.of(
+            "playlistId", playlistId,
+            "actions", List.of(Map.of(
+                "action", "ACTION_ADD_VIDEO", "addedVideoId", videoId,
+                "dedupeOption", "DEDUPE_OPTION_SKIP"))
+        ), null, null, session);
+        if (!"STATUS_SUCCEEDED".equals(response.getString("status", ""))) {
+            throw new ParsingException("YouTube Music rejected the playlist edit");
+        }
+        return Collections.emptyMap();
+    }
+
     Map<String, Object> setCollectionInLibrary(String category, String browseId,
             String albumPlaylistId, boolean saved, YouTubeMusicSession session)
             throws IOException, ExtractionException {
@@ -682,7 +717,11 @@ final class YouTubeMusicCatalog {
                         .value("platform", "DESKTOP")
                     .end()
                 .end();
-        if (key != null && (!"browse".equals(endpoint) || continuation == null)) body.value(key, value);
+        if (key != null && (!"browse".equals(endpoint) || continuation == null)) {
+            body.value(key, value);
+        } else if (key == null && value instanceof Map<?, ?> fields) {
+            fields.forEach((field, fieldValue) -> body.value((String) field, fieldValue));
+        }
         if (chartRegion != null) {
             body.object("formData").array("selectedValues").value(chartRegion).end().end();
         }
@@ -714,7 +753,8 @@ final class YouTubeMusicCatalog {
             throw new YouTubeMusicSession.Rejected();
         }
         if (status >= 500) throw new IOException("YouTube Music service unavailable");
-        boolean libraryWrite = endpoint.startsWith("like/") || endpoint.startsWith("subscription/");
+        boolean libraryWrite = endpoint.startsWith("like/") || endpoint.startsWith("subscription/")
+            || endpoint.equals("playlist/create") || endpoint.equals("browse/edit_playlist");
         if (libraryWrite && status == 204) return new JsonObject();
         String json = libraryWrite ? response.responseBody()
             : YoutubeParsingHelper.getValidJsonResponseBody(response);

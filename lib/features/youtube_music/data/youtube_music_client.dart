@@ -305,6 +305,47 @@ class YouTubeMusicClient {
     }
   }
 
+  Future<String> createPrivatePlaylist(
+    String title, {
+    required String cookie,
+    String? description,
+    String? videoId,
+  }) async {
+    try {
+      final response = await _request('createPrivatePlaylist', {
+        'title': title,
+        'description': ?description,
+        'videoId': ?videoId,
+        'cookie': cookie,
+      });
+      final id = response['playlistId'];
+      if (id is String && _playlistId.hasMatch(id)) return id;
+      throw const PlaybackFailure('Missing YouTube Music playlist ID.');
+    } on PlaybackFailure {
+      throw const NetworkFailure(
+        'Could not create the YouTube Music playlist.',
+      );
+    }
+  }
+
+  Future<void> addToPlaylist(
+    String playlistId,
+    String videoId, {
+    required String cookie,
+  }) async {
+    try {
+      await _request('addToPlaylist', {
+        'playlistId': playlistId,
+        'videoId': videoId,
+        'cookie': cookie,
+      });
+    } on PlaybackFailure {
+      throw const NetworkFailure('Could not add this song on YouTube Music.');
+    }
+  }
+
+  static final _playlistId = RegExp(r'^[A-Za-z0-9_-]{2,180}$');
+
   Future<void> setCollectionInLibrary(
     YouTubeMusicCollection collection, {
     required bool saved,
