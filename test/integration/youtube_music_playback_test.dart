@@ -589,6 +589,7 @@ void main() {
         albumName: 'Album',
         durationMs: 23_000,
       );
+    registerFallbackValue(current);
       final catalog = YouTubeMusicRepository(
         database,
         client,
