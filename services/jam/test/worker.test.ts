@@ -44,8 +44,9 @@ function post(mf: Miniflare, path: string, body?: unknown, session?: Session) {
   });
 }
 
-async function ticket(mf: Miniflare, session: Session, songTurn = false): Promise<string> {
-  const response = await post(mf, '/' + session.roomId + '/socket-ticket', songTurn ? { songTurn } : undefined, session);
+async function ticket(mf: Miniflare, session: Session, songTurn = false, sleepTimer = false): Promise<string> {
+  const response = await post(mf, '/' + session.roomId + '/socket-ticket',
+    songTurn || sleepTimer ? { songTurn, sleepTimer } : undefined, session);
   assert.equal(response.status, 200);
   return (await response.json() as { ticket: string }).ticket;
 }
@@ -83,6 +84,65 @@ async function attach(mf: Miniflare, session: Session, selectedTicket?: string) 
 }
 
 const snapshot = (msg: ServerMessage): msg is Snapshot => msg.type === 'room_snapshot';
+
+test('sleep timers are shared, cancelable, and hand off a room when the host goes offline', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {
+    displayName: 'Host', initialTrack: { ...fixtures[0], durationMs: 600_000 },
+    initialPlaying: true, initialQueue: [fixtures[1]],
+  })).json() as Session;
+  const now = host.snapshot.active!.effectiveAtServerMs;
+  const path = '/' + host.roomId;
+  const guest = await (await post(mf, path + '/join', {
+    displayName: 'Guest', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const leader = await attach(mf, host, await ticket(mf, host, false, true));
+  const listener = await attach(mf, guest, await ticket(mf, guest, false, true));
+  await setClock(mf, host, now + 1000);
+  const send = async (peer: typeof leader, action: string, commandId: string, data?: unknown) => {
+    peer.send({ type: 'command', action, commandId, data });
+    return peer.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === commandId);
+  };
+  assert.equal((await send(listener, 'setSleepTimer', 'guest-forged', {
+    minutes: 5, successorId: host.memberId,
+  })).code, 'HOST_ONLY');
+  assert.ok((await send(listener, 'setSleepTimer', 'guest-timer', { minutes: 5 })).accepted);
+  const withTimer = await leader.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.sleepTimers?.[0]?.memberId === guest.memberId);
+  assert.equal(withTimer.sleepTimers?.[0].endsAtServerMs, now + 301_000);
+  const canceled = await send(listener, 'cancelSleepTimer', 'guest-cancel');
+  assert.ok(canceled.accepted);
+  await leader.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.revision >= canceled.revision && msg.sleepTimers?.length === 0);
+
+  assert.ok((await send(listener, 'setSleepTimer', 'guest-later', { minutes: 15 })).accepted);
+  assert.ok((await send(leader, 'setSleepTimer', 'host-handoff', {
+    minutes: 5, successorId: guest.memberId,
+  })).accepted);
+  await listener.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.sleepTimers?.[0]?.successorId === guest.memberId);
+  leader.socket.close(1000, 'test');
+  await listener.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.members.some((item) => item.role === 'host' && !item.connected));
+  for (let elapsed = 40_000; elapsed < 301_000; elapsed += 40_000) {
+    await setClock(mf, host, now + elapsed);
+    const probeId = 'guest-' + elapsed;
+    listener.send({ type: 'clock_ping', probeId });
+    await listener.until((msg): msg is Extract<ServerMessage, { type: 'clock_pong' }> =>
+      msg.type === 'clock_pong' && msg.probeId === probeId);
+  }
+  await setClock(mf, host, now + 301_000, true);
+  const handedOff = await listener.until((msg): msg is Snapshot =>
+    snapshot(msg) && msg.members.length === 1 && msg.members[0]?.role === 'host');
+  assert.equal(handedOff.members[0].memberId, guest.memberId);
+  assert.deepEqual(handedOff.sleepTimers, []);
+  assert.equal(handedOff.playbackRevision, host.snapshot.playbackRevision);
+  assert.deepEqual(handedOff.queue, host.snapshot.queue);
+  assert.deepEqual(handedOff.active, host.snapshot.active);
+  assert.equal((await post(mf, path + '/settings', { guestControls: true }, guest)).status, 200);
+  assert.equal((await post(mf, path + '/socket-ticket', undefined, host)).status, 401);
+});
 
 test('creation carries over active playback and the queue while joining keeps the room state', async (t) => {
   const mf = worker(undefined, true);

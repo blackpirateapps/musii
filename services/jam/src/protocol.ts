@@ -26,6 +26,11 @@ export type Track = { videoId: string; title: string; artist?: string; durationM
 export type Credit = { memberId: string; displayName: string };
 export type Entry = Track & { entryId: string; addedBy?: Credit | 'system'; pickedBy?: Credit };
 export type SongTurn = { assignmentId: string; memberId: string };
+export const sleepMinutes = [5, 15, 30, 45, 60];
+export type SleepTimerData = ({ minutes: number } | { entryId: string }) & { successorId?: string };
+export type SleepTimerView = SleepTimerData & {
+  memberId: string; endsAtServerMs?: number; remainingMs?: number;
+};
 export type Anchor = {
   transitionId: string;
   positionSyncId?: string;
@@ -51,6 +56,7 @@ export type Snapshot = {
   chat?: boolean;
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
+  sleepTimers?: SleepTimerView[];
   active: Anchor | null;
   pending: Anchor | null;
   currentTrack: Entry | null;
@@ -67,10 +73,10 @@ export const isTurnAction = (action: unknown): action is TurnAction =>
   action === 'giveTurn' || action === 'endTurn' || action === 'passTurn' || action === 'pickTurn';
 export type CollectionData = { tracks: Track[] };
 export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
-  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | TurnAction;
+  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'setSleepTimer' | 'cancelSleepTimer' | TurnAction;
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
-  data?: Track | CollectionData | { positionMs: number } | { entryId: string } | QueueMove | TurnData;
+  data?: Track | CollectionData | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData;
 };
 export type Ack = {
   type: 'command_ack'; commandId: string; accepted: boolean; code?: string;
@@ -153,6 +159,17 @@ export function track(value: unknown): Track {
 export function command(value: Record<string, unknown>): Command {
   const { commandId, action, expectedPlaybackRevision } = value;
   if (typeof commandId !== 'string' || !/^[\w-]{1,64}$/.test(commandId)) throw new RequestError('INVALID_COMMAND');
+  if (action === 'cancelSleepTimer') return { type: 'command', commandId, action };
+  if (action === 'setSleepTimer') {
+    const data = object(value.data);
+    const successor = data.successorId === undefined ? {} : { successorId: turnId(data.successorId) };
+    if (data.entryId !== undefined && data.minutes === undefined) {
+      return { type: 'command', commandId, action, data: { entryId: queueEntryId(data.entryId), ...successor } };
+    }
+    const minutes = whole(data.minutes, 'INVALID_COMMAND');
+    if (data.entryId !== undefined || !sleepMinutes.includes(minutes)) throw new RequestError('INVALID_COMMAND');
+    return { type: 'command', commandId, action, data: { minutes, ...successor } };
+  }
   if (isTurnAction(action)) {
     const data = object(value.data);
     const parsed: TurnData = {

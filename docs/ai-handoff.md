@@ -55,6 +55,13 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
 ## 3. Subsystems & Features
 
 The [Now Playing and lyrics audit](now-playing-audit.md) tracks playback UI fixes and the Android performance baseline.
+
+### Sleep timer
+
+Now Playing opens a Cupertino sleep-timer sheet from the moon button. The audio handler pauses solo playback at a preset deadline or at the current queue item's completion, before auto-advance or repeat. Skipping an armed song also triggers the timer. The local timer belongs to the audio handler and clears when joining Jam.
+
+Mobile and browser clients opt in with `sleepTimer: true` when they request a socket ticket. Their Jam snapshots include `sleepTimers`. The Durable Object owns expiry and uses its playback anchor for end-of-song timers, so pausing or seeking updates the countdown. A guest's timer removes that member. A host's timer ends the room or promotes the chosen connected guest in the same room update, preserving the queue and playback anchor. If the guest is unavailable, the room ends. The promoted member's existing guest timer clears because their role changed. The updated Worker must be deployed for the app to enable Jam timers.
+
 Both rounds of the music library audit are resolved. The reports retain the original reproductions and record the fix for each of the 25 findings. [Round 1](music-library-audit.md) · [Round 2](music-library-audit-round-2.md)
 
 The music library regressions cover Unicode identity repair on incremental sync, literal search and live search refresh, shared-account membership, resumed deletion checks, verified offline audio, and precise playlist entry removal. The audit reports contain the verification results for their respective revisions.

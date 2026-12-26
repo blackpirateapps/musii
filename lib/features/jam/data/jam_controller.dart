@@ -90,6 +90,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   int _trackSelection = 0;
   bool _resync = false;
   bool _localStop = false;
+  bool _sleepStopped = false;
   bool _ready = false;
   String? _entry;
   String? _applied;
@@ -115,12 +116,12 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       _snapshot != null && _snapshot!.members.length < jamMaxMembers;
   bool get guestControls => _snapshot?.guestControls ?? false;
   @override
-  bool get locallySuspended => _localStop;
+  bool get locallySuspended => _localStop || _sleepStopped;
   @override
   bool get controlsPlayback =>
       (host || guestControls) &&
       _connection == JamConnection.connected &&
-      !_localStop &&
+      !locallySuspended &&
       !_leaving;
   JamSnapshot? get snapshot => _snapshot;
   String? get memberId => _membership?.memberId;
@@ -193,6 +194,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   String? get roomId => _membership?.roomId;
   int get _now => _elapsed.elapsedMilliseconds;
   int? get _serverNow => _clock.serverNow(_now);
+  int get sleepTimerNow => _serverNow ?? DateTime.now().millisecondsSinceEpoch;
+  JamSleepTimer? get mySleepTimer => _snapshot?.sleepTimers
+      .where((timer) => timer.memberId == memberId)
+      .firstOrNull;
   int get positionMs {
     final now = _serverNow;
     return now == null ? 0 : _snapshot?.anchorAt(now)?.project(now) ?? 0;
@@ -759,7 +764,11 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     if (room == null || _connection != JamConnection.connected || _leaving) {
       return 'RECONNECTING';
     }
-    if (!controlsPlayback) return 'HOST_ONLY';
+    if (action.isSleepTimer) {
+      if (!room.supportsSleepTimer) return 'INVALID_COMMAND';
+    } else if (!controlsPlayback) {
+      return 'HOST_ONLY';
+    }
     if (action == JamAction.clearUpNext && !room.supportsClearUpNext) {
       return 'INVALID_COMMAND';
     }
@@ -1283,6 +1292,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _prefetch = null;
     _soloTrack = null;
     _localStop = false;
+    _sleepStopped = false;
     _entry = _applied = _appliedPositionSync = _failedEntry = null;
     _ready = _resync = false;
     _followingEntry = null;
@@ -1362,14 +1372,40 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     final now = _serverNow;
     final room = _snapshot;
     if (now == null || room == null || _leaving) return;
+    // The Worker owns departure. Stop following locally at our deadline,
+    // including when the server's departure event is delayed by reconnecting.
     final anchor = room.anchorAt(now);
+    final sleep = mySleepTimer;
+    final sleepAt = sleep?.endsAtMs;
+    final due =
+        sleepAt != null &&
+        sleepAt <= now &&
+        (sleep?.entryId == null ||
+            sleep?.entryId != anchor?.entryId ||
+            anchor!.project(now) >= anchor.durationMs);
+    if (due != _sleepStopped) {
+      _sleepStopped = due;
+      if (due) {
+        _followOperation++;
+        _followingEntry = null;
+        unawaited(_audio.pauseJamLocally(this));
+      } else {
+        _resync = true;
+        _audio.updateJamControls();
+      }
+      _changed();
+    }
+    if (due) return;
     final pending = room.pending;
-    if (pending != null && pending.effectiveAtMs > now) {
-      _transition = Timer(
-        Duration(milliseconds: pending.effectiveAtMs - now),
-        _applyTimeline,
-      );
-      if (pending.entryId != anchor?.entryId &&
+    final transitionAt = pending?.effectiveAtMs;
+    final nextAt =
+        sleepAt != null && (transitionAt == null || sleepAt < transitionAt)
+        ? sleepAt
+        : transitionAt;
+    if (nextAt != null && nextAt > now) {
+      _transition = Timer(Duration(milliseconds: nextAt - now), _applyTimeline);
+      if (pending != null &&
+          pending.entryId != anchor?.entryId &&
           pending.entryId != _prefetch?.entryId) {
         _prefetch = (
           entryId: pending.entryId,

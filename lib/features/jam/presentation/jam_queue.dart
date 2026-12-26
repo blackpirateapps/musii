@@ -587,6 +587,8 @@ class _JamRoomState extends State<_JamRoom>
                 SliverToBoxAdapter(
                   child: _header(widget.room?.members ?? const []),
                 ),
+                if (widget.room?.sleepTimers.isNotEmpty == true)
+                  SliverToBoxAdapter(child: JamSleepCountdowns(jam: jam)),
                 if (widget.room?.songTurn != null)
                   SliverToBoxAdapter(child: _turnReminder()),
                 SliverToBoxAdapter(child: _queueHeader()),

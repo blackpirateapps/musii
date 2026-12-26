@@ -128,6 +128,8 @@ const messages: Record<string, string> = {
   INVITE_EXPIRED: 'This invite expired. Ask a participant for a fresh link.',
   ROOM_FULL: 'This room already has ' + maxMembers + ' participants.',
   ROOM_ENDED: 'This room has ended.',
+  SLEEP_JAM_ENDED: 'The host’s sleep timer ended the Jam.',
+  SLEEP_TIMER_EXPIRED: 'You left the Jam when your sleep timer ended.',
   INVALID_CREDENTIAL: 'Your seat has expired.',
   REMOVED: 'The host removed you from the Jam.',
   GUEST_NOT_FOUND: 'That guest has already left the Jam.',
@@ -262,7 +264,9 @@ async function connect() {
   connection = snapshot ? 'Reconnecting' : 'Connecting';
   render();
   try {
-    const { ticket } = await post<{ ticket: string }>('/' + membership.roomId + '/socket-ticket', { songTurn: true }, membership);
+    const { ticket } = await post<{ ticket: string }>(
+      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true }, membership,
+    );
     if (attempt !== currentAttempt || !membership) return;
     const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
     address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -502,12 +506,35 @@ function sendTurnCommand(action: TurnAction, data: TurnData): Promise<string | u
   });
 }
 
+function renderSleepCountdowns() {
+  const list = element('sleep-countdowns');
+  const timers = snapshot?.sleepTimers ?? [];
+  list.hidden = timers.length === 0;
+  const now = clock.serverTime(performance.now()) ?? Date.now();
+  timers.forEach((timer, index) => {
+    const owner = snapshot?.members.find((member) => member.memberId === timer.memberId);
+    const successor = snapshot?.members.find((member) => member.memberId === timer.successorId && member.connected);
+    const title = owner?.role === 'host'
+      ? (successor ? successor.displayName + ' takes over' : 'Jam ends')
+      : owner?.memberId === membership?.memberId ? 'You’ll leave' : (owner?.displayName ?? 'Guest') + ' leaves';
+    const paused = timer.endsAtServerMs === undefined;
+    const remaining = paused ? timer.remainingMs ?? 0 : timer.endsAtServerMs! - now;
+    const seconds = Math.max(0, Math.ceil(remaining / 1000));
+    const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    const item = list.children[index] ?? list.appendChild(document.createElement('li'));
+    const label = paused ? title + ' · ' + time + ' remaining · Paused' : title + ' in ' + time;
+    if (item.textContent !== label) item.textContent = label;
+  });
+  while (list.children.length > timers.length) list.lastElementChild?.remove();
+}
+
 function render() {
   const active = !!membership;
   const host = ownMember()?.role === 'host';
   const online = connected();
   element('lobby').hidden = active;
   element('room').hidden = !active;
+  renderSleepCountdowns();
   element<HTMLButtonElement>('create').disabled = opening;
   element<HTMLButtonElement>('join').disabled = opening;
   const roomStatus = online && snapshot?.members.length === 1 && host ? 'Connected · waiting for a guest' : connection;
@@ -804,6 +831,7 @@ element('copy-diagnostics').onclick = async () => {
 };
 
 setInterval(() => { if (membership) renderSeekbar(); }, 250);
+setInterval(() => { if (snapshot?.sleepTimers?.length) renderSleepCountdowns(); }, 1000);
 setInterval(() => {
   if (!membership) return;
   const { active, drift, duration, mismatch } = updateDiagnostics();

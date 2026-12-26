@@ -1,22 +1,24 @@
 import {
   type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
-  type CollectionData, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
+  type CollectionData, type SleepTimerData, type SleepTimerView, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
   coalescesTrackChange, encoder, maxMessageBytes, maxQueueEntries, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
 type Invite = { hash: string; expires: number; nonce?: string };
 type PlaybackView = Pick<Room, 'active' | 'currentTrack'>;
+type SleepTimer = SleepTimerData & { endsAtServerMs?: number };
 
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
   socketId: string | null; deadline: number;
-  tickets: { hash: string; expires: number; songTurn?: boolean }[];
+  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean }[];
   songTurn?: boolean;
   ticketUse: number[];
   commandUse: number[];
   invite?: Invite;
   legacyInvite?: Invite;
   inviteVersion?: number;
+  sleepTimer?: SleepTimer;
 };
 export type Room = {
   roomId: string; clockEpoch: string; revision: number; playbackRevision: number;
@@ -49,7 +51,7 @@ export function bumpInviteVersion(room: Room, sender: Member) {
   sender.inviteVersion = inviteVersion(room, sender) + 1;
 }
 
-export function snapshot(room: Room, memberId?: string, supportsTurns = false): Snapshot {
+export function snapshot(room: Room, memberId?: string, supportsTurns = false, supportsSleepTimers = false): Snapshot {
   const change = room.trackChange;
   const view = change && change.senderId !== memberId
     ? change.privateViews.find((item) => item.memberId === memberId)?.view ?? change.shared
@@ -63,6 +65,12 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false): 
     collectionPlayback: true,
     clearUpNext: true,
     chat: true,
+    ...(supportsSleepTimers ? {
+      sleepTimers: room.members.flatMap((item) => {
+        const timer = item.sleepTimer;
+        return timer ? [sleepTimerView(room, item.memberId, timer)] : [];
+      }),
+    } : {}),
     ...(supportsTurns ? {
       songTurn: room.guestControls ? room.songTurn ?? null : null, songTurnRevision: room.songTurnRevision ?? 0,
     } : {}),
@@ -136,15 +144,46 @@ function trackEnd(active: Anchor): number {
   return active.effectiveAtServerMs + active.durationMs - active.positionMs;
 }
 
+function sleepDeadline(room: Room, timer?: SleepTimer): number {
+  if (!timer) return Infinity;
+  if (timer.endsAtServerMs !== undefined) return timer.endsAtServerMs;
+  const active = room.active;
+  if (!active || !('entryId' in timer) || active.entryId !== timer.entryId) {
+    return active?.effectiveAtServerMs ?? room.activityAt;
+  }
+  return active.playing || active.positionMs >= active.durationMs ? trackEnd(active) : Infinity;
+}
+
+function sleepTimerView(room: Room, memberId: string, timer: SleepTimer): SleepTimerView {
+  const expires = sleepDeadline(room, timer);
+  return {
+    ...timer, memberId,
+    ...(Number.isFinite(expires) ? { endsAtServerMs: expires } : {
+      remainingMs: room.active!.durationMs - room.active!.positionMs,
+    }),
+  };
+}
+
+function presenceDeadline(room: Room, item: Member): number {
+  const sleep = sleepDeadline(room, item.sleepTimer);
+  return Number.isFinite(sleep) ? Math.max(item.deadline, sleep) : item.deadline;
+}
+
+function idleDeadline(room: Room): number {
+  const hostTimer = sleepDeadline(room, room.members[0].sleepTimer);
+  return room.active?.playing || Number.isFinite(hostTimer) ? Infinity : room.activityAt + idleMs;
+}
+
 export function deadline(state: State): number {
   if (isTerminal(state)) return state.until;
   const playback = state.pending?.effectiveAtServerMs ??
     (!state.trackChange && state.active?.playing ? trackEnd(state.active) - 1500 : Infinity);
   return Math.min(
     state.createdAt + maxRoomMs,
-    !state.active?.playing ? state.activityAt + idleMs : Infinity,
+    idleDeadline(state),
     playback, state.trackChange?.publishAt ?? Infinity, state.invite?.expires ?? Infinity,
-    ...state.members.map((m) => m.deadline),
+    ...state.members.map((m) => presenceDeadline(state, m)),
+    ...state.members.map((m) => sleepDeadline(state, m.sleepTimer)),
     ...state.members.map((m) => m.invite?.expires ?? Infinity),
     ...state.members.map((m) => m.legacyInvite?.expires ?? Infinity),
   );
@@ -162,10 +201,13 @@ function rememberCurrent(room: Room) {
   if (history.length > 50) history.shift();
 }
 
-export function advance(room: Room, now: number): Room | Terminal {
+export function advance(room: Room, now: number, sleepDepartures = new Set<string>()): Room | Terminal {
   if (now >= room.createdAt + maxRoomMs) return end('ROOM_EXPIRED', now);
-  if (room.members[0].deadline <= now) return end('HOST_DISCONNECTED', now);
-  removeMembers(room, room.members.filter((item) => item.role === 'guest' && item.deadline <= now));
+  // A scheduled departure wins over a presence timeout at the same instant.
+  const stale = (item: Member) =>
+    item.deadline <= now && !Number.isFinite(sleepDeadline(room, item.sleepTimer));
+  if (stale(room.members[0])) return end('HOST_DISCONNECTED', now);
+  removeMembers(room, room.members.filter((item) => item.role === 'guest' && stale(item)));
   if (room.invite && room.invite.expires <= now) {
     room.invite = null;
     bumpInviteVersion(room, room.members[0]);
@@ -190,7 +232,28 @@ export function advance(room: Room, now: number): Room | Terminal {
 
   // An alarm can wake after multiple absolute track boundaries.
   while (true) {
-    if (room.pending && room.pending.effectiveAtServerMs <= now) {
+    const sleepAt = Math.min(...room.members.map((item) => sleepDeadline(room, item.sleepTimer)));
+    const playbackAt = room.pending?.effectiveAtServerMs ??
+      (!room.trackChange && room.active?.playing ? trackEnd(room.active) : Infinity);
+    if (sleepAt <= now && sleepAt <= playbackAt) {
+      const sleepers = room.members.filter((item) => sleepDeadline(room, item.sleepTimer) === sleepAt);
+      const host = sleepers.find((item) => item.role === 'host');
+      if (host) {
+        const successor = room.members.find((item) =>
+          item.memberId === host.sleepTimer?.successorId && item.role === 'guest' &&
+          item.socketId !== null && item.deadline > sleepAt && !sleepers.includes(item));
+        if (!successor) return end('SLEEP_JAM_ENDED', now);
+        successor.role = 'host';
+        // A guest departure must not become an implicit timer to end the room.
+        delete successor.sleepTimer;
+        room.members = [successor, ...room.members.filter((item) => item !== successor)];
+        room.invite = null;
+        if (room.songTurn?.memberId === successor.memberId) setSongTurn(room, null);
+        room.activityAt = Math.max(room.activityAt, sleepAt);
+      }
+      for (const item of sleepers) sleepDepartures.add(item.memberId);
+      removeMembers(room, sleepers);
+    } else if (room.pending && room.pending.effectiveAtServerMs <= now) {
       const next = room.pending;
       const index = room.queue.findIndex(({ entryId }) => entryId === next.entryId);
       if (index !== -1) {
@@ -209,7 +272,9 @@ export function advance(room: Room, now: number): Room | Terminal {
       break;
     }
   }
-  if (!room.active?.playing && now >= room.activityAt + idleMs) return end('ROOM_IDLE', now);
+  if (stale(room.members[0])) return end('HOST_DISCONNECTED', now);
+  removeMembers(room, room.members.filter((item) => item.role === 'guest' && stale(item)));
+  if (now >= idleDeadline(room)) return end('ROOM_IDLE', now);
   return room;
 }
 
@@ -384,6 +449,30 @@ export function addCollection(room: Room, sender: Member, tracks: Track[], play:
 }
 
 export function applyCommand(room: Room, sender: Member, cmd: Command, now: number): string | { addedTracks: number } | undefined {
+  if (cmd.action === 'setSleepTimer' || cmd.action === 'cancelSleepTimer') {
+    if (cmd.action === 'cancelSleepTimer') {
+      if (!sender.sleepTimer) return;
+      delete sender.sleepTimer;
+    } else {
+      const data = cmd.data as SleepTimerData;
+      if (data.successorId) {
+        if (sender.role !== 'host') return 'HOST_ONLY';
+        if (!room.members.some((item) =>
+          item.role === 'guest' && item.memberId === data.successorId && item.socketId !== null
+        )) return 'SLEEP_SUCCESSOR_UNAVAILABLE';
+      }
+      if ('entryId' in data) {
+        if (!room.active || room.active.entryId !== data.entryId ||
+            project(room.active, now) >= room.active.durationMs) return 'SLEEP_SONG_UNAVAILABLE';
+        sender.sleepTimer = data;
+      } else {
+        sender.sleepTimer = { ...data, endsAtServerMs: now + data.minutes * 60_000 };
+      }
+    }
+    room.activityAt = now;
+    room.revision++;
+    return;
+  }
   if (isTurnAction(cmd.action)) return applyTurn(room, sender, cmd.action, cmd.data as TurnData, now);
   if (cmd.action === 'enqueueCollection') {
     return addCollection(room, sender, (cmd.data as CollectionData).tracks, false, now);

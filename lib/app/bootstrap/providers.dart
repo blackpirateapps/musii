@@ -32,6 +32,7 @@ import '../../features/lyrics/domain/repositories/lyrics_repository.dart';
 import '../../features/playback/data/repositories/playback_repository_impl.dart';
 import '../../features/playback/domain/entities/playback_repository.dart';
 import '../../features/playback/domain/entities/playback_state.dart';
+import '../../features/playback/domain/entities/sleep_timer.dart';
 import '../../features/playlists/domain/entities/playlist.dart';
 import '../../features/playlists/domain/repositories/playlist_repository.dart';
 import '../../features/playlists/data/repositories/playlist_repository_impl.dart';
@@ -440,6 +441,12 @@ final youtubeMusicCommunityPlaylistsProvider = FutureProvider.autoDispose
       }
     }, retry: (_, _) => null);
 
+final soloSleepTimerProvider = Provider<SoloSleepTimerController>((ref) {
+  final timer = SoloSleepTimerController();
+  ref.onDispose(timer.dispose);
+  return timer;
+});
+
 final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
   final cache = ref.watch(cacheRepositoryProvider);
   final recents = ref.watch(recentlyPlayedRepositoryProvider);
@@ -453,6 +460,7 @@ final musiiAudioHandlerProvider = Provider<MusiiAudioHandler>((ref) {
     database: db,
     connectivityService: connectivity,
     lastFmCoordinator: lastFmCoordinator,
+    sleepTimer: ref.watch(soloSleepTimerProvider),
     listenBrainzCoordinator: ref.watch(listenBrainzPlaybackCoordinatorProvider),
     youtubeMusicHistory: ref.watch(youtubeMusicPlaybackHistoryProvider),
     youtubeMusic: ref.watch(youtubeMusicClientProvider),

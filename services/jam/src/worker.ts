@@ -25,7 +25,7 @@ const releaseAppLinks = {
 };
 
 type SocketAttachment = {
-  memberId: string; socketId: string; reportedEntry?: string; chat?: boolean;
+  memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -174,7 +174,7 @@ export class JamRoom extends DurableObject<Env> {
     });
   }
 
-  private publish(state: State, removedId?: string) {
+  private publish(state: State, removedId?: string, sleepDepartures?: ReadonlySet<string>) {
     for (const socket of this.ctx.getWebSockets()) {
       const attachment = socket.deserializeAttachment() as SocketAttachment;
       if (isTerminal(state)) {
@@ -183,8 +183,13 @@ export class JamRoom extends DurableObject<Env> {
       } else {
         const member = state.members.find((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId);
         if (member) {
-          send(socket, snapshot(state, attachment.memberId, member.songTurn));
+          send(socket, snapshot(state, attachment.memberId, member.songTurn, attachment.sleepTimer));
         } else {
+          if (sleepDepartures?.has(attachment.memberId)) {
+            send(socket, { type: 'room_ended', reason: 'SLEEP_TIMER_EXPIRED' });
+            close(socket, 'SLEEP_TIMER_EXPIRED');
+            continue;
+          }
           if (attachment.memberId === removedId) send(socket, { type: 'room_ended', reason: 'REMOVED' });
           close(socket, 'MEMBERSHIP_REPLACED');
         }
@@ -210,9 +215,10 @@ export class JamRoom extends DurableObject<Env> {
       return;
     }
     const previousRevision = stored.revision;
-    const next = advance(stored, now);
+    const sleepDepartures = new Set<string>();
+    const next = advance(stored, now, sleepDepartures);
     await this.commit(next, now);
-    if (isTerminal(next) || next.revision !== previousRevision) this.publish(next);
+    if (isTerminal(next) || next.revision !== previousRevision) this.publish(next, undefined, sleepDepartures);
     return next;
   }
 
@@ -355,7 +361,9 @@ export class JamRoom extends DurableObject<Env> {
     if (presenceChanged) room.revision++;
     await this.commit(room);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ memberId: found.memberId, socketId: found.socketId } satisfies SocketAttachment);
+    server.serializeAttachment({
+      memberId: found.memberId, socketId: found.socketId, sleepTimer: authorization.sleepTimer === true,
+    } satisfies SocketAttachment);
     this.publish(room);
     return new Response(null, {
       status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': protocol, 'Cache-Control': 'no-store' },
@@ -415,7 +423,10 @@ export class JamRoom extends DurableObject<Env> {
           if (!takeRateSlot(sender.ticketUse, now, 10)) throw new RequestError('RATE_LIMITED', 429);
           const ticket = id(32);
           sender.tickets = sender.tickets.filter((item) => item.expires > now);
-          sender.tickets.push({ hash: await digest(ticket), expires: now + 30_000, songTurn: capabilities.songTurn === true });
+          sender.tickets.push({
+            hash: await digest(ticket), expires: now + 30_000,
+            songTurn: capabilities.songTurn === true, sleepTimer: capabilities.sleepTimer === true,
+          });
           await this.commit(state);
           return json({ ticket });
         }
@@ -596,7 +607,7 @@ export class JamRoom extends DurableObject<Env> {
       send(socket, ack);
       if (ack.code === 'STALE_PLAYBACK' || ack.code === 'STALE_QUEUE' || ack.code === 'HOST_ONLY' ||
           (isTurnAction(data.action) && !ack.accepted)) {
-        send(socket, snapshot(state, memberId, sender.songTurn));
+        send(socket, snapshot(state, memberId, sender.songTurn, attachment.sleepTimer));
       }
     });
   }

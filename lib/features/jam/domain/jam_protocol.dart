@@ -101,15 +101,20 @@ enum JamAction {
   giveTurn,
   endTurn,
   passTurn,
-  pickTurn;
+  pickTurn,
+  setSleepTimer,
+  cancelSleepTimer;
 
   bool get isSongTurn => switch (this) {
     giveTurn || endTurn || passTurn || pickTurn => true,
     _ => false,
   };
 
+  bool get isSleepTimer => this == setSleepTimer || this == cancelSleepTimer;
+
   bool get usesPlaybackRevision =>
       !isSongTurn &&
+      !isSleepTimer &&
       this != enqueue &&
       this != enqueueCollection &&
       this != playNext &&
@@ -275,6 +280,30 @@ class JamMember {
   final bool supportsSongTurn;
 }
 
+class JamSleepTimer {
+  JamSleepTimer.fromJson(JamJson data)
+    : memberId = data['memberId'] as String,
+      minutes = data['minutes'] as int?,
+      entryId = data['entryId'] as String?,
+      successorId = data['successorId'] as String?,
+      endsAtMs = data['endsAtServerMs'] as int?,
+      pausedRemainingMs = data['remainingMs'] as int?;
+
+  final String memberId;
+  final int? minutes;
+  final String? entryId;
+  final String? successorId;
+  final int? endsAtMs;
+  final int? pausedRemainingMs;
+
+  Duration remaining(int now) => Duration(
+    milliseconds: max(
+      0,
+      (endsAtMs == null ? pausedRemainingMs : endsAtMs! - now) ?? 0,
+    ),
+  );
+}
+
 class JamSnapshot {
   JamSnapshot.fromJson(JamJson data)
     : clockEpoch = data['clockEpoch'] as String,
@@ -286,6 +315,11 @@ class JamSnapshot {
       supportsCollectionPlayback = data['collectionPlayback'] == true,
       supportsClearUpNext = data['clearUpNext'] == true,
       supportsChat = data['chat'] == true,
+      supportsSleepTimer = data['sleepTimers'] is List,
+      sleepTimers = ((data['sleepTimers'] as List?) ?? const [])
+          .cast<JamJson>()
+          .map(JamSleepTimer.fromJson)
+          .toList(growable: false),
       supportsSongTurn = data.containsKey('songTurn'),
       songTurnRevision = (data['songTurnRevision'] as int?) ?? 0,
       songTurn = _optional(
@@ -316,6 +350,8 @@ class JamSnapshot {
   final bool supportsCollectionPlayback;
   final bool supportsClearUpNext;
   final bool supportsChat;
+  final bool supportsSleepTimer;
+  final List<JamSleepTimer> sleepTimers;
   final bool supportsSongTurn;
   final int songTurnRevision;
   final JamSongTurn? songTurn;
@@ -427,6 +463,11 @@ class JamClock {
 
 String jamStatusMessage(String? code) => switch (code) {
   'ROOM_ENDED' || 'HOST_LEFT' => 'The Jam ended.',
+  'SLEEP_JAM_ENDED' => 'The host’s sleep timer ended the Jam.',
+  'SLEEP_TIMER_EXPIRED' => 'You left the Jam when your sleep timer ended.',
+  'SLEEP_SONG_UNAVAILABLE' => 'Choose a duration or start a song first.',
+  'SLEEP_SUCCESSOR_UNAVAILABLE' =>
+    'That guest is unavailable. Choose another guest or end the Jam.',
   'HOST_DISCONNECTED' => 'The host could not reconnect. The Jam ended.',
   'ROOM_IDLE' => 'The Jam expired after inactivity.',
   'ROOM_EXPIRED' => 'The Jam reached its six-hour limit.',

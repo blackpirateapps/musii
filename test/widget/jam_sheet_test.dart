@@ -47,6 +47,7 @@ class _Room {
     when(() => jam.joined).thenReturn(true);
     when(() => jam.host).thenAnswer((_) => host);
     when(() => jam.memberId).thenAnswer((_) => host ? 'member-0' : 'member-1');
+    when(() => jam.sleepTimerNow).thenReturn(10_000);
     when(() => jam.myTurn).thenAnswer((_) {
       final turn = jam.snapshot?.songTurn;
       return turn?.memberId == jam.memberId ? turn : null;
@@ -69,6 +70,7 @@ class _Room {
         'clearUpNext': supportsClearUpNext,
         'guestControls': guestControls,
         if (supportsSongTurn) 'songTurn': songTurn,
+        'sleepTimers': sleepTimers,
         'active': current == null
             ? null
             : {
@@ -139,6 +141,7 @@ class _Room {
   final presentedTurns = <String>{};
   JamJson? current;
   final queue = <JamJson>[];
+  final sleepTimers = <JamJson>[];
 
   void changed() => _updates.value++;
 
@@ -257,6 +260,28 @@ void main() {
     registerFallbackValue(
       JamEntry.fromJson(_song('fallback', 'Fallback')).toTrack(),
     );
+  });
+
+  testWidgets('the host sees a guest’s countdown in Jam and Now Playing', (
+    tester,
+  ) async {
+    final room = _Room()
+      ..fill()
+      ..sleepTimers.add({
+        'memberId': 'member-1',
+        'minutes': 5,
+        'endsAtServerMs': 50_000,
+      });
+    await _openJam(tester, room);
+    final countdown = find.text('Riya leaves in 0:40', findRichText: true);
+    expect(countdown.hitTestable(), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Done'));
+    await tester.pumpAndSettle();
+    expect(countdown.hitTestable(), findsOneWidget);
+    room.sleepTimers.clear();
+    room.changed();
+    await tester.pumpAndSettle();
+    expect(countdown, findsNothing);
   });
 
   testWidgets('Play starts the queue from an empty local player', (

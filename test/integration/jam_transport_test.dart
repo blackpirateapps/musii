@@ -188,6 +188,7 @@ void main() {
           case 'socket-ticket':
             expect(jsonDecode(await utf8.decoder.bind(request).join()), {
               'songTurn': true,
+              'sleepTimer': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),
