@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
+import '../../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../../jam/domain/jam_protocol.dart';
 import '../../../jam/presentation/jam_providers.dart';
 import '../../../jam/presentation/jam_sheet.dart';
@@ -63,7 +64,10 @@ Future<void> showTrackActionSheet({
 }) async {
   if (!context.mounted) return;
   final container = ProviderScope.containerOf(ref.context, listen: false);
-  await showCupertinoModalPopup<void>(
+  final showSheet = trackContext == TrackActionContext.nowPlaying
+      ? showCupertinoModalSheet
+      : showCupertinoModalPopup<void>;
+  await showSheet(
     context: context,
     barrierColor: const Color(0x440B0710),
     semanticsDismissible: true,
@@ -384,7 +388,14 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
             onPressed: () {
               final jam = ref.read(jamControllerProvider);
               if (jam != null) {
-                _run(() => showJamSheet(widget.origin, jam, create: !inJam));
+                _run(
+                  () => showJamSheet(
+                    widget.origin,
+                    jam,
+                    create: !inJam,
+                    fromNowPlaying: true,
+                  ),
+                );
               }
             },
           ),

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../../jam/presentation/jam_providers.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
@@ -22,7 +23,10 @@ void showLyricsSheet(
   Track track, {
   bool followPlayback = false,
 }) {
-  showCupertinoModalPopup<void>(
+  final showSheet = followPlayback
+      ? showCupertinoModalSheet
+      : showCupertinoModalPopup<void>;
+  showSheet(
     context: context,
     builder: (context) => Consumer(
       builder: (context, ref, child) {

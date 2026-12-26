@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../../jam/presentation/jam_providers.dart';
 import '../../../jam/presentation/jam_sheet.dart';
 import '../../../library/domain/entities/music_entities.dart';
@@ -21,10 +22,10 @@ void showQueueSheet(BuildContext context) {
     listen: false,
   ).read(jamControllerProvider);
   if (jam?.joined == true) {
-    showJamSheet(context, jam!);
+    showJamSheet(context, jam!, fromNowPlaying: true);
     return;
   }
-  showCupertinoModalPopup<void>(
+  showCupertinoModalSheet(
     context: context,
     builder: (ctx) => const QueuePage(),
   );
@@ -110,7 +111,9 @@ class QueuePage extends ConsumerWidget {
               listen: false,
             );
             final jam = origin.read(jamControllerProvider);
-            if (jam != null && context.mounted) showJamSheet(context, jam);
+            if (jam != null && context.mounted) {
+              showJamSheet(context, jam, fromNowPlaying: true);
+            }
           },
           child: const Text('Open Jam'),
         ),

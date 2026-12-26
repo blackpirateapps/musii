@@ -274,7 +274,10 @@ void main() {
       });
     await _openJam(tester, room);
     final countdown = find.text('Riya leaves in 0:40', findRichText: true);
-    expect(countdown.hitTestable(), findsOneWidget);
+    expect(
+      ModalRoute.of(tester.element(countdown.hitTestable())),
+      isA<CupertinoSheetRoute<void>>(),
+    );
     await tester.tap(find.bySemanticsLabel('Done'));
     await tester.pumpAndSettle();
     expect(countdown.hitTestable(), findsOneWidget);

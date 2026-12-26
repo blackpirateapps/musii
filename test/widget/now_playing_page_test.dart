@@ -186,7 +186,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Action Sheet items
-    expect(find.byType(TrackOverflowSheet), findsOneWidget);
+    final overflow = find.byType(TrackOverflowSheet);
+    expect(
+      ModalRoute.of(tester.element(overflow)),
+      isA<CupertinoSheetRoute<void>>(),
+    );
     expect(find.text('Play Next'), findsOneWidget);
     expect(find.text('Add to Queue'), findsOneWidget);
     expect(find.text('Add to Playlist'), findsOneWidget);
@@ -194,6 +198,10 @@ void main() {
     expect(find.text('Download for Offline'), findsOneWidget);
     expect(find.text('Lyrics'), findsOneWidget);
     expect(find.text('Audio Information'), findsOneWidget);
+
+    await tester.tapAt(const Offset(100, 16));
+    await tester.pumpAndSettle();
+    expect(overflow, findsNothing);
   });
 
   testWidgets('YouTube audio information updates from the selected stream', (
@@ -390,7 +398,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Playing Next'), findsOneWidget);
+    final queueTitle = find.text('Playing Next');
+    expect(
+      ModalRoute.of(tester.element(queueTitle)),
+      isA<CupertinoSheetRoute<void>>(),
+    );
   });
 
   testWidgets(

@@ -100,6 +100,7 @@ Located in `lib/features/playback/presentation/pages/now_playing_page.dart`:
 - **Left-Aligned Track Metadata**: Song title, artist name, and album name with Cupertino typography and ellipsis truncation.
 - **Technical Pill Badge**: Displays exact audio format and bitrate (e.g., `FLAC · 706 kbps`, `MP3 · 320 kbps`) in a translucent rounded pill container with adaptive background contrast (`isDarkBackground`).
 - **More Actions Button**: Circular translucent Cupertino button (`...`) opening a contextual action sheet (Album, Artist, Lyrics, Share, Favorite, Download).
+- Now Playing opens More, Lyrics, Jam, and Playing Next with the same native Cupertino sheet transition as Sleep Timer. The playback sheets keep their bottom-aligned layouts, scroll behavior, and tap-outside dismissal.
 - **Apple Music-Style Scrubber**: Custom Material `SliderTheme` + `Slider` with thin 4px track, small 6px thumb radius, white active track, and semi-transparent gray inactive track. Uses selective Material import (`show Slider, SliderTheme, SliderThemeData, ...`).
 - **5-Control Playback Cluster**:
   - Shuffle toggle with active highlight.
