@@ -7,7 +7,7 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import {
-  type Ack, type ChatEvent, type ChatMessage, type ServerMessage, type Snapshot, type Session,
+  type Ack, type ChatEvent, type ChatMessage, type ServerMessage, type Snapshot, type Session, type SongReactionEvent, type SongReactionState,
   chatCleanupDelayMs, chatRateWindowMs, chatRetentionMs, chatRoomLimit, maxMessageBytes, protocol,
 } from '../src/protocol';
 import { fixtures } from '../web/fixtures';
@@ -44,9 +44,10 @@ function post(mf: Miniflare, path: string, body?: unknown, session?: Session) {
   });
 }
 
-async function ticket(mf: Miniflare, session: Session, songTurn = false, sleepTimer = false, largeQueue = false): Promise<string> {
+async function ticket(mf: Miniflare, session: Session, songTurn = false, sleepTimer = false, largeQueue = false,
+                      songReactions = false): Promise<string> {
   const response = await post(mf, '/' + session.roomId + '/socket-ticket',
-    songTurn || sleepTimer || largeQueue ? { songTurn, sleepTimer, largeQueue } : undefined, session);
+    songTurn || sleepTimer || largeQueue || songReactions ? { songTurn, sleepTimer, largeQueue, songReactions } : undefined, session);
   assert.equal(response.status, 200);
   return (await response.json() as { ticket: string }).ticket;
 }
@@ -605,7 +606,7 @@ async function setClock(mf: Miniflare, session: Session, now: number, alarm = fa
   const stub = ns.get(ns.idFromName(session.roomId));
   const response = await stub.fetch('http://internal/test-clock?now=' + now + (alarm ? '&alarm=1' : ''));
   assert.equal(response.status, 200);
-  return await response.json() as { alarm: number | null; metadata?: { sequence: number; cleanupAt: number | null }; rows: number | null };
+  return await response.json() as { alarm: number | null; metadata?: { sequence: number; cleanupAt: number | null }; rows: number | null; songReactions?: unknown };
 }
 
 async function heartbeat(peer: Peer, now: number) {
@@ -963,4 +964,230 @@ test('Song Turn gates legacy sockets, orders assignments and preserves a committ
   const departed = await wait(restored, (state) => state.revision > departing.revision && state.members.length === 1);
   assert.equal(departed.songTurn, null);
   assert.deepEqual(departed.queue, picked.queue);
+});
+
+const reactionPeer = async (mf: Miniflare, session: Session) =>
+  attach(mf, session, await ticket(mf, session, false, true, false, true));
+
+function react(peer: Peer, state: SongReactionState, commandId: string, reaction: unknown, overrides = {}) {
+  peer.send({
+    type: 'song_react', commandId, reaction, entryId: state.entryId, roundId: state.roundId,
+    expectedVersion: state.version, ...overrides,
+  });
+  return peer.until((event): event is SongReactionEvent =>
+    (event.type === 'song_reaction_state' || event.type === 'song_reaction_error') && event.commandId === commandId);
+}
+
+function reactionState(event: SongReactionEvent) {
+  assert.equal(event.type, 'song_reaction_state', JSON.stringify(event));
+  return event;
+}
+
+test('song reactions are independent, idempotent and limited to capable authenticated members', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] })).json() as Session;
+  const path = '/' + host.roomId;
+  assert.equal((await post(mf, path + '/socket-ticket', { songReactions: true })).status, 401);
+  assert.equal((await upgrade(mf, host, 'x'.repeat(43))).status, 401);
+  const guest = await (await post(mf, path + '/join', {
+    displayName: 'Guest', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const legacy = await attach(mf, guest);
+  assert.equal((await legacy.until(snapshot)).songReactions, undefined);
+  const leader = await reactionPeer(mf, host);
+  const first = (await leader.until(snapshot)).songReactionState!;
+  assert.ok(first);
+  legacy.send({ type: 'song_react', commandId: 'unsupported', ...first, expectedVersion: 0, reaction: 'love' });
+  await heartbeat(legacy, Date.now());
+  assert.ok(legacy.messages.every((event) => !event.type.startsWith('song_reaction')));
+  assert.ok(leader.messages.every((event) => !event.type.startsWith('song_reaction')));
+
+  const listener = await reactionPeer(mf, guest);
+  const initial = await listener.until(snapshot);
+  assert.equal(initial.guestControls, false);
+  const guestState = initial.songReactionState!;
+  assert.deepEqual(guestState.counts, {});
+  const rejected = await react(listener, guestState, 'emoji', '❤️');
+  assert.equal(rejected.type === 'song_reaction_error' && rejected.code, 'REACTION_INVALID');
+  for (const overrides of [{ entryId: 'wrong' }, { roundId: 'wrong' }]) {
+    const stale = await react(listener, guestState, 'wrong-' + Object.keys(overrides)[0], 'love', overrides);
+    assert.equal(stale.type === 'song_reaction_error' && stale.code, 'REACTION_STALE_ROUND');
+  }
+
+  const guestLove = reactionState(await react(listener, guestState, 'love', 'love', { memberId: host.memberId }));
+  assert.deepEqual(guestLove.counts, { love: 1 });
+  assert.deepEqual(guestLove.change, { memberId: guest.memberId, displayName: 'Guest', reaction: 'love' });
+  const leaderLove = reactionState(await react(leader, first, 'another-love', 'love'));
+  assert.deepEqual(leaderLove.counts, { love: 2 });
+  listener.send({
+    type: 'song_react', commandId: 'love', roundId: guestState.roundId, entryId: guestState.entryId,
+    expectedVersion: 0, reaction: 'love',
+  });
+  await listener.until((event): event is SongReactionEvent =>
+    event.type === 'song_reaction_state' && event.commandId === 'love' && event.counts.love === 2 && !event.change);
+  const replace = reactionState(await react(listener, guestLove, 'replace', 'fire'));
+  assert.deepEqual(replace.counts, { love: 1, fire: 1 });
+  listener.send({
+    type: 'song_react', commandId: 'love', roundId: guestState.roundId, entryId: guestState.entryId,
+    expectedVersion: 0, reaction: 'love',
+  });
+  await listener.until((event): event is SongReactionEvent =>
+    event.type === 'song_reaction_error' && event.commandId === 'love' && event.code === 'REACTION_STALE_VERSION');
+  const removed = reactionState(await react(listener, replace, 'remove', null));
+  assert.deepEqual(removed.counts, { love: 1 });
+  assert.equal(removed.selected, null);
+  assert.equal(removed.change?.reaction, null);
+  assert.equal(listener.messages.filter(snapshot).at(-1)?.revision, initial.revision);
+  assert.equal(listener.messages.filter(snapshot).at(-1)?.playbackRevision, initial.playbackRevision);
+
+  for (let i = 0; i < 15; i++) {
+    listener.send({ type: 'song_react', commandId: 'burst-' + i, reaction: 'fire',
+      roundId: guestState.roundId, entryId: guestState.entryId, expectedVersion: removed.version });
+  }
+  listener.send({ type: 'command', commandId: 'enqueue', action: 'enqueue', data: fixtures[1] });
+  await listener.until((event): event is SongReactionEvent =>
+    event.type === 'song_reaction_error' && event.code === 'REACTION_RATE_LIMITED');
+  await listener.until((event): event is Ack => event.type === 'command_ack' && event.commandId === 'enqueue' && event.accepted);
+  const queued = await listener.until((event): event is Snapshot => snapshot(event) && event.queue.length === 1);
+  assert.equal(queued.playbackRevision, initial.playbackRevision);
+  assert.equal(queued.active?.transitionId, initial.active?.transitionId);
+  assert.deepEqual(queued.songReactionState?.counts, { love: 1, fire: 1 });
+});
+
+test('reaction rounds follow committed playback and reset on repeats and Previous', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {
+    displayName: 'Host', initialTrack: fixtures[0], initialQueue: [fixtures[0], fixtures[1]],
+  })).json() as Session;
+  const base = host.snapshot.active!.effectiveAtServerMs;
+  await setClock(mf, host, base);
+  const guest = await (await post(mf, '/' + host.roomId + '/join', {
+    displayName: 'Guest', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const leader = await reactionPeer(mf, host);
+  const listener = await reactionPeer(mf, guest);
+  let current = (await leader.until(snapshot));
+  const first = current.songReactionState!;
+  const guestFirst = (await listener.until(snapshot)).songReactionState!;
+  reactionState(await react(leader, first, 'love', 'love'));
+  const command = async (action: string, data?: unknown) => {
+    leader.send({ type: 'command', action, commandId: action, expectedPlaybackRevision: current.playbackRevision, data });
+    const ack = await leader.until((event): event is Ack => event.type === 'command_ack' && event.commandId === action);
+    assert.ok(ack.accepted, ack.code);
+    current = await leader.until((event): event is Snapshot => snapshot(event) && event.revision === ack.revision);
+  };
+  for (const [action, data] of [['play', undefined], ['seek', { positionMs: 5000 }], ['pause', undefined]] as const) {
+    await command(action, data);
+    assert.equal(current.songReactionState?.roundId, first.roundId);
+    const pending = current.pending!;
+    await setClock(mf, host, pending.effectiveAtServerMs, true);
+    current = await leader.until((event): event is Snapshot =>
+      snapshot(event) && event.active?.transitionId === pending.transitionId);
+    assert.equal(current.songReactionState?.roundId, first.roundId);
+    assert.deepEqual(current.songReactionState?.counts, { love: 1 });
+  }
+
+  await command('next');
+  const repeat = current.songReactionState!;
+  assert.equal(current.currentTrack?.videoId, host.snapshot.currentTrack?.videoId);
+  assert.notEqual(repeat.entryId, first.entryId);
+  assert.notEqual(repeat.roundId, first.roundId);
+  assert.deepEqual(repeat.counts, {});
+  await listener.until((event): event is Snapshot =>
+    snapshot(event) && event.currentTrack?.entryId === first.entryId && event.songReactionState === null);
+  const stale = await react(listener, guestFirst, 'during-skip', 'fire');
+  assert.equal(stale.type === 'song_reaction_error' && stale.code, 'REACTION_STALE_ROUND');
+  await setClock(mf, host, current.active!.effectiveAtServerMs + 900, true);
+  current = await leader.until((event): event is Snapshot =>
+    snapshot(event) && event.revision > current.revision && event.canGoPrevious === true);
+  await listener.until((event): event is Snapshot => snapshot(event) && event.songReactionState?.roundId === repeat.roundId);
+  await command('previous');
+  const previous = current.songReactionState!;
+  assert.equal(previous.entryId, first.entryId);
+  assert.notEqual(previous.roundId, first.roundId);
+  assert.deepEqual(previous.counts, {});
+  const past = await react(leader, first, 'old-round', 'love');
+  assert.equal(past.type === 'song_reaction_error' && past.code, 'REACTION_STALE_ROUND');
+  reactionState(await react(leader, previous, 'new-round', 'chill'));
+
+  const pendingAdvanceAt = current.active!.effectiveAtServerMs + current.active!.durationMs;
+  // Renew both memberships while the deterministic clock approaches the natural advance.
+  for (let now = current.active!.effectiveAtServerMs + 40_000; now < pendingAdvanceAt; now += 40_000) {
+    await setClock(mf, host, now);
+    await heartbeat(leader, now);
+    await heartbeat(listener, now);
+  }
+  await setClock(mf, host, pendingAdvanceAt, true);
+  const advanced = await leader.until((event): event is Snapshot =>
+    snapshot(event) && event.currentTrack?.entryId === repeat.entryId && event.songReactionState?.roundId !== repeat.roundId);
+  assert.deepEqual(advanced.songReactionState?.counts, {});
+});
+
+test('reconnects and runtime eviction keep selections until departure, handoff, or termination', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'musii-reactions-'));
+  let mf = worker(directory, true);
+  t.after(async () => { await mf.dispose(); await rm(directory, { recursive: true, force: true }); });
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] })).json() as Session;
+  const base = host.snapshot.active!.effectiveAtServerMs;
+  await setClock(mf, host, base);
+  const path = '/' + host.roomId;
+  const joinGuest = async (link: string, displayName: string) =>
+    (await post(mf, path + '/join', {
+      displayName, invite: new URL(link).hash.split('invite=')[1],
+    })).json() as Promise<Session>;
+  const guest = await joinGuest(host.inviteUrl!, 'Guest');
+  const { inviteUrl } = await (await post(mf, path + '/invite', undefined, guest)).json() as { inviteUrl: string };
+  const observer = await joinGuest(inviteUrl, 'Observer');
+  let leader = await reactionPeer(mf, host);
+  let listener = await reactionPeer(mf, guest);
+  const observerPeer = await reactionPeer(mf, observer);
+  const guestState = (await listener.until(snapshot)).songReactionState!;
+  const hostState = (await leader.until(snapshot)).songReactionState!;
+  reactionState(await react(leader, hostState, 'host-love', 'love'));
+  reactionState(await react(listener, guestState, 'guest-fire', 'fire'));
+  reactionState(await react(observerPeer, (await observerPeer.until(snapshot)).songReactionState!, 'observer-love', 'love'));
+
+  const connected = await leader.until((event): event is Snapshot => snapshot(event) &&
+    event.members.some((member) => member.memberId === guest.memberId && member.connected));
+  listener.socket.close();
+  const offline = await leader.until((event): event is Snapshot => snapshot(event) && event.revision > connected.revision &&
+    event.members.some((member) => member.memberId === guest.memberId && !member.connected));
+  assert.deepEqual(offline.songReactionState?.counts, { love: 2, fire: 1 });
+  listener = await reactionPeer(mf, guest);
+  assert.equal((await listener.until(snapshot)).songReactionState?.selected, 'fire');
+
+  await mf.dispose();
+  mf = worker(directory, true);
+  await setClock(mf, host, base + 1000);
+  leader = await reactionPeer(mf, host);
+  listener = await reactionPeer(mf, guest);
+  const restored = (await listener.until(snapshot)).songReactionState!;
+  assert.equal(restored.roundId, guestState.roundId);
+  assert.equal(restored.selected, 'fire');
+  assert.deepEqual(restored.counts, { love: 2, fire: 1 });
+  const replay = reactionState(await react(listener, guestState, 'guest-fire', 'fire'));
+  assert.equal(replay.change, undefined);
+  assert.equal(replay.version, restored.version);
+
+  assert.equal((await post(mf, path + '/remove', { memberId: observer.memberId }, host)).status, 200);
+  await listener.until((event): event is Snapshot => snapshot(event) && event.members.length === 2 &&
+    event.songReactionState?.counts.love === 1);
+  assert.equal((await post(mf, path + '/socket-ticket', { songReactions: true }, observer)).status, 401);
+  leader.send({ type: 'command', commandId: 'handoff', action: 'setSleepTimer',
+    data: { minutes: 5, finishCurrentSong: false, successorId: guest.memberId } });
+  await leader.until((event): event is Ack => event.type === 'command_ack' && event.commandId === 'handoff' && event.accepted);
+  for (let now = base + 41_000; now < base + 301_000; now += 40_000) {
+    await setClock(mf, host, now);
+    await heartbeat(leader, now);
+    await heartbeat(listener, now);
+  }
+  await setClock(mf, host, base + 301_000, true);
+  const handoff = await listener.until((event): event is Snapshot =>
+    snapshot(event) && event.members[0].memberId === guest.memberId && event.members[0].role === 'host');
+  assert.deepEqual(handoff.songReactionState, { ...restored, counts: { fire: 1 } });
+  assert.equal((await post(mf, path + '/leave', undefined, guest)).status, 200);
+  await listener.until((event): event is Extract<ServerMessage, { type: 'room_ended' }> => event.type === 'room_ended');
+  assert.equal((await setClock(mf, host, base + 301_000)).songReactions, undefined);
 });

@@ -19,6 +19,6 @@ export class JamRoom extends ProductionRoom {
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_messages'",
     ).toArray().length > 0;
     const rows = exists ? this.ctx.storage.sql.exec('SELECT count(*) AS total FROM chat_messages').one().total : null;
-    return Response.json({ alarm: await this.ctx.storage.getAlarm(), metadata, rows });
+    return Response.json({ alarm: await this.ctx.storage.getAlarm(), metadata, rows, songReactions: this.ctx.storage.kv.get('songReactions') });
   }
 }

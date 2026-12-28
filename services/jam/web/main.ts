@@ -7,6 +7,7 @@ import { WebRoomChat } from './chat';
 import { RoomClock } from './clock';
 import { fixtures } from './fixtures';
 import { attachYouTube, IFramePlayer, type LocalPlayer, SimulatedPlayer } from './player';
+import { WebSongReactions } from './reactions';
 import { memberAvatar, WebSongTurn } from './song-turn';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -63,7 +64,7 @@ const serverNow = () => clock.serverTime(performance.now());
 const ownMember = () => snapshot?.members.find((member) => member.memberId === membership?.memberId);
 const socketOpen = () => socket?.readyState === WebSocket.OPEN;
 const connected = () => socketOpen() && connection === 'Connected';
-const chat = new WebRoomChat((frame) => {
+function sendRoomMessage(frame: unknown) {
   if (!connected() || leaving) return false;
   try {
     socket!.send(JSON.stringify(frame));
@@ -71,7 +72,9 @@ const chat = new WebRoomChat((frame) => {
   } catch {
     return false;
   }
-}, () => void connect());
+}
+const chat = new WebRoomChat(sendRoomMessage, () => void connect());
+const reactions = new WebSongReactions(sendRoomMessage);
 const seatFree = () => !!snapshot && snapshot.members.length < maxMembers;
 const canControl = () => ownMember()?.role === 'host' || snapshot?.guestControls === true;
 const isQueueEdit = (action: Action) =>
@@ -239,6 +242,7 @@ function clearRoom(message: string) {
   writeStored('sessionStorage', sessionKey);
   snapshot = undefined;
   chat.reset();
+  reactions.sync(undefined);
   inviteUrl = undefined;
   inviteVersion = 0;
   showCopyFallback();
@@ -261,11 +265,12 @@ async function connect() {
   const currentAttempt = ++attempt;
   socket?.close();
   if (connection !== 'Offline') chat.disconnect();
+  reactions.disconnect();
   connection = snapshot ? 'Reconnecting' : 'Connecting';
   render();
   try {
     const { ticket } = await post<{ ticket: string }>(
-      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true }, membership,
+      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true }, membership,
     );
     if (attempt !== currentAttempt || !membership) return;
     const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
@@ -300,6 +305,7 @@ function retryConnection(currentAttempt: number) {
   if (attempt !== currentAttempt || !membership || manuallyDropped || leaving) return;
   connection = 'Reconnecting';
   chat.disconnect();
+  reactions.disconnect();
   render();
   clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(() => void connect(), reconnectDelay);
@@ -377,6 +383,7 @@ function receive(message: ServerMessage) {
       }
       if (message.active?.entryId !== snapshot?.active?.entryId) guestDiagnostic = '';
       snapshot = message;
+      reactions.sync(message);
       if (reconnected) {
         if (membership) chat.connect(message, membership.memberId);
         retryCommands();
@@ -412,6 +419,11 @@ function receive(message: ServerMessage) {
     case 'chat_message':
     case 'chat_replay':
       chat.receive(message);
+      break;
+    case 'song_reaction_state':
+    case 'song_reaction_error':
+      reactions.receive(message);
+      break;
   }
 }
 
@@ -546,6 +558,7 @@ function render() {
     : pageMessage || 'Ready to create or join a room.';
   const track = snapshot?.currentTrack;
   chat.updateRoom(snapshot);
+  reactions.setOnline(online && !leaving);
   songTurn.update(snapshot, membership?.memberId, online && !leaving);
   element('track').textContent = track ? track.title + (track.artist ? ' · ' + track.artist : '') : 'No track cued';
   if (track) appendCredits(element('track'), track);
@@ -582,7 +595,9 @@ function render() {
       turnLabel.textContent = ' · turn to pick';
       name.append(turnLabel);
     }
-    item.append(memberAvatar(m, holding), name);
+    const avatar = memberAvatar(m, holding);
+    reactions.attachBadge(m.memberId, avatar);
+    item.append(avatar, name);
     if (host && m.role === 'guest') {
       const remove = document.createElement('button');
       remove.textContent = 'Remove';
@@ -821,6 +836,7 @@ element('drop').onclick = () => {
   socket?.close();
   socket = undefined;
   chat.disconnect();
+  reactions.disconnect();
   connection = 'Reconnecting · simulation paused the connection';
   render();
 };

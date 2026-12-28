@@ -329,6 +329,9 @@ class _JamRoomState extends State<_JamRoom>
         if (members.isNotEmpty)
           _ParticipantsCard(
             members: members,
+            reactions: widget.room?.supportsReactions == true
+                ? jam.reactions
+                : null,
             isHost: jam.host,
             guestControls: jam.guestControls,
             onGuestControlsChanged: canManage ? jam.setGuestControls : null,
@@ -434,6 +437,8 @@ class _JamRoomState extends State<_JamRoom>
               ),
             ],
           ),
+          if (room?.supportsReactions == true)
+            _JamReactionBar(reactions: jam.reactions),
           if (jam.playerMessage case final message?) Text(message),
           if (jam.guestDiagnostic case final diagnostic?) Text(diagnostic),
           if (jam.locallySuspended)

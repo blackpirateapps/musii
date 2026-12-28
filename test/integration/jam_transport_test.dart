@@ -268,6 +268,14 @@ void main() {
         'revision': 1,
         'playbackRevision': 0,
         'chat': true,
+        'songReactions': true,
+        'songReactionState': {
+          'roundId': 'initial-round',
+          'entryId': initialEntry,
+          'version': 0,
+          'counts': <String, dynamic>{},
+          'selected': null,
+        },
         'collectionPlayback': true,
         'songTurn': null,
         'active': {
@@ -310,6 +318,7 @@ void main() {
       final moveReceived = Completer<void>();
       final pickReceived = Completer<JamJson>();
       final chatSent = Completer<JamJson>();
+      final reactionSent = Completer<JamJson>();
       final chatCursors = <Object?>[];
       final closingSockets = <WebSocket>{};
       Completer<JamJson>? heldPlay;
@@ -335,6 +344,7 @@ void main() {
               'songTurn': true,
               'sleepTimer': true,
               'largeQueue': true,
+              'songReactions': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),
@@ -426,6 +436,15 @@ void main() {
               } else if (data['type'] == 'chat_send') {
                 // The service commits this frame. The client misses the broadcast and ACK.
                 chatSent.complete(data);
+              } else if (data['type'] == 'song_react') {
+                snapshot['songReactionState'] = {
+                  ...snapshot['songReactionState'] as JamJson,
+                  'version': 1,
+                  'counts': {'fire': 1},
+                  'selected': 'fire',
+                };
+                // Delivery is uncertain until the next authoritative snapshot.
+                if (!reactionSent.isCompleted) reactionSent.complete(data);
               } else if (data['type'] == 'command') {
                 received.add(data);
                 if (!enqueue.isCompleted) enqueue.complete();
@@ -595,6 +614,26 @@ void main() {
       expect(received, isEmpty);
       expect(jam.host, isFalse);
       expect(jam.controlsPlayback, isFalse);
+      final reactionChanges = <Object?>[];
+      final reactionSubscription = jam.reactions.changes.listen(
+        reactionChanges.add,
+      );
+      addTearDown(reactionSubscription.cancel);
+      expect(jam.reactions.enabled, isTrue);
+      jam.reactions.toggle(JamReaction.fire);
+      expect(jam.reactions.selected, JamReaction.fire);
+      final sentReaction = await reactionSent.future.timeout(
+        const Duration(seconds: 3),
+      );
+      expect(sentReaction.remove('commandId'), isA<String>());
+      expect(sentReaction, {
+        'type': 'song_react',
+        'entryId': initialEntry,
+        'roundId': 'initial-round',
+        'expectedVersion': 0,
+        'reaction': 'fire',
+      });
+      expect(received, isEmpty);
       await chatReady();
       jam.chat.setDraft('  <b>hello</b> 🎵  ');
       expect(jam.chat.submit(), isTrue);
@@ -686,6 +725,10 @@ void main() {
       await connected();
       await chatReady();
       expect(ticketCount, 2);
+      expect(jam.reactions.enabled, isTrue);
+      expect(jam.reactions.selected, JamReaction.fire);
+      expect(jam.reactions.count(JamReaction.fire), 1);
+      expect(reactionChanges.whereType<Object>(), isEmpty);
       expect(chatCursors, [null, 0]);
       expect(jam.chat.pending, isNull);
       expect(jam.chat.messageCount, 2);

@@ -1,3 +1,4 @@
+import { type RoomReactions, reactionView } from './reactions';
 import {
   type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
   type CollectionData, type SleepTimerData, type SleepTimerView, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
@@ -5,13 +6,13 @@ import {
 } from './protocol';
 
 type Invite = { hash: string; expires: number; nonce?: string };
-type PlaybackView = Pick<Room, 'active' | 'currentTrack'>;
+type PlaybackView = Pick<Room, 'active' | 'currentTrack' | 'reactionRoundId'>;
 type SleepTimer = SleepTimerData & { endsAtServerMs?: number; finishingEntryId?: string };
 
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
   socketId: string | null; deadline: number;
-  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean }[];
+  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean }[];
   songTurn?: boolean;
   ticketUse: number[];
   commandUse: number[];
@@ -32,6 +33,7 @@ export type Room = {
   members: Member[];
   active: Anchor | null; pending: Anchor | null; natural: boolean;
   currentTrack: Entry | null; queue: Entry[];
+  reactionRoundId?: string;
   largeQueue?: boolean;
   history?: Entry[];
   trackChange?: {
@@ -53,12 +55,16 @@ export function bumpInviteVersion(room: Room, sender: Member) {
   sender.inviteVersion = inviteVersion(room, sender) + 1;
 }
 
-export function snapshot(room: Room, memberId?: string, supportsTurns = false, supportsSleepTimers = false,
-                         supportsLargeQueue = false): Snapshot {
+export function playbackView(room: Room, memberId?: string): PlaybackView {
   const change = room.trackChange;
-  const view = change && change.senderId !== memberId
+  return change && change.senderId !== memberId
     ? change.privateViews.find((item) => item.memberId === memberId)?.view ?? change.shared
     : room;
+}
+
+export function snapshot(room: Room, memberId?: string, supportsTurns = false, supportsSleepTimers = false,
+                         supportsLargeQueue = false, reactions?: RoomReactions | null): Snapshot {
+  const view = playbackView(room, memberId);
   const viewSnapshot: Snapshot = {
     type: 'room_snapshot', roomId: room.roomId, clockEpoch: room.clockEpoch,
     revision: room.revision, playbackRevision: room.playbackRevision,
@@ -70,6 +76,12 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     clearUpNext: true,
     chat: true,
     chatReplies: true,
+    ...(reactions !== undefined ? {
+      songReactions: true,
+      songReactionState: view.currentTrack && view.reactionRoundId && view.reactionRoundId === room.reactionRoundId
+        ? reactionView(view.reactionRoundId, view.currentTrack.entryId, memberId, reactions)
+        : null,
+    } : {}),
     ...(supportsSleepTimers ? {
       sleepTimerFinishesSong: true,
       sleepTimerFinishSongOptional: true,
@@ -307,6 +319,7 @@ export function advance(room: Room, now: number, sleepDepartures = new Set<strin
       if (index !== -1) {
         rememberCurrent(room);
         room.currentTrack = room.queue.splice(index, 1)[0];
+        room.reactionRoundId = next.transitionId;
       }
       room.active = next;
       room.pending = null;
@@ -327,7 +340,7 @@ export function advance(room: Room, now: number, sleepDepartures = new Set<strin
 }
 
 function changeTrack(room: Room, sender: Member, next: Anchor, entry: Entry, now: number) {
-  const view = { active: room.active, currentTrack: room.currentTrack };
+  const view = { active: room.active, currentTrack: room.currentTrack, reactionRoundId: room.reactionRoundId };
   const change = room.trackChange ??= {
     senderId: sender.memberId, publishAt: now, firstRevision: room.playbackRevision,
     shared: view, privateViews: [],
@@ -346,6 +359,7 @@ function changeTrack(room: Room, sender: Member, next: Anchor, entry: Entry, now
 }
 
 function replacePlayback(room: Room, next: Anchor, entry: Entry) {
+  if (entry.entryId !== room.currentTrack?.entryId) room.reactionRoundId = next.transitionId;
   room.active = next;
   room.currentTrack = entry;
   room.pending = null;

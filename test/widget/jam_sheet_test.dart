@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/semantics.dart';
@@ -9,6 +10,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/features/jam/data/jam_chat.dart';
 import 'package:musii/features/jam/data/jam_controller.dart';
+import 'package:musii/features/jam/data/jam_reactions.dart';
 import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/jam/presentation/jam_providers.dart';
 import 'package:musii/features/jam/presentation/jam_sheet.dart';
@@ -36,6 +38,7 @@ class _Room {
     chat.connect(supported: true, supportsReplies: chatReplies);
     chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
     when(() => jam.chat).thenReturn(chat);
+    when(() => jam.reactions).thenReturn(reactions);
     when(() => jam.addListener(any())).thenAnswer(
       (call) =>
           _updates.addListener(call.positionalArguments.single as VoidCallback),
@@ -67,6 +70,8 @@ class _Room {
         'playbackRevision': 0,
         'queue': queue,
         'currentTrack': current,
+        if (supportsReactions) 'songReactions': true,
+        if (supportsReactions) 'songReactionState': reactionState,
         'canGoPrevious': canGoPrevious,
         'clearUpNext': supportsClearUpNext,
         'guestControls': guestControls,
@@ -126,6 +131,13 @@ class _Room {
 
   final jam = _Jam();
   final chatFrames = <JamJson>[];
+  final reactionFrames = <JamJson>[];
+  late final reactions = JamReactions(
+    send: (frame) {
+      reactionFrames.add(frame);
+      return true;
+    },
+  );
   late final chat = JamChat(
     send: (frame) {
       chatFrames.add(frame);
@@ -139,6 +151,8 @@ class _Room {
   bool host = true;
   bool canGoPrevious = false;
   bool supportsSongTurn = false;
+  bool supportsReactions = false;
+  JamJson? reactionState;
   bool supportsClearUpNext = false;
   bool sleepTimerFinishSongOptional = false;
   JamJson? songTurn;
@@ -220,6 +234,7 @@ Future<void> _openJam(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(room._updates.dispose);
   addTearDown(room.chat.dispose);
+  addTearDown(room.reactions.dispose);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -259,6 +274,217 @@ Future<void> _openJam(
 }
 
 void main() {
+  testWidgets('reaction pills are accessible and optimistic for a guest', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final room = _Room()
+      ..host = false
+      ..addTracks()
+      ..supportsReactions = true
+      ..reactionState = {
+        'roundId': 'round',
+        'entryId': 'current',
+        'selected': null,
+        'version': 0,
+        'counts': <String, dynamic>{},
+      };
+    room.reactions.sync(room.jam.snapshot!, connected: true);
+    await _openJam(tester, room);
+    expect(_button(tester, find.bySemanticsLabel('Pause')).onPressed, isNull);
+    for (final reaction in JamReaction.values) {
+      expect(find.text(reaction.emoji), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('${reaction.label}, no reactions'),
+        findsOneWidget,
+      );
+    }
+    final love = find.text('❤️');
+    expect(
+      tester.getTopLeft(love).dy,
+      greaterThan(tester.getBottomLeft(find.bySemanticsLabel('Pause')).dy),
+    );
+    expect(
+      tester.getTopLeft(love).dy,
+      lessThan(tester.getTopLeft(find.text('Up next')).dy),
+    );
+    expect(
+      tester
+          .getSize(
+            find.ancestor(of: love, matching: find.byType(CupertinoButton)),
+          )
+          .height,
+      greaterThanOrEqualTo(44),
+    );
+    await tester.tap(love);
+    await tester.pump();
+    final selected = find.bySemanticsLabel('Love, 1 reaction');
+    expect(selected, findsOneWidget);
+    expect(
+      tester
+          .getSemantics(selected)
+          .getSemanticsData()
+          .flagsCollection
+          .isSelected,
+      Tristate.isTrue,
+    );
+    expect(
+      tester
+          .getSemantics(selected)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isTrue,
+    );
+    final decoration =
+        tester
+                .widget<Container>(
+                  find
+                      .ancestor(of: love, matching: find.byType(Container))
+                      .first,
+                )
+                .decoration
+            as BoxDecoration;
+    expect((decoration.border! as Border).top.width, 1.5);
+
+    await tester.tap(find.text('🔥'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Love, no reactions'), findsOneWidget);
+    expect(find.bySemanticsLabel('Banger, 1 reaction'), findsOneWidget);
+    final sent = room.reactionFrames.single;
+    expect(sent['reaction'], 'love');
+    room.reactions.receive({
+      'type': 'song_reaction_error',
+      'commandId': sent['commandId'],
+      'code': 'REACTION_RATE_LIMITED',
+    });
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Banger, no reactions'), findsOneWidget);
+    expect(room.reactionFrames, hasLength(1));
+
+    room.reactions.disconnect();
+    await tester.pump();
+    expect(_button(tester, love).onPressed, isNull);
+    room.reactionState = {
+      ...room.reactionState!,
+      'counts': {'love': 2},
+      'selected': 'love',
+      'version': 1,
+    };
+    room.reactions.sync(room.jam.snapshot!, connected: true);
+    await tester.pump();
+    expect(find.bySemanticsLabel('Love, 2 reactions'), findsOneWidget);
+    expect(find.textContaining('reacted'), findsNothing);
+    await tester.tap(love);
+    await tester.pump();
+    expect(room.reactionFrames.last['reaction'], isNull);
+    expect(find.bySemanticsLabel('Love, 1 reaction'), findsOneWidget);
+    room.reactionState = {
+      ...room.reactionState!,
+      'roundId': 'new-round',
+      'counts': <String, dynamic>{},
+      'selected': null,
+      'version': 0,
+    };
+    room.reactions.sync(room.jam.snapshot!, connected: true);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Love, no reactions'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
+  testWidgets(
+    'reaction flashes overlap avatars and expire without moving Up next',
+    (tester) async {
+      final room = _Room()
+        ..addTracks()
+        ..fill()
+        ..supportsReactions = true
+        ..reactionState = {
+          'roundId': 'round',
+          'entryId': 'current',
+          'selected': null,
+          'version': 0,
+          'counts': <String, dynamic>{},
+        };
+      room.reactions.sync(room.jam.snapshot!, connected: true);
+      await _openJam(tester, room);
+      final upNext = tester.getTopLeft(find.text('Up next'));
+      Finder badge(int member) =>
+          find.byKey(ValueKey('jam-reaction-badge-member-$member'));
+      double opacity(Finder finder) =>
+          tester.widget<AnimatedOpacity>(finder).opacity;
+      final feedback = find.byKey(const ValueKey('jam-reaction-feedback'));
+      void react(int member, String name, String? reaction) {
+        room.reactions.receive({
+          'type': 'song_reaction_state',
+          ...room.reactionState!,
+          'counts': {'love': 1},
+          'change': {
+            'memberId': 'member-$member',
+            'displayName': name,
+            'reaction': reaction,
+          },
+        });
+      }
+
+      react(1, 'Riya', 'love');
+      react(2, 'Arjun', 'fire');
+      await tester.pump();
+      expect(opacity(badge(1)), 1);
+      expect(opacity(badge(2)), 1);
+      expect(find.text('Arjun reacted 🔥'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Up next')), upNext);
+      expect(room.chat.unread, isFalse);
+
+      await tester.pump(const Duration(seconds: 2));
+      react(1, 'Riya', 'chill');
+      react(2, 'Arjun', null);
+      await tester.pump();
+      expect(opacity(badge(2)), 0);
+      expect(find.text('Riya reacted 😴'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(opacity(badge(1)), 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(opacity(badge(1)), 0);
+      expect(opacity(feedback), 0);
+      expect(tester.getTopLeft(find.text('Up next')), upNext);
+
+      react(1, 'Riya', 'love');
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Done'));
+      await tester.pumpAndSettle();
+      react(1, 'Riya', 'love');
+      await tester.tap(find.text('Jam'));
+      await tester.pumpAndSettle();
+      expect(opacity(badge(1)), 0);
+      expect(opacity(feedback), 0);
+    },
+  );
+
+  testWidgets(
+    'older Workers hide reactions and supported empty rooms disable them at large text sizes',
+    (tester) async {
+      final room = _Room();
+      await _openJam(tester, room, size: const Size(320, 640), textScale: 2);
+      expect(find.text('❤️'), findsNothing);
+      room.supportsReactions = true;
+      room.changed();
+      room.reactions.sync(room.jam.snapshot!, connected: true);
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byType(CustomScrollView).last,
+        const Offset(0, -220),
+      );
+      await tester.pumpAndSettle();
+      for (final reaction in JamReaction.values) {
+        final emoji = find.text(reaction.emoji);
+        expect(emoji, findsOneWidget);
+        expect(_button(tester, emoji).onPressed, isNull);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   setUpAll(() {
     registerFallbackValue(() {});
     registerFallbackValue(JamAction.play);
@@ -311,6 +537,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(room._updates.dispose);
     addTearDown(room.chat.dispose);
+    addTearDown(room.reactions.dispose);
     await tester.pumpWidget(
       ProviderScope(
         child: CupertinoApp(

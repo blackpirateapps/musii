@@ -19,12 +19,14 @@ import '../../youtube_music/domain/youtube_music_collection.dart';
 import '../../youtube_music/presentation/youtube_music_search_provider.dart';
 import '../data/jam_chat.dart';
 import '../data/jam_controller.dart';
+import '../data/jam_reactions.dart';
 import '../domain/jam_protocol.dart';
 
 part 'jam_queue.dart';
 part 'jam_setup_sheet.dart';
 part 'jam_chat_sheet.dart';
 part 'jam_song_turn.dart';
+part 'jam_song_reactions.dart';
 
 const jamPlatform = MethodChannel('com.blackpirateapps.musii/jam');
 
@@ -219,6 +221,7 @@ class _ParticipantsCard extends StatelessWidget {
     required this.onRemoveGuest,
     required this.turnHolder,
     required this.songTurnAction,
+    required this.reactions,
   });
 
   final List<JamMember> members;
@@ -228,6 +231,7 @@ class _ParticipantsCard extends StatelessWidget {
   final ValueChanged<JamMember>? onRemoveGuest;
   final String? turnHolder;
   final Widget? songTurnAction;
+  final JamReactions? reactions;
 
   static const _colors = [
     Color(0xFF6B4056),
@@ -251,6 +255,15 @@ class _ParticipantsCard extends StatelessWidget {
             clipBehavior: Clip.none,
             children: [
               _Avatar(name: member.name, color: color),
+              if (reactions case final reactions?)
+                Positioned(
+                  right: -3,
+                  bottom: -2,
+                  child: _ReactionFlash(
+                    reactions: reactions,
+                    memberId: member.id,
+                  ),
+                ),
               if (holdsTurn)
                 const Positioned(
                   top: -3,

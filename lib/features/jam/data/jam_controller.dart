@@ -13,6 +13,7 @@ import '../../youtube_music/data/youtube_music_client.dart';
 import '../../youtube_music/data/youtube_music_repository.dart';
 import '../domain/jam_protocol.dart';
 import 'jam_chat.dart';
+import 'jam_reactions.dart';
 import 'jam_transport.dart';
 
 typedef JamPlaybackFeedback = ({String text, bool pending});
@@ -46,9 +47,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   static const _maxInFlightCommands = 32;
   final JamTransport transport;
   late final chat = JamChat(
-    send: _sendChat,
+    send: _sendRoomMessage,
     recover: () => _disconnected(_attempt),
   );
+  late final reactions = JamReactions(send: _sendRoomMessage);
   final SecureCredentialStore _storage;
   final MusiiAudioHandler _audio;
   final YouTubeMusicRepository _catalog;
@@ -436,6 +438,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _messages = null;
     _connection = JamConnection.reconnecting;
     chat.disconnect();
+    reactions.disconnect();
     _completeSheetCommands('RECONNECTING');
     _failPlaybackRequests(
       'The connection was lost before the Jam action could be confirmed.',
@@ -532,6 +535,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             _inviteUrl = null;
           }
           _snapshot = room;
+          reactions.sync(room, connected: !_leaving);
           if (hadControls != controlsPlayback) _audio.updateJamControls();
           if (reconnected) {
             chat.connect(
@@ -604,13 +608,15 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           }
         case 'chat_replay' || 'chat_message' || 'chat_ack' || 'chat_error':
           chat.receive(json);
+        case 'song_reaction_state' || 'song_reaction_error':
+          reactions.receive(json);
       }
     } catch (_) {
       _report('The Jam service sent an invalid message.');
     }
   }
 
-  bool _sendChat(JamJson frame) {
+  bool _sendRoomMessage(JamJson frame) {
     final socket = _socket;
     if (socket?.readyState != WebSocket.open ||
         _connection != JamConnection.connected ||
@@ -1402,6 +1408,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     if (member == null) return true;
     if (_leaving) return false;
     _leaving = true;
+    reactions.disconnect();
     _changed();
     try {
       await transport.post('/${member.roomId}/leave', credential: member);
@@ -1417,6 +1424,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       return false;
     } finally {
       _leaving = false;
+      if (_snapshot case final room?
+          when _socket?.readyState == WebSocket.open) {
+        reactions.sync(room, connected: true, authoritative: false);
+      }
       _changed();
       if (joined && _socket?.readyState != WebSocket.open) {
         _disconnected(_attempt);
@@ -1435,6 +1446,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _leaving = true;
     _cancelTimersAndSocket();
     chat.reset();
+    reactions.reset();
     _snapshot = null;
     _commands.clear();
     _failPlaybackRequests(message);
@@ -1777,6 +1789,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _completeSheetCommands('ROOM_ENDED');
     _completeTurnCommands();
     chat.dispose();
+    reactions.dispose();
     transport.dispose();
     super.dispose();
   }

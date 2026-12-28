@@ -316,6 +316,42 @@ class JamSleepTimer {
   );
 }
 
+enum JamReaction {
+  love('❤️', 'Love'),
+  fire('🔥', 'Banger'),
+  emotional('😭', 'Emotional'),
+  vibing('🎶', 'Vibing'),
+  appreciation('👏', 'Appreciation'),
+  chill('😴', 'Chill');
+
+  const JamReaction(this.emoji, this.label);
+  final String emoji;
+  final String label;
+
+  static JamReaction? parse(Object? value) =>
+      values.where((reaction) => reaction.name == value).firstOrNull;
+}
+
+class JamReactionState {
+  JamReactionState.fromJson(JamJson data)
+    : roundId = data['roundId'] as String,
+      entryId = data['entryId'] as String,
+      version = data['version'] as int,
+      selected = JamReaction.parse(data['selected']),
+      counts = {
+        for (final reaction in JamReaction.values)
+          if ((data['counts'] as JamJson)[reaction.name] case final int count
+              when count > 0 && count <= jamMaxMembers)
+            reaction: count,
+      };
+
+  final String roundId;
+  final String entryId;
+  final int version;
+  final JamReaction? selected;
+  final Map<JamReaction, int> counts;
+}
+
 class JamSnapshot {
   JamSnapshot.fromJson(JamJson data)
     : clockEpoch = data['clockEpoch'] as String,
@@ -333,6 +369,10 @@ class JamSnapshot {
       supportsClearUpNext = data['clearUpNext'] == true,
       supportsChat = data['chat'] == true,
       supportsChatReplies = data['chatReplies'] == true,
+      supportsReactions = data['songReactions'] == true,
+      reactions = data['songReactions'] == true
+          ? _optional(data['songReactionState'], JamReactionState.fromJson)
+          : null,
       supportsSleepTimer = data['sleepTimers'] is List,
       sleepTimerFinishesSong = data['sleepTimerFinishesSong'] == true,
       sleepTimerFinishSongOptional =
@@ -373,6 +413,8 @@ class JamSnapshot {
   final bool supportsClearUpNext;
   final bool supportsChat;
   final bool supportsChatReplies;
+  final bool supportsReactions;
+  final JamReactionState? reactions;
   final bool supportsSleepTimer;
   final bool sleepTimerFinishesSong;
   final bool sleepTimerFinishSongOptional;

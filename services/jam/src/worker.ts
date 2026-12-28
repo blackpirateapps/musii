@@ -1,12 +1,13 @@
 import { DurableObject } from 'cloudflare:workers';
 import { RoomChat } from './chat';
+import { type RoomReactions, isSongReaction, reactionCounts, reactionView } from './reactions';
 import {
   type Ack, type ServerMessage, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
   type ChatErrorCode, chatBody, chatClientId, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
-  attributedEntry, bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, removeMembers, setSongTurn, snapshot, takeRateSlot,
+  attributedEntry, bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, playbackView, removeMembers, setSongTurn, snapshot, takeRateSlot,
 } from './reducer';
 
 interface Env {
@@ -25,7 +26,7 @@ const releaseAppLinks = {
 };
 
 type SocketAttachment = {
-  memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean;
+  memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -155,6 +156,7 @@ export default {
 export class JamRoom extends DurableObject<Env> {
   private serial = Promise.resolve();
   private chat = new RoomChat(this.ctx.storage);
+  private reactionUse = new Map<string, number[]>();
 
   protected now() { return Date.now(); }
 
@@ -165,13 +167,32 @@ export class JamRoom extends DurableObject<Env> {
   }
 
   private async commit(state: State, now?: number) {
+    if (!isTerminal(state) && state.currentTrack && !state.reactionRoundId) {
+      state.reactionRoundId = id();
+    }
     // Store the next alarm and its source state in the same storage transaction.
     await this.ctx.storage.transaction(async (tx) => {
       if (isTerminal(state)) this.chat.clear();
       else if (now !== undefined) this.chat.clean(now);
+      const reactions = this.ctx.storage.kv.get<RoomReactions>('songReactions');
+      if (reactions) {
+        if (isTerminal(state) || reactions.roundId !== state.reactionRoundId) {
+          this.ctx.storage.kv.delete('songReactions');
+        } else {
+          const selections = reactions.selections.filter((item) => state.members.some((m) => m.memberId === item.memberId));
+          if (selections.length !== reactions.selections.length) {
+            this.ctx.storage.kv.put('songReactions', { ...reactions, selections });
+          }
+        }
+      }
       await tx.put('room', state);
       await tx.setAlarm(Math.min(deadline(state), this.chat.deadline));
     });
+    for (const memberId of this.reactionUse.keys()) {
+      if (isTerminal(state) || !state.members.some((item) => item.memberId === memberId)) {
+        this.reactionUse.delete(memberId);
+      }
+    }
   }
 
   private publish(state: State, removedId?: string, sleepDepartures?: ReadonlySet<string>) {
@@ -183,7 +204,7 @@ export class JamRoom extends DurableObject<Env> {
       } else {
         const member = state.members.find((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId);
         if (member) {
-          send(socket, snapshot(state, attachment.memberId, member.songTurn, attachment.sleepTimer, attachment.largeQueue));
+          send(socket, this.socketSnapshot(state, member, attachment));
         } else {
           if (sleepDepartures?.has(attachment.memberId)) {
             send(socket, { type: 'room_ended', reason: 'SLEEP_TIMER_EXPIRED' });
@@ -195,6 +216,11 @@ export class JamRoom extends DurableObject<Env> {
         }
       }
     }
+  }
+
+  private socketSnapshot(room: Room, member: Member, attachment: SocketAttachment) {
+    const reactions = attachment.songReactions ? this.ctx.storage.kv.get<RoomReactions>('songReactions') ?? null : undefined;
+    return snapshot(room, member.memberId, member.songTurn, attachment.sleepTimer, attachment.largeQueue, reactions);
   }
 
   private async reconcile(now: number, alarm = false): Promise<State | undefined> {
@@ -363,7 +389,7 @@ export class JamRoom extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       memberId: found.memberId, socketId: found.socketId, sleepTimer: authorization.sleepTimer === true,
-      largeQueue: authorization.largeQueue === true,
+      largeQueue: authorization.largeQueue === true, songReactions: authorization.songReactions === true,
     } satisfies SocketAttachment);
     this.publish(room);
     return new Response(null, {
@@ -427,7 +453,7 @@ export class JamRoom extends DurableObject<Env> {
           sender.tickets.push({
             hash: await digest(ticket), expires: now + 30_000,
             songTurn: capabilities.songTurn === true, sleepTimer: capabilities.sleepTimer === true,
-            largeQueue: capabilities.largeQueue === true,
+            largeQueue: capabilities.largeQueue === true, songReactions: capabilities.songReactions === true,
           });
           await this.commit(state);
           return json({ ticket });
@@ -514,25 +540,86 @@ export class JamRoom extends DurableObject<Env> {
     }
   }
 
+  private handleReaction(socket: WebSocket, room: Room, sender: Member, data: Record<string, unknown>,
+                         commandId: string, reject: (code: string) => void) {
+    const { reaction, expectedVersion } = data;
+    if ((reaction !== null && !isSongReaction(reaction)) || typeof expectedVersion !== 'number' ||
+        !Number.isSafeInteger(expectedVersion) || expectedVersion < 0) return reject('REACTION_INVALID');
+    const roundId = room.reactionRoundId;
+    const entryId = room.currentTrack?.entryId;
+    if (!roundId || !entryId || data.roundId !== roundId || data.entryId !== entryId ||
+        playbackView(room, sender.memberId).reactionRoundId !== roundId) return reject('REACTION_STALE_ROUND');
+
+    const reactions = this.ctx.storage.kv.get<RoomReactions>('songReactions') ?? { roundId, selections: [] };
+    const own = reactions.selections.find((item) => item.memberId === sender.memberId);
+    if (own?.commandId === commandId) {
+      if (own.version !== expectedVersion + 1 || own.reaction !== reaction) return reject('REACTION_INVALID');
+      send(socket, { type: 'song_reaction_state', commandId, ...reactionView(roundId, entryId, sender.memberId, reactions) });
+      return;
+    }
+    if ((own?.version ?? 0) !== expectedVersion) {
+      send(socket, {
+        type: 'song_reaction_error', commandId, code: 'REACTION_STALE_VERSION',
+        state: reactionView(roundId, entryId, sender.memberId, reactions),
+      });
+      return;
+    }
+    const changed = (own?.reaction ?? null) !== reaction;
+    const selection = { memberId: sender.memberId, reaction, version: expectedVersion + 1, commandId };
+    if (own) Object.assign(own, selection);
+    else reactions.selections.push(selection);
+    this.ctx.storage.kv.put('songReactions', reactions);
+    const counts = reactionCounts(reactions);
+    send(socket, {
+      type: 'song_reaction_state', commandId, ...reactionView(roundId, entryId, sender.memberId, reactions, counts),
+      ...(changed ? { change: { memberId: sender.memberId, displayName: sender.displayName, reaction } } : {}),
+    });
+    if (!changed) return;
+    for (const peer of this.ctx.getWebSockets()) {
+      const attachment = peer.deserializeAttachment() as SocketAttachment;
+      if (!attachment.songReactions || attachment.socketId === sender.socketId ||
+          !room.members.some((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId) ||
+          playbackView(room, attachment.memberId).reactionRoundId !== roundId) continue;
+      send(peer, {
+        type: 'song_reaction_state', ...reactionView(roundId, entryId, attachment.memberId, reactions, counts),
+        change: { memberId: sender.memberId, displayName: sender.displayName, reaction },
+      });
+    }
+  }
+
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     const received = this.now();
+    const attachment = socket.deserializeAttachment() as SocketAttachment;
+    const maxBytes = attachment.largeQueue ? maxCollectionMessageBytes : maxMessageBytes;
+    const bytes = typeof message === 'string' && message.length <= maxBytes ? encoder.encode(message).length : Infinity;
+    if (typeof message !== 'string' || bytes > maxBytes) {
+      socket.close(1009, 'MESSAGE_TOO_LARGE');
+      return;
+    }
+    let data: Record<string, unknown>;
+    try { data = object(JSON.parse(message)); } catch {
+      if (bytes > maxMessageBytes) socket.close(1009, 'MESSAGE_TOO_LARGE');
+      return;
+    }
+    if (bytes > maxMessageBytes && (data.type !== 'command' || !isCollectionAction(data.action))) {
+      socket.close(1009, 'MESSAGE_TOO_LARGE');
+      return;
+    }
+    const reacting = data.type === 'song_react';
+    const commandId = chatClientId(data.commandId) ? data.commandId : undefined;
+    const rejectReaction = (code: string) => {
+      if (reacting && commandId) send(socket, { type: 'song_reaction_error', commandId, code });
+    };
+    if (reacting) {
+      if (!attachment.songReactions || !commandId) return;
+      // Drop bursts before they enter the room's playback and storage work.
+      const recent = this.reactionUse.get(attachment.memberId) ?? [];
+      while (recent.length && recent[0] <= received - 3000) recent.shift();
+      if (recent.length >= 12) return rejectReaction('REACTION_RATE_LIMITED');
+      recent.push(received);
+      this.reactionUse.set(attachment.memberId, recent);
+    }
     return this.ordered(async () => {
-      const attachment = socket.deserializeAttachment() as SocketAttachment;
-      const maxBytes = attachment.largeQueue ? maxCollectionMessageBytes : maxMessageBytes;
-      const bytes = typeof message === 'string' && message.length <= maxBytes ? encoder.encode(message).length : Infinity;
-      if (typeof message !== 'string' || bytes > maxBytes) {
-        socket.close(1009, 'MESSAGE_TOO_LARGE');
-        return;
-      }
-      let data: Record<string, unknown>;
-      try { data = object(JSON.parse(message)); } catch {
-        if (bytes > maxMessageBytes) socket.close(1009, 'MESSAGE_TOO_LARGE');
-        return;
-      }
-      if (bytes > maxMessageBytes && (data.type !== 'command' || !isCollectionAction(data.action))) {
-        socket.close(1009, 'MESSAGE_TOO_LARGE');
-        return;
-      }
       const chatting = data.type === 'chat_sync' || data.type === 'chat_send';
       const chatRejection = (code: ChatErrorCode) => {
         if (chatting) send(socket, {
@@ -543,12 +630,14 @@ export class JamRoom extends DurableObject<Env> {
       try {
         state = await this.reconcile(this.now());
       } catch (error) {
+        if (reacting) return rejectReaction('REACTION_TEMPORARY');
         if (!chatting) throw error;
         chatRejection('CHAT_TEMPORARY');
         return;
       }
       if (!state || isTerminal(state)) {
         chatRejection('CHAT_ROOM_ENDED');
+        rejectReaction('REACTION_ROOM_ENDED');
         close(socket, 'ROOM_ENDED');
         return;
       }
@@ -556,6 +645,12 @@ export class JamRoom extends DurableObject<Env> {
       const sender = state.members.find((m) => m.memberId === memberId && m.socketId === socketId);
       if (!sender) {
         chatRejection('CHAT_MEMBERSHIP');
+        rejectReaction('REACTION_MEMBERSHIP');
+        return;
+      }
+      if (reacting && commandId) {
+        try { this.handleReaction(socket, state, sender, data, commandId, rejectReaction); }
+        catch { rejectReaction('REACTION_TEMPORARY'); }
         return;
       }
       const now = this.now();
@@ -624,7 +719,7 @@ export class JamRoom extends DurableObject<Env> {
       send(socket, ack);
       if (ack.code === 'STALE_PLAYBACK' || ack.code === 'STALE_QUEUE' || ack.code === 'HOST_ONLY' ||
           (isTurnAction(data.action) && !ack.accepted)) {
-        send(socket, snapshot(state, memberId, sender.songTurn, attachment.sleepTimer, attachment.largeQueue));
+        send(socket, this.socketSnapshot(state, sender, attachment));
       }
     });
   }

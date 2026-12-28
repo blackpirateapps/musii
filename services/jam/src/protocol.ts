@@ -60,6 +60,8 @@ export type Snapshot = {
   clearUpNext?: boolean;
   chat?: boolean;
   chatReplies?: true;
+  songReactions?: true;
+  songReactionState?: SongReactionState | null;
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
   sleepTimers?: SleepTimerView[];
@@ -111,7 +113,17 @@ export type ChatEvent =
   | { type: 'chat_message'; message: ChatMessage }
   | { type: 'chat_ack'; clientId: string; sequence: number }
   | { type: 'chat_error'; code: ChatErrorCode; clientId?: string; retryAt?: number; retryAfterMs?: number };
-export type ServerMessage = Snapshot | Ack | Pong | ChatEvent
+export const songReactionIds = ['love', 'fire', 'emotional', 'vibing', 'appreciation', 'chill'] as const;
+export type SongReaction = typeof songReactionIds[number];
+export type SongReactionState = {
+  roundId: string; entryId: string; counts: Partial<Record<SongReaction, number>>;
+  selected: SongReaction | null; version: number;
+};
+export type SongReactionEvent =
+  | ({ type: 'song_reaction_state'; commandId?: string;
+       change?: { memberId: string; displayName: string; reaction: SongReaction | null } } & SongReactionState)
+  | { type: 'song_reaction_error'; commandId: string; code: string; state?: SongReactionState };
+export type ServerMessage = Snapshot | Ack | Pong | ChatEvent | SongReactionEvent
   | { type: 'room_ended'; reason: string }
   | { type: 'playback_diagnostic'; entryId: string; deltaMs: number };
 

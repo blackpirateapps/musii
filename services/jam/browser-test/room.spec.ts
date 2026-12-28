@@ -4,9 +4,16 @@ import type { ServerMessage, Session } from '../src/protocol';
 async function create(page: Page): Promise<string> {
   await page.goto('/');
   await page.getByLabel('Display name').fill('Host');
-  const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === '/api/v1/rooms' && reply.status() === 201);
+  // Give each independent test its own client address in the local Worker's rate limiter.
+  const { line } = test.info();
+  await page.route('**/api/v1/rooms', (route) => route.continue({
+    headers: { ...route.request().headers(), 'cf-connecting-ip': `198.18.${Math.floor(line / 256)}.${line % 256}` },
+  }));
+  const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === '/api/v1/rooms');
   await page.getByRole('button', { name: 'Create room' }).click();
-  const session = await (await response).json() as Session;
+  const reply = await response;
+  expect(reply.status()).toBe(201);
+  const session = await reply.json() as Session;
   await expect(page.getByRole('status')).toContainText('waiting for a guest');
   return session.inviteUrl!;
 }
@@ -556,4 +563,86 @@ test('Song Turn crosses independent room clients and preserves queue credits', a
     await guestContext.close();
     await thirdContext.close();
   }
+});
+
+test('independent Jam sessions share song reactions through reconnect and track changes', async ({ browser, page }) => {
+  const invite = await create(page);
+  const guestContext = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 360, height: 720 } });
+  try {
+    const guest = await guestContext.newPage();
+    await join(guest, invite, 'Mira');
+    await expect(guest.getByRole('status')).toHaveText('Connected');
+    const reaction = (client: Page, name: RegExp) =>
+      client.getByRole('group', { name: 'Song reactions' }).getByRole('button', { name });
+    await expect(reaction(guest, /^Love/)).toBeDisabled();
+    await expect(reaction(guest, /^Chill/)).toHaveText('😴');
+    await action(page, 'Play now').click();
+    await expect(reaction(guest, /^Love/)).toBeEnabled();
+    await expect(action(guest, 'Pause')).toBeDisabled();
+
+    await Promise.all([
+      reaction(page, /^Love/).click(),
+      reaction(guest, /^Love/).click(),
+    ]);
+    for (const client of [page, guest]) {
+      await expect(reaction(client, /^Love, 2 reactions$/)).toHaveAttribute('aria-pressed', 'true');
+      await expect(client.locator('#members .reaction-badge')).toHaveCount(2);
+      await expect(client.locator('#chat-unread')).toBeHidden();
+      await expect(client.locator('#player-status')).toHaveText('Playing');
+    }
+    await expect(page.locator('#reaction-feedback')).toContainText(/(Host|Mira) reacted ❤️/);
+    await reaction(guest, /^Banger/).click();
+    await expect(reaction(page, /^Love, 1 reaction$/)).toHaveAttribute('aria-pressed', 'true');
+    await expect(reaction(page, /^Banger, 1 reaction$/)).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#reaction-feedback')).toHaveText('Mira reacted 🔥');
+    await expect(page.locator('#members li').filter({ hasText: 'Mira' }).locator('.reaction-badge')).toHaveText('🔥');
+    const queueTop = await page.locator('#queue').evaluate((queue) => queue.getBoundingClientRect().top);
+    await expect(page.locator('#members .reaction-badge')).toHaveCount(0, { timeout: 4500 });
+    await expect(page.locator('#reaction-feedback')).toHaveCSS('opacity', '0');
+    expect(await page.locator('#queue').evaluate((queue) => queue.getBoundingClientRect().top)).toBe(queueTop);
+    await guest.locator('summary').click();
+    await action(guest, 'Drop connection').click();
+    await expect(reaction(guest, /^Banger, 1 reaction$/)).toBeDisabled();
+    await expect(reaction(page, /^Banger, 1 reaction$/)).toBeVisible();
+    await action(guest, 'Reconnect').click();
+    await expect(reaction(guest, /^Banger, 1 reaction$/)).toBeEnabled();
+    await expect(reaction(guest, /^Banger, 1 reaction$/)).toHaveAttribute('aria-pressed', 'true');
+    await expect(guest.locator('#members .reaction-badge')).toHaveCount(0);
+    await reaction(guest, /^Banger/).click();
+    await expect(reaction(page, /^Banger, no reactions$/)).toBeVisible();
+
+    await action(page, 'Pause').click();
+    await expect(guest.locator('#player-status')).toHaveText('Paused');
+    await expect(reaction(guest, /^Love, 1 reaction$/)).toBeVisible();
+    await action(page, 'Add to queue').click();
+    await expect(reaction(guest, /^Love, 1 reaction$/)).toBeVisible();
+    await action(page, 'Next').click();
+    await expect(reaction(guest, /^Love, no reactions$/)).toBeEnabled();
+    await reaction(guest, /^Emotional/).click();
+    await expect(reaction(page, /^Emotional, 1 reaction$/)).toBeVisible();
+    await action(page, 'Previous').click();
+    await expect(reaction(guest, /^Emotional, no reactions$/)).toBeEnabled();
+    await expect(reaction(guest, /^Love, no reactions$/)).toBeEnabled();
+    await expect(guest.locator('#members .reaction-badge')).toHaveCount(0);
+  } finally {
+    await guestContext.close();
+  }
+});
+
+test('the reaction bar stays hidden when a Worker omits reaction support', async ({ page }) => {
+  await page.routeWebSocket(/\/api\/v1\/rooms\/[^/]+\/ws$/, (route) => {
+    const server = route.connectToServer();
+    server.onMessage((raw) => {
+      const frame = JSON.parse(String(raw)) as ServerMessage;
+      if (frame.type === 'room_snapshot') {
+        delete frame.songReactions;
+        delete frame.songReactionState;
+      }
+      route.send(JSON.stringify(frame));
+    });
+  });
+  await create(page);
+  await action(page, 'Play now').click();
+  await expect(page.locator('#player-status')).toHaveText('Playing');
+  await expect(page.getByRole('group', { name: 'Song reactions' })).toBeHidden();
 });
