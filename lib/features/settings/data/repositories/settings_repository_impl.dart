@@ -17,6 +17,9 @@ abstract class SettingsRepository {
   Future<void> setHomeSource(String source);
   Future<bool> getInlineLyricsEnabled();
   Future<void> setInlineLyricsEnabled(bool enabled);
+  Stream<bool> watchJamChatPreviewEnabled();
+  Future<void> setJamChatPreviewEnabled(bool enabled);
+  Future<bool> claimJamChatPreviewTip();
   Future<bool> getYouTubeMusicHistoryEnabled();
   Future<void> setYouTubeMusicHistoryEnabled(bool enabled);
   Future<bool> getYouTubeMusicLikesEnabled();
@@ -24,6 +27,7 @@ abstract class SettingsRepository {
 }
 
 class SettingsRepositoryImpl implements SettingsRepository {
+  static const _jamChatPreviewKey = 'jam_chat_preview_enabled';
   final AppDatabase database;
 
   SettingsRepositoryImpl({required this.database});
@@ -107,6 +111,32 @@ class SettingsRepositoryImpl implements SettingsRepository {
   @override
   Future<void> setInlineLyricsEnabled(bool enabled) async {
     await _setValue('inline_lyrics_enabled', enabled.toString());
+  }
+
+  @override
+  Stream<bool> watchJamChatPreviewEnabled() =>
+      (database.select(database.appSettings)
+            ..where((tbl) => tbl.key.equals(_jamChatPreviewKey)))
+          .watchSingleOrNull()
+          .map((record) => record?.value != 'false')
+          .distinct();
+
+  @override
+  Future<void> setJamChatPreviewEnabled(bool enabled) =>
+      _setValue(_jamChatPreviewKey, enabled.toString());
+
+  @override
+  Future<bool> claimJamChatPreviewTip() async {
+    final inserted = await database
+        .into(database.appSettings)
+        .insertReturningOrNull(
+          const AppSettingsCompanion(
+            key: Value('jam_chat_preview_tip_seen'),
+            value: Value('true'),
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+    return inserted != null;
   }
 
   @override

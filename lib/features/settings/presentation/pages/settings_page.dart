@@ -11,6 +11,7 @@ import '../../../../core/services/url_launcher_service.dart';
 import '../../../app_update/presentation/app_update_flow.dart';
 import '../../../google_drive/presentation/pages/drive_connect_page.dart';
 import '../../../google_drive/presentation/pages/drive_folder_picker_page.dart';
+import '../../../jam/presentation/jam_providers.dart';
 import '../../../last_fm/presentation/pages/last_fm_settings_page.dart';
 import '../../../last_fm/presentation/providers/last_fm_providers.dart';
 import '../../../library/domain/entities/sync_progress.dart';
@@ -209,6 +210,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final lastFmAccount = ref.watch(lastFmAccountProvider).value;
     final listenBrainzAccount = ref.watch(listenBrainzAccountProvider).value;
     final themeMode = ref.watch(themeModeProvider);
+    final hasJam = ref.watch(
+      jamControllerProvider.select((jam) => jam != null),
+    );
+    final jamChatPreview = hasJam
+        ? ref.watch(jamChatPreviewEnabledProvider).value
+        : null;
 
     return _SettingsScaffold(
       title: 'Settings',
@@ -280,6 +287,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ],
         ),
+
+        if (hasJam)
+          _SettingsSection(
+            title: 'Jam',
+            children: [
+              CupertinoListTile.notched(
+                leading: const _SettingsIcon(
+                  CupertinoIcons.chat_bubble_fill,
+                  CupertinoColors.systemPink,
+                ),
+                title: const Text('Chat Previews'),
+                subtitle: const Text('Show the latest message in Now Playing'),
+                trailing: Semantics(
+                  label: 'Chat Previews',
+                  child: CupertinoSwitch(
+                    value: jamChatPreview ?? true,
+                    onChanged: jamChatPreview == null
+                        ? null
+                        : (enabled) async {
+                            await ref
+                                .read(settingsRepositoryProvider)
+                                .setJamChatPreviewEnabled(enabled);
+                          },
+                  ),
+                ),
+              ),
+            ],
+          ),
 
         _SettingsSection(
           title: 'Lyrics',

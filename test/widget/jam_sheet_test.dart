@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show Tristate;
 
+import 'package:drift/native.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/core/database/app_database.dart';
 import 'package:musii/features/jam/data/jam_chat.dart';
 import 'package:musii/features/jam/data/jam_controller.dart';
 import 'package:musii/features/jam/data/jam_reactions.dart';
@@ -20,6 +22,7 @@ import 'package:musii/features/playback/domain/entities/playback_repository.dart
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
 import 'package:musii/features/playback/presentation/widgets/sleep_timer_sheet.dart';
+import 'package:musii/features/settings/presentation/pages/settings_page.dart';
 
 class _Jam extends Mock implements JamController {}
 
@@ -206,6 +209,10 @@ JamJson _song(String id, String title) => {
 
 Finder _menu(String title) => find.bySemanticsLabel('Actions for $title');
 Finder _grip(String id) => find.byKey(ValueKey('jam-grip-$id'));
+Finder _chatMessage(String body) => find.descendant(
+  of: find.byKey(const ValueKey('jam-room-chat')),
+  matching: find.text(body),
+);
 
 CupertinoButton _button(WidgetTester tester, Finder label) {
   final child = find.descendant(
@@ -227,6 +234,8 @@ Future<void> _openJam(
   Size size = const Size(393, 852),
   double textScale = 1,
   PlaybackRepository? playback,
+  AppDatabase? database,
+  bool openSheet = true,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -239,6 +248,10 @@ Future<void> _openJam(
     ProviderScope(
       overrides: [
         jamControllerProvider.overrideWithValue(room.jam),
+        if (database != null)
+          appDatabaseProvider.overrideWithValue(database)
+        else
+          jamChatPreviewEnabledProvider.overrideWith((_) => Stream.value(true)),
         if (playback != null)
           playbackRepositoryProvider.overrideWithValue(playback),
         playerStateProvider.overrideWith(
@@ -269,11 +282,144 @@ Future<void> _openJam(
     ),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Jam'));
-  await tester.pumpAndSettle();
+  if (openSheet) {
+    await tester.tap(find.text('Jam'));
+    await tester.pumpAndSettle();
+  }
 }
 
 void main() {
+  testWidgets(
+    'Now Playing previews only the newest message from someone else',
+    (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final room = _Room();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _openJam(tester, room, database: database, openSheet: false);
+
+      final dismiss = find.bySemanticsLabel('Dismiss chat preview');
+      final tip = find.text(
+        'You can turn off chat previews in Settings → Jam.',
+      );
+      Finder preview(String body) =>
+          find.bySemanticsLabel('Open room chat. Sudip says $body');
+
+      expect(dismiss, findsNothing);
+      room.receiveChat(1, 'The first message');
+      await tester.pumpAndSettle();
+      expect(preview('The first message'), findsOneWidget);
+      expect(
+        tester.getTopLeft(dismiss).dy,
+        greaterThan(tester.getTopLeft(find.text('Now Playing')).dy),
+      );
+
+      room.receiveChat(2, 'My own message', sent: {'clientId': 'own'});
+      await tester.pumpAndSettle();
+      expect(dismiss, findsNothing);
+      expect(preview('The first message'), findsNothing);
+
+      room.receiveChat(3, 'A new message');
+      await tester.pumpAndSettle();
+      await tester.tap(preview('A new message'));
+      await tester.pumpAndSettle();
+      expect(find.text('Room chat'), findsOneWidget);
+      expect(_chatMessage('A new message').hitTestable(), findsOneWidget);
+      expect(room.chat.unread, isFalse);
+      Navigator.of(tester.element(find.text('Room chat'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(dismiss);
+      await tester.pumpAndSettle();
+      expect(dismiss, findsNothing);
+      expect(tip, findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(tip, findsNothing);
+
+      room.chat.disconnect();
+      room.chat.connect(supported: true);
+      room.chat.receive({
+        'type': 'chat_replay',
+        'complete': true,
+        'highWater': 3,
+      });
+      await tester.pumpAndSettle();
+      expect(dismiss, findsNothing);
+
+      room.receiveChat(4, 'Another message');
+      await tester.pumpAndSettle();
+      await tester.fling(
+        preview('Another message'),
+        const Offset(-260, 0),
+        1200,
+      );
+      await tester.pumpAndSettle();
+      expect(dismiss, findsNothing);
+      expect(tip, findsNothing);
+
+      final navigator = Navigator.of(
+        tester.element(find.byType(NowPlayingPage)),
+      );
+      Future<void> openSettings() async {
+        unawaited(
+          navigator.push(
+            CupertinoPageRoute<void>(builder: (_) => const SettingsPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await openSettings();
+      final setting = find.ancestor(
+        of: find.text('Chat Previews'),
+        matching: find.byType(CupertinoListTile),
+      );
+      final toggle = find.descendant(
+        of: setting,
+        matching: find.byType(CupertinoSwitch),
+      );
+      expect(tester.widget<CupertinoSwitch>(toggle).value, isTrue);
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CupertinoSwitch>(toggle).value, isFalse);
+      navigator.pop();
+      room.receiveChat(5, 'Hidden by Settings');
+      await tester.pumpAndSettle();
+      expect(dismiss, findsNothing);
+      expect(room.chat.unread, isTrue);
+
+      await openSettings();
+      expect(tester.widget<CupertinoSwitch>(toggle).value, isFalse);
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CupertinoSwitch>(toggle).value, isTrue);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(preview('Hidden by Settings'), findsOneWidget);
+
+      room.chat.disconnect();
+      room.chat.connect(supported: true);
+      room.chat.receive({
+        'type': 'chat_replay',
+        'complete': true,
+        'highWater': 6,
+        'expiredGap': true,
+      });
+      await tester.pumpAndSettle();
+      expect(dismiss, findsNothing);
+
+      room.chat.reset();
+      when(() => room.jam.joined).thenReturn(false);
+      room.changed();
+      await tester.pumpAndSettle();
+      expect(dismiss, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('reaction pills are accessible and optimistic for a guest', (
     tester,
   ) async {
@@ -941,7 +1087,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final composer = find.byType(CupertinoTextField);
-      final message = find.text('Play this next?');
+      final message = _chatMessage('Play this next?');
       final preview = find.text('Replying to Sudip');
       await tester.tap(composer);
       await tester.pump();
@@ -1006,7 +1152,7 @@ void main() {
     await _openJam(tester, room, size: const Size(360, 690), textScale: 1.6);
     await tester.tap(find.text('Chat'));
     await tester.pumpAndSettle();
-    final message = find.text('Play this next?');
+    final message = _chatMessage('Play this next?');
     final preview = find.text('Replying to Sudip');
     final composer = find.byType(CupertinoTextField);
     await tester.enterText(composer, 'Yes, please');

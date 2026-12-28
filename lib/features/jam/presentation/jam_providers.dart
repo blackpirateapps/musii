@@ -31,6 +31,10 @@ final jamControllerProvider = Provider<JamController?>((ref) {
   return controller;
 });
 
+final jamChatPreviewEnabledProvider = StreamProvider.autoDispose<bool>((ref) {
+  return ref.watch(settingsRepositoryProvider).watchJamChatPreviewEnabled();
+});
+
 final jamControlsProvider =
     StreamProvider<({bool joined, bool transport, bool suspended})>((ref) {
       final controller = ref.watch(jamControllerProvider);

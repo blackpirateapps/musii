@@ -19,6 +19,7 @@ import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../jam/presentation/jam_providers.dart';
+import '../../../jam/presentation/jam_sheet.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../../library/presentation/widgets/artwork_backdrop.dart';
 import '../../../library/presentation/widgets/audio_info_sheet.dart';
@@ -289,14 +290,19 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                             ),
 
                             if (jamController != null)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.sm,
-                                ),
-                                child: JamSleepCountdowns(
-                                  jam: jamController,
-                                  allowEditing: true,
-                                ),
+                              Column(
+                                children: [
+                                  JamChatPreview(jam: jamController),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.sm,
+                                    ),
+                                    child: JamSleepCountdowns(
+                                      jam: jamController,
+                                      allowEditing: true,
+                                    ),
+                                  ),
+                                ],
                               )
                             else
                               const SoloSleepCountdown(),

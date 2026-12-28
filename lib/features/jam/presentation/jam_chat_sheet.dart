@@ -542,6 +542,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     return CupertinoTheme(
+      key: const ValueKey('jam-room-chat'),
       data: const CupertinoThemeData(
         brightness: Brightness.dark,
         primaryColor: _accent,

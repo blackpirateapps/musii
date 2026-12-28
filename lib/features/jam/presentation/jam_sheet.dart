@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/bootstrap/providers.dart';
 import '../../cache/presentation/track_title.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/logging/app_logger.dart';
 import '../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
@@ -21,10 +22,12 @@ import '../data/jam_chat.dart';
 import '../data/jam_controller.dart';
 import '../data/jam_reactions.dart';
 import '../domain/jam_protocol.dart';
+import 'jam_providers.dart';
 
 part 'jam_queue.dart';
 part 'jam_setup_sheet.dart';
 part 'jam_chat_sheet.dart';
+part 'jam_chat_preview.dart';
 part 'jam_song_turn.dart';
 part 'jam_song_reactions.dart';
 

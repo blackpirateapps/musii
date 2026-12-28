@@ -87,6 +87,7 @@ class JamChat extends ChangeNotifier {
   int? _applied;
   int _lastRead = 0;
   int _lastIncoming = 0;
+  int _dismissedPreview = 0;
   bool _expiredGap = false;
   bool _canResync = false;
   String? _inputError;
@@ -100,6 +101,17 @@ class JamChat extends ChangeNotifier {
   int get messageCount => _messages.length;
   JamChatMessage messageAt(int index) => _messages[index];
   bool isOwn(JamChatMessage message) => message.senderId == _memberId;
+  JamChatMessage? get preview {
+    final message = _messages.lastOrNull;
+    return _state == JamChatState.ready &&
+            message != null &&
+            message.sequence == _applied &&
+            !isOwn(message) &&
+            message.sequence > _dismissedPreview
+        ? message
+        : null;
+  }
+
   String get draft => _draft;
   JamChatQuote? get quote => _quote;
   bool get canQuote => _supportsReplies && _state == JamChatState.ready;
@@ -190,7 +202,7 @@ class JamChat extends ChangeNotifier {
     _quote = null;
     _supportsReplies = false;
     _applied = null;
-    _lastRead = _lastIncoming = 0;
+    _lastRead = _lastIncoming = _dismissedPreview = 0;
     _pending = null;
     _inputError = null;
     _expiredGap = _canResync = false;
@@ -283,6 +295,11 @@ class JamChat extends ChangeNotifier {
     final wasUnread = unread;
     _lastRead = _applied ?? 0;
     if (wasUnread) notifyListeners();
+  }
+
+  void dismissPreview(JamChatMessage message) {
+    _dismissedPreview = math.max(_dismissedPreview, message.sequence);
+    notifyListeners();
   }
 
   void setDraft(String value) {
