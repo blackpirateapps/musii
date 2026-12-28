@@ -1,10 +1,10 @@
-import { type ChatEvent, type ChatMessage, type Snapshot, chatBody, chatRetryMs } from '../src/protocol';
+import { type ChatEvent, type ChatMessage, type ChatQuote, type Snapshot, chatBody, chatRetryMs } from '../src/protocol';
 
 type ChatState = 'offline' | 'loading' | 'reconnecting' | 'ready' | 'unavailable';
-type ChatRequest = { type: 'chat_sync'; after?: number } | { type: 'chat_send'; clientId: string; body: string };
+type ChatRequest = { type: 'chat_sync'; after?: number } | { type: 'chat_send'; clientId: string; body: string; replyTo?: number };
 type Pending = {
   clientId: string; body: string; firstAttempt: number; sending: boolean;
-  error?: string; retryAt?: number;
+  error?: string; retryAt?: number; quote?: ChatQuote;
 };
 
 const chatElement = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -12,6 +12,8 @@ const labels: Record<string, string> = {
   CHAT_INVALID_BODY: 'Use up to 500 characters of plain text.',
   CHAT_INVALID_ID: 'This message could not be sent.',
   CHAT_ID_REUSED: 'This message ID is already in use.',
+  CHAT_INVALID_QUOTE: 'This message could not be quoted.',
+  CHAT_QUOTE_UNAVAILABLE: 'The quoted message has expired.',
   CHAT_RATE_LIMIT: 'You’re sending messages too quickly.',
   CHAT_BUFFER_FULL: 'The room’s recent message buffer is full.',
   CHAT_REQUEST_LIMIT: 'Too many requests. Try again shortly.',
@@ -21,6 +23,19 @@ const labels: Record<string, string> = {
   CHAT_ROOM_ENDED: 'This room has ended.',
 };
 
+const newChatId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16)).join('-');
+
+function quotePreview(quote: ChatQuote, composing = false) {
+  const preview = document.createElement(composing ? 'div' : 'blockquote');
+  preview.className = 'chat-quote';
+  const name = document.createElement('strong');
+  name.textContent = composing ? 'Replying to ' + quote.senderName : quote.senderName;
+  const excerpt = document.createElement('span');
+  excerpt.textContent = quote.body;
+  preview.append(name, excerpt);
+  return preview;
+}
+
 export class WebRoomChat {
   private readonly toggle = chatElement<HTMLButtonElement>('chat-toggle');
   private readonly panel = chatElement('room-chat');
@@ -28,6 +43,7 @@ export class WebRoomChat {
   private readonly messages = chatElement('chat-messages');
   private readonly draft = chatElement<HTMLTextAreaElement>('chat-draft');
   private readonly retry = chatElement<HTMLButtonElement>('chat-retry');
+  private readonly sendWithoutQuote = chatElement<HTMLButtonElement>('chat-send-without-quote');
   private state: ChatState = 'offline';
   private memberId?: string;
   private applied?: number;
@@ -39,6 +55,8 @@ export class WebRoomChat {
   private lastError?: string;
   private inputError = '';
   private pending?: Pending;
+  private quote?: ChatQuote;
+  private supportsReplies = false;
   private sendTimer?: ReturnType<typeof setTimeout>;
   private syncTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -50,6 +68,14 @@ export class WebRoomChat {
     chatElement('chat-sync-retry').onclick = recover;
     chatElement('chat-dismiss').onclick = () => this.clearPending();
     this.retry.onclick = () => this.sendPending();
+    this.sendWithoutQuote.onclick = () => {
+      if (this.state !== 'ready' || this.pending?.error !== 'CHAT_QUOTE_UNAVAILABLE') return;
+      this.startPending(this.pending.body);
+    };
+    chatElement('chat-cancel-quote').onclick = () => {
+      this.setQuote();
+      this.draft.focus();
+    };
     this.history.onscroll = () => this.updateRead();
     this.panel.onkeydown = (event) => {
       if (event.key === 'Escape') this.setOpen(false);
@@ -61,7 +87,7 @@ export class WebRoomChat {
     };
     chatElement<HTMLFormElement>('chat-form').onsubmit = (event) => {
       event.preventDefault();
-      if (this.state !== 'ready' || this.pending || !this.draft.value.trim()) return;
+      if (!this.canSend) return;
       let body: string;
       try {
         body = chatBody(this.draft.value);
@@ -70,11 +96,10 @@ export class WebRoomChat {
         this.render();
         return;
       }
-      const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16)).join('-');
-      this.pending = { clientId, body, firstAttempt: performance.now(), sending: false };
+      const quote = this.quote;
       this.draft.value = '';
-      this.sendPending();
-      this.jump();
+      this.setQuote();
+      this.startPending(body, quote);
     };
   }
 
@@ -98,6 +123,7 @@ export class WebRoomChat {
   connect(snapshot: Snapshot, memberId: string) {
     this.memberId = memberId;
     this.state = snapshot.chat === true ? 'loading' : 'unavailable';
+    this.supportsReplies = snapshot.chatReplies === true;
     this.replayCount = 0;
     if (this.state === 'loading') {
       if (!this.send({ type: 'chat_sync', after: this.applied })) {
@@ -127,6 +153,8 @@ export class WebRoomChat {
     this.read = this.incoming = this.replayCount = 0;
     this.expiredGap = false;
     this.inputError = this.draft.value = '';
+    this.supportsReplies = false;
+    this.setQuote();
     clearTimeout(this.syncTimer);
     this.messages.replaceChildren();
     this.clearPending();
@@ -208,15 +236,94 @@ export class WebRoomChat {
       meta.textContent = [own ? 'You' : message.senderName, showTime ? time : ''].filter(Boolean).join(' · ');
       row.append(meta);
     }
-    const bubble = document.createElement('p');
+    const bubble = document.createElement('div');
     bubble.className = 'chat-bubble';
-    bubble.textContent = message.body;
-    row.append(bubble);
+    if (message.quote) bubble.append(quotePreview(message.quote));
+    const text = document.createElement('div');
+    text.textContent = message.body;
+    bubble.append(text);
+    const entry = document.createElement('div');
+    entry.className = 'chat-entry';
+    const reply = document.createElement('button');
+    reply.className = 'chat-reply-button';
+    reply.type = 'button';
+    reply.setAttribute('aria-label', 'Reply to ' + message.senderName);
+    reply.title = 'Reply';
+    reply.textContent = '↶';
+    const selectQuote = () => {
+      if (!this.canQuote) return;
+      const follow = this.nearBottom;
+      const { sequence, senderName, body } = message;
+      this.setQuote({ sequence, senderName, body });
+      this.draft.focus({ preventScroll: true });
+      if (follow) this.jump();
+    };
+    reply.onclick = selectQuote;
+    entry.append(bubble, reply);
+    row.append(entry);
+    this.bindQuoteSwipe(row, selectQuote);
     this.messages.append(row);
     this.applied = message.sequence;
     if (!own) this.incoming = message.sequence;
     this.lastMessage = message;
     return true;
+  }
+
+  private bindQuoteSwipe(row: HTMLElement, selectQuote: () => void) {
+    let start: { pointer: number; x: number; y: number } | undefined;
+    let distance = 0;
+    const reset = () => {
+      start = undefined;
+      distance = 0;
+      row.removeAttribute('data-swiping');
+      row.style.removeProperty('--quote-offset');
+    };
+    row.onpointerdown = (event) => {
+      if (!this.canQuote || !event.isPrimary || event.pointerType === 'mouse' ||
+          (event.target instanceof Element && event.target.closest('button'))) return;
+      start = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+    };
+    row.onpointermove = (event) => {
+      if (start?.pointer !== event.pointerId) return;
+      const dx = event.clientX - start.x;
+      const dy = Math.abs(event.clientY - start.y);
+      if (dy > 10 && dy > Math.abs(dx)) return reset();
+      distance = Math.min(64, Math.max(0, dx));
+      row.toggleAttribute('data-swiping', distance > 0);
+      row.style.setProperty('--quote-offset', distance + 'px');
+    };
+    row.onpointerup = (event) => {
+      if (start?.pointer !== event.pointerId) return;
+      const complete = distance >= 48;
+      reset();
+      if (complete) selectQuote();
+    };
+    row.onpointercancel = reset;
+    row.onlostpointercapture = reset;
+  }
+
+  private get canQuote() {
+    return this.supportsReplies && this.state === 'ready';
+  }
+
+  private get canSend() {
+    return this.state === 'ready' && !this.pending && (!this.quote || this.supportsReplies) && !!this.draft.value.trim();
+  }
+
+  private setQuote(quote?: ChatQuote) {
+    this.quote = quote;
+    chatElement('chat-reply').hidden = !quote;
+    chatElement('chat-reply-preview').replaceChildren(...(quote ? [quotePreview(quote, true)] : []));
+    this.render();
+  }
+
+  private startPending(body: string, quote?: ChatQuote) {
+    this.pending = { clientId: newChatId(), body, quote, firstAttempt: performance.now(), sending: false };
+    const preview = chatElement('chat-pending-quote');
+    preview.hidden = !quote;
+    preview.replaceChildren(...(quote ? [quotePreview(quote)] : []));
+    this.sendPending();
+    this.jump();
   }
 
   private get nearBottom() {
@@ -251,12 +358,13 @@ export class WebRoomChat {
   private clearPending() {
     clearTimeout(this.sendTimer);
     this.pending = undefined;
+    chatElement('chat-pending-quote').replaceChildren();
     this.render();
   }
 
   private get canRetry() {
     const pending = this.pending;
-    if (!pending || pending.sending || this.state !== 'ready') return false;
+    if (!pending || pending.sending || this.state !== 'ready' || (pending.quote && !this.supportsReplies)) return false;
     if (pending.retryAt !== undefined) return performance.now() >= pending.retryAt;
     return pending.error === 'CHAT_TEMPORARY' && performance.now() - pending.firstAttempt < chatRetryMs;
   }
@@ -267,7 +375,9 @@ export class WebRoomChat {
     if (pending.retryAt !== undefined) pending.firstAttempt = performance.now();
     pending.retryAt = undefined;
     pending.error = undefined;
-    pending.sending = this.send({ type: 'chat_send', clientId: pending.clientId, body: pending.body });
+    pending.sending = this.send({
+      type: 'chat_send', clientId: pending.clientId, body: pending.body, replyTo: pending.quote?.sequence,
+    });
     if (pending.sending) {
       this.sendTimer = setTimeout(() => {
         pending.sending = false;
@@ -293,7 +403,8 @@ export class WebRoomChat {
     const statusElement = chatElement('chat-status');
     if (statusElement.textContent !== status) statusElement.textContent = status;
     chatElement('chat-sync-retry').hidden = !(this.state === 'unavailable' && this.lastError === 'CHAT_TEMPORARY');
-    chatElement<HTMLButtonElement>('chat-send').disabled = this.state !== 'ready' || !!this.pending || !this.draft.value.trim();
+    this.panel.toggleAttribute('data-chat-replies', this.canQuote);
+    chatElement<HTMLButtonElement>('chat-send').disabled = !this.canSend;
     const pending = this.pending;
     chatElement('chat-pending').hidden = !pending;
     const pendingBody = chatElement('chat-pending-body');
@@ -306,6 +417,8 @@ export class WebRoomChat {
     this.retry.hidden = !pending || pending.sending ||
       (pending.retryAt === undefined && (pending.error !== 'CHAT_TEMPORARY' || timing <= performance.now()));
     this.retry.disabled = !this.canRetry;
+    this.sendWithoutQuote.hidden = pending?.error !== 'CHAT_QUOTE_UNAVAILABLE';
+    this.sendWithoutQuote.disabled = this.state !== 'ready';
     chatElement('chat-dismiss').hidden = !pending || pending.sending;
     clearTimeout(this.retryTimer);
     if (!this.retry.hidden && timing > performance.now()) {

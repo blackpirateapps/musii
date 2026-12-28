@@ -30,9 +30,9 @@ class _NoInlineLyrics extends InlineLyricsNotifier {
 const _names = ['Sudip', 'Riya', 'Arjun', 'Mira', 'Kabir'];
 
 class _Room {
-  _Room() {
+  _Room({bool chatReplies = false}) {
     chat.start('member-0');
-    chat.connect(supported: true);
+    chat.connect(supported: true, supportsReplies: chatReplies);
     chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
     when(() => jam.chat).thenReturn(chat);
     when(() => jam.addListener(any())).thenAnswer(
@@ -145,7 +145,7 @@ class _Room {
 
   void changed() => _updates.value++;
 
-  void receiveChat(int sequence, String body, {JamJson? sent}) {
+  void receiveChat(int sequence, String body, {JamJson? sent, JamJson? quote}) {
     chat.receive({
       'type': 'chat_message',
       'message': {
@@ -155,6 +155,7 @@ class _Room {
         'body': body,
         'clientId': sent?['clientId'] ?? 'message-$sequence',
         'acceptedAt': 1700000000000 + sequence,
+        'quote': ?quote,
       },
     });
   }
@@ -629,6 +630,74 @@ void main() {
       verifyNever(() => room.jam.leave());
     },
   );
+  testWidgets('Swipe to quote keeps the draft and retries the same reply', (
+    tester,
+  ) async {
+    final room = _Room(chatReplies: true)..receiveChat(1, 'Play this next?');
+    await _openJam(tester, room, size: const Size(360, 690), textScale: 1.6);
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    final message = find.text('Play this next?');
+    final preview = find.text('Replying to Sudip');
+    final composer = find.byType(CupertinoTextField);
+    await tester.enterText(composer, 'Yes, please');
+
+    await tester.drag(message, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    await tester.longPress(message);
+    await tester.pumpAndSettle();
+    expect(preview, findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Cancel quote'));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(find.text('Yes, please'), findsOneWidget);
+
+    await tester.drag(message, const Offset(100, 0));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(preview.hitTestable(), findsOneWidget);
+    expect(message, findsNWidgets(2));
+    await tester.tap(find.bySemanticsLabel('Close chat'));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(preview, findsOneWidget);
+    expect(find.text('Yes, please'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Send'));
+    await tester.pumpAndSettle();
+    final sent = room.chatFrames.last;
+    expect(sent['replyTo'], 1);
+    expect(sent['body'], 'Yes, please');
+    expect(preview, findsNothing);
+    expect(message, findsNWidgets(2));
+
+    room.chat.disconnect();
+    room.chat.connect(supported: true, supportsReplies: true);
+    room.chat.receive({
+      'type': 'chat_replay',
+      'complete': true,
+      'highWater': 1,
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retry send'));
+    await tester.pumpAndSettle();
+    expect(room.chatFrames.last, sent);
+    room.receiveChat(
+      2,
+      'Yes, please',
+      sent: sent,
+      quote: {'sequence': 1, 'senderName': 'Sudip', 'body': 'Play this next?'},
+    );
+    await tester.pumpAndSettle();
+    expect(room.chat.pending, isNull);
+    expect(message, findsNWidgets(2));
+    expect(find.text('Yes, please'), findsOneWidget);
+  });
+
   testWidgets(
     'transport and song menus use the confirmed entry and permissions',
     (tester) async {

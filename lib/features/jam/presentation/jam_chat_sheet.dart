@@ -45,6 +45,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     with WidgetsBindingObserver {
   static const _center = ValueKey('jam-chat-history-center');
   final _scroll = ScrollController(keepScrollOffset: false);
+  final _composerFocus = FocusNode();
   late final _draft = TextEditingController(text: chat.draft);
   late final _updates = Listenable.merge([widget.jam, chat]);
   late int _anchorCount;
@@ -74,6 +75,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     WidgetsBinding.instance.removeObserver(this);
     chat.removeListener(_chatChanged);
     _scroll.dispose();
+    _composerFocus.dispose();
     _draft.dispose();
     super.dispose();
   }
@@ -243,7 +245,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     final groupStart = showTime || previous.senderId != message.senderId;
     final own = chat.isOwn(message);
     final time = showTime ? _localTime(message.acceptedAt) : '';
-    return Padding(
+    final row = Padding(
       padding: EdgeInsets.only(top: groupStart ? 9 : 3, bottom: 2),
       child: Column(
         crossAxisAlignment: own
@@ -279,12 +281,23 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                   )
                 else
                   const SizedBox(width: 34),
-              Flexible(child: _bubble(message.body, own: own)),
+              Flexible(
+                child: _bubble(message.body, own: own, quote: message.quote),
+              ),
               if (!own) const SizedBox(width: 15),
             ],
           ),
         ],
       ),
+    );
+    if (!chat.canQuote) return row;
+    return _SwipeToQuote(
+      key: ValueKey(message.sequence),
+      onQuote: () {
+        chat.quoteMessage(message);
+        _composerFocus.requestFocus();
+      },
+      child: row,
     );
   }
 
@@ -302,23 +315,38 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     return '$hour:$minute $period';
   }
 
-  Widget _bubble(String text, {required bool own}) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: own ? const Color(0xFF832649) : const Color(0xFF40373B),
-      borderRadius: BorderRadius.circular(17),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      child: Text(text),
-    ),
-  );
+  Widget _bubble(String text, {required bool own, JamChatQuote? quote}) =>
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: own ? const Color(0xFF832649) : const Color(0xFF40373B),
+          borderRadius: BorderRadius.circular(17),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (quote != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: _QuotePreview(quote: quote),
+                ),
+              Text(text),
+            ],
+          ),
+        ),
+      );
 
   Widget _pendingMessage(JamChatPending pending) => Padding(
     padding: const EdgeInsets.only(top: 8),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Opacity(opacity: .72, child: _bubble(pending.body, own: true)),
+        Opacity(
+          opacity: .72,
+          child: _bubble(pending.body, own: true, quote: pending.quote),
+        ),
         if (chat.feedback case final message?) _status(message),
         if (!pending.sending)
           Wrap(
@@ -328,6 +356,11 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 CupertinoButton(
                   onPressed: chat.canRetry ? chat.retry : null,
                   child: const Text('Retry send'),
+                ),
+              if (chat.canSendWithoutQuote)
+                CupertinoButton(
+                  onPressed: chat.sendWithoutQuote,
+                  child: const Text('Send without quote'),
                 ),
               CupertinoButton(
                 onPressed: chat.dismiss,
@@ -446,6 +479,18 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
               ),
             ),
           const SizedBox(height: 6),
+          if (chat.quote case final quote?)
+            Row(
+              children: [
+                Expanded(child: _QuotePreview(quote: quote, composing: true)),
+                _JamIconButton(
+                  label: 'Cancel quote',
+                  icon: CupertinoIcons.xmark,
+                  size: 16,
+                  onPressed: chat.cancelQuote,
+                ),
+              ],
+            ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -456,6 +501,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                   ),
                   child: CupertinoTextField(
                     controller: _draft,
+                    focusNode: _composerFocus,
                     enableIMEPersonalizedLearning: false,
                     placeholder: 'Message the room…',
                     textCapitalization: TextCapitalization.sentences,
@@ -527,4 +573,103 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
       ),
     );
   }
+}
+
+class _QuotePreview extends StatelessWidget {
+  const _QuotePreview({required this.quote, this.composing = false});
+
+  final JamChatQuote quote;
+  final bool composing;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: Color(0x29000000),
+      border: Border(left: BorderSide(color: _accent, width: 3)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            composing ? 'Replying to ${quote.senderName}' : quote.senderName,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            quote.body,
+            style: const TextStyle(fontSize: 13, color: _secondary),
+            maxLines: composing ? 1 : 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _SwipeToQuote extends StatefulWidget {
+  const _SwipeToQuote({super.key, required this.onQuote, required this.child});
+
+  final VoidCallback onQuote;
+  final Widget child;
+
+  @override
+  State<_SwipeToQuote> createState() => _SwipeToQuoteState();
+}
+
+class _SwipeToQuoteState extends State<_SwipeToQuote> {
+  static const _threshold = 48.0;
+  double _offset = 0;
+
+  void _reset() => setState(() => _offset = 0);
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    customSemanticsActions: {
+      const CustomSemanticsAction(label: 'Reply'): widget.onQuote,
+    },
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onLongPress: widget.onQuote,
+      onHorizontalDragUpdate: (details) => setState(() {
+        _offset = (_offset + details.delta.dx).clamp(0, 64);
+      }),
+      onHorizontalDragEnd: (_) {
+        final quote = _offset >= _threshold;
+        _reset();
+        if (quote) {
+          unawaited(HapticFeedback.selectionClick());
+          widget.onQuote();
+        }
+      },
+      onHorizontalDragCancel: _reset,
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        alignment: Alignment.centerLeft,
+        children: [
+          if (_offset > 0)
+            Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: Icon(
+                CupertinoIcons.reply,
+                color: _offset >= _threshold ? _accent : _secondary,
+                size: 22,
+              ),
+            ),
+          AnimatedContainer(
+            duration: _offset == 0 && !MediaQuery.disableAnimationsOf(context)
+                ? const Duration(milliseconds: 160)
+                : Duration.zero,
+            transform: Matrix4.translationValues(_offset, 0, 0),
+            child: widget.child,
+          ),
+        ],
+      ),
+    ),
+  );
 }

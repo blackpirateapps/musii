@@ -330,6 +330,7 @@ class JamSnapshot {
           ),
       supportsClearUpNext = data['clearUpNext'] == true,
       supportsChat = data['chat'] == true,
+      supportsChatReplies = data['chatReplies'] == true,
       supportsSleepTimer = data['sleepTimers'] is List,
       sleepTimerFinishesSong = data['sleepTimerFinishesSong'] == true,
       sleepTimers = ((data['sleepTimers'] as List?) ?? const [])
@@ -367,6 +368,7 @@ class JamSnapshot {
   final int collectionQueueLimit;
   final bool supportsClearUpNext;
   final bool supportsChat;
+  final bool supportsChatReplies;
   final bool supportsSleepTimer;
   final bool sleepTimerFinishesSong;
   final List<JamSleepTimer> sleepTimers;

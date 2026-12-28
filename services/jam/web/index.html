@@ -37,15 +37,20 @@
       <button id="chat-sync-retry" type="button" hidden>Retry chat</button>
       <div id="chat-history" role="log" aria-label="Room messages" tabindex="0">
         <div id="chat-messages"></div>
-        <div id="chat-pending" hidden><p id="chat-pending-body" class="chat-bubble"></p></div>
+        <div id="chat-pending" hidden><div class="chat-bubble"><div id="chat-pending-quote" hidden></div><div id="chat-pending-body"></div></div></div>
       </div>
       <button id="chat-new" type="button" hidden>New messages</button>
       <div class="row" id="chat-send-status" hidden>
         <span id="chat-feedback" role="status"></span>
         <button id="chat-retry" type="button" hidden>Retry send</button>
+        <button id="chat-send-without-quote" type="button" hidden>Send without quote</button>
         <button id="chat-dismiss" type="button" hidden>Dismiss</button>
       </div>
       <form id="chat-form">
+        <div id="chat-reply" hidden>
+          <div id="chat-reply-preview" role="status"></div>
+          <button id="chat-cancel-quote" type="button" aria-label="Cancel quote">×</button>
+        </div>
         <textarea id="chat-draft" rows="1" autocomplete="off" aria-label="Message the room" placeholder="Message the room…"></textarea>
         <button id="chat-send" type="submit" aria-label="Send" class="primary">↑</button>
       </form>

@@ -57,6 +57,7 @@ export type Snapshot = {
   collectionQueueLimit?: number;
   clearUpNext?: boolean;
   chat?: boolean;
+  chatReplies?: true;
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
   sleepTimers?: SleepTimerView[];
@@ -92,10 +93,13 @@ export type Ack = {
 export type Pong = {
   type: 'clock_pong'; probeId: string; clockEpoch: string; serverReceivedAtMs: number; serverSentAtMs: number;
 };
+export type ChatQuote = { sequence: number; senderName: string; body: string };
 export type ChatMessage = {
   sequence: number; senderId: string; senderName: string; body: string; clientId: string; acceptedAt: number;
+  quote?: ChatQuote;
 };
 export type ChatErrorCode = 'CHAT_INVALID_ID' | 'CHAT_INVALID_BODY' | 'CHAT_ID_REUSED' | 'CHAT_INVALID_CURSOR'
+  | 'CHAT_INVALID_QUOTE' | 'CHAT_QUOTE_UNAVAILABLE'
   | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_REQUEST_LIMIT' | 'CHAT_NOT_SYNCED'
   | 'CHAT_MEMBERSHIP' | 'CHAT_ROOM_ENDED' | 'CHAT_TEMPORARY';
 export type ChatEvent =

@@ -380,6 +380,51 @@ test('room chat works on a phone-width guest and replays after a real socket dro
   }
 });
 
+test('room chat can quote with a touch swipe and an accessible Reply button', async ({ browser, page }) => {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+  try {
+    const guest = await phone.newPage();
+    const invite = await create(page);
+    await action(page, 'Chat').click();
+    await page.getByRole('textbox', { name: 'Message the room' }).fill('<b>Play this next?</b>');
+    await action(page, 'Send').click();
+    await join(guest, invite, 'Guest');
+    await action(guest, 'Chat, unread messages').click();
+
+    const original = guest.locator('.chat-bubble').getByText('<b>Play this next?</b>');
+    await original.scrollIntoViewIfNeeded();
+    const box = (await original.boundingBox())!;
+    const touch = await phone.newCDPSession(guest);
+    const y = box.y + box.height / 2;
+    const x = box.x + 10;
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (const distance of [30, 60, 90]) {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + distance, y }] });
+    }
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    const preview = guest.locator('#chat-reply');
+    await expect(preview).toContainText('Replying to Host');
+    await expect(preview).toContainText('<b>Play this next?</b>');
+    const draft = guest.getByRole('textbox', { name: 'Message the room' });
+    await expect(draft).toBeFocused();
+    await draft.fill('Yes, please');
+    await action(guest, 'Cancel quote').click();
+    await expect(preview).toBeHidden();
+    await expect(draft).toHaveValue('Yes, please');
+    await action(guest, 'Reply to Host').press('Enter');
+    await expect(preview).toBeVisible();
+    await action(guest, 'Send').click();
+    await expect(preview).toBeHidden();
+    const reply = page.locator('.chat-message').filter({ hasText: 'Yes, please' });
+    await expect(reply.locator('blockquote strong')).toHaveText('Host');
+    await expect(reply.locator('blockquote span')).toHaveText('<b>Play this next?</b>');
+    await expect(reply.locator('b')).toHaveCount(0);
+  } finally {
+    await phone.close();
+  }
+});
+
 test('Song Turn crosses independent room clients and preserves queue credits', async ({ browser, page }, testInfo) => {
   const guestContext = await browser.newContext();
   const thirdContext = await browser.newContext();

@@ -69,6 +69,7 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     ...(supportsLargeQueue ? { collectionQueueLimit: maxLargeQueueEntries } : {}),
     clearUpNext: true,
     chat: true,
+    chatReplies: true,
     ...(supportsSleepTimers ? {
       sleepTimerFinishesSong: true,
       sleepTimers: room.members.flatMap((item) => {

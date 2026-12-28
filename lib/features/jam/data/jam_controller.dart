@@ -534,7 +534,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           _snapshot = room;
           if (hadControls != controlsPlayback) _audio.updateJamControls();
           if (reconnected) {
-            chat.connect(supported: room.supportsChat);
+            chat.connect(
+              supported: room.supportsChat,
+              supportsReplies: room.supportsChatReplies,
+            );
             _resync = true;
             _retryCommands();
           }

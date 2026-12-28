@@ -16,6 +16,21 @@ final _invalidControls = RegExp(
   unicode: true,
 );
 
+class JamChatQuote {
+  const JamChatQuote(this.sequence, this.senderName, this.body);
+
+  JamChatQuote.fromJson(JamJson data)
+    : this(
+        data['sequence'] as int,
+        data['senderName'] as String,
+        data['body'] as String,
+      );
+
+  final int sequence;
+  final String senderName;
+  final String body;
+}
+
 class JamChatMessage {
   JamChatMessage.fromJson(JamJson data)
     : sequence = data['sequence'] as int,
@@ -23,6 +38,9 @@ class JamChatMessage {
       senderName = data['senderName'] as String,
       body = data['body'] as String,
       clientId = data['clientId'] as String,
+      quote = data['quote'] == null
+          ? null
+          : JamChatQuote.fromJson(data['quote'] as JamJson),
       acceptedAt = DateTime.fromMillisecondsSinceEpoch(
         data['acceptedAt'] as int,
       );
@@ -32,13 +50,15 @@ class JamChatMessage {
   final String senderName;
   final String body;
   final String clientId;
+  final JamChatQuote? quote;
   final DateTime acceptedAt;
 }
 
 class JamChatPending {
-  JamChatPending(this.body, this._firstAttempt) : _id = jamId();
+  JamChatPending(this.body, this._firstAttempt, {this.quote}) : _id = jamId();
 
   final String body;
+  final JamChatQuote? quote;
   final String _id;
   int _firstAttempt;
   int? _retryAt;
@@ -62,6 +82,8 @@ class JamChat extends ChangeNotifier {
   JamChatState _state = JamChatState.loading;
   String? _memberId;
   String _draft = '';
+  JamChatQuote? _quote;
+  bool _supportsReplies = false;
   int? _applied;
   int _lastRead = 0;
   int _lastIncoming = 0;
@@ -79,11 +101,14 @@ class JamChat extends ChangeNotifier {
   JamChatMessage messageAt(int index) => _messages[index];
   bool isOwn(JamChatMessage message) => message.senderId == _memberId;
   String get draft => _draft;
+  JamChatQuote? get quote => _quote;
+  bool get canQuote => _supportsReplies && _state == JamChatState.ready;
   JamChatPending? get pending => _pending;
   int get _now => _clock.elapsedMilliseconds;
   bool get canSend =>
       _state == JamChatState.ready &&
       _pending == null &&
+      (_quote == null || _supportsReplies) &&
       _draft.trim().isNotEmpty;
   bool get showRetry {
     final pending = _pending;
@@ -97,13 +122,19 @@ class JamChat extends ChangeNotifier {
   bool get canRetry =>
       showRetry &&
       _state == JamChatState.ready &&
+      (_pending?.quote == null || _supportsReplies) &&
       _now >= (_pending!._retryAt ?? 0);
+  bool get canSendWithoutQuote =>
+      _state == JamChatState.ready &&
+      _pending?._error == 'CHAT_QUOTE_UNAVAILABLE';
   String? get feedback => _pending?._sending == true
       ? 'Sending…'
       : switch (_pending?._error) {
           'CHAT_INVALID_BODY' => 'Use up to 500 characters of plain text.',
           'CHAT_INVALID_ID' => 'This message could not be sent.',
           'CHAT_ID_REUSED' => 'This message ID is already in use.',
+          'CHAT_INVALID_QUOTE' => 'This message could not be quoted.',
+          'CHAT_QUOTE_UNAVAILABLE' => 'The quoted message has expired.',
           'CHAT_RATE_LIMIT' => 'You’re sending messages too quickly.',
           'CHAT_BUFFER_FULL' => 'The room’s recent message buffer is full.',
           'CHAT_REQUEST_LIMIT' => 'Too many requests. Try again shortly.',
@@ -120,7 +151,8 @@ class JamChat extends ChangeNotifier {
     notifyListeners();
   }
 
-  void connect({required bool supported}) {
+  void connect({required bool supported, bool supportsReplies = false}) {
+    _supportsReplies = supportsReplies;
     _state = supported ? JamChatState.loading : JamChatState.unavailable;
     _canResync = false;
     if (supported) {
@@ -155,6 +187,8 @@ class JamChat extends ChangeNotifier {
     _state = JamChatState.loading;
     _messages.clear();
     _draft = '';
+    _quote = null;
+    _supportsReplies = false;
     _applied = null;
     _lastRead = _lastIncoming = 0;
     _pending = null;
@@ -258,6 +292,17 @@ class JamChat extends ChangeNotifier {
     notifyListeners();
   }
 
+  void quoteMessage(JamChatMessage message) {
+    if (!canQuote) return;
+    _quote = JamChatQuote(message.sequence, message.senderName, message.body);
+    notifyListeners();
+  }
+
+  void cancelQuote() {
+    _quote = null;
+    notifyListeners();
+  }
+
   bool submit() {
     if (!canSend) return false;
     final text = _draft.replaceAll(RegExp(r'\r\n?'), '\n');
@@ -270,13 +315,20 @@ class JamChat extends ChangeNotifier {
       return false;
     }
     _draft = '';
-    _pending = JamChatPending(body, _now);
+    _pending = JamChatPending(body, _now, quote: _quote);
+    _quote = null;
     _sendPending(_pending!);
     return true;
   }
 
   void retry() {
     if (canRetry) _sendPending(_pending!);
+  }
+
+  void sendWithoutQuote() {
+    if (!canSendWithoutQuote) return;
+    _pending = JamChatPending(_pending!.body, _now);
+    _sendPending(_pending!);
   }
 
   void _sendPending(JamChatPending pending) {
@@ -288,6 +340,7 @@ class JamChat extends ChangeNotifier {
       'type': 'chat_send',
       'clientId': pending._id,
       'body': pending.body,
+      if (pending.quote case final quote?) 'replyTo': quote.sequence,
     });
     if (pending._sending) {
       _sendTimer = Timer(

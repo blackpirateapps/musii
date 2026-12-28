@@ -486,9 +486,15 @@ export class JamRoom extends DurableObject<Env> {
       if (!clientId) return await invalid('CHAT_INVALID_ID');
       let body: string;
       try { body = chatBody(data.body); } catch { return await invalid('CHAT_INVALID_BODY'); }
-      const result = await this.chat.accept(sender, clientId, body, now, deadline(state));
+      const { replyTo } = data;
+      if (replyTo !== undefined && (typeof replyTo !== 'number' || !Number.isSafeInteger(replyTo) || replyTo < 1)) {
+        return await invalid('CHAT_INVALID_QUOTE');
+      }
+      const result = await this.chat.accept(sender, clientId, body, now, deadline(state), replyTo);
       if ('error' in result) {
-        if (result.error === 'CHAT_ID_REUSED') return await invalid(result.error);
+        if (result.error === 'CHAT_ID_REUSED' || result.error === 'CHAT_QUOTE_UNAVAILABLE') {
+          return await invalid(result.error);
+        }
         reject(result.error, result.retryAt);
         return;
       }

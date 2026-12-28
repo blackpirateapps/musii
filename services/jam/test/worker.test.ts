@@ -683,6 +683,51 @@ test('chat is opt-in, room-scoped, independent of playback, and deduplicated acr
   assert.equal((await post(mf, '/' + guest.roomId + '/socket-ticket', undefined, guest)).status, 401);
 });
 
+test('chat quotes survive replay and deduplication after the original expires', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const base = Date.now() + 1000;
+  await setClock(mf, host, base);
+  let peer = await attach(mf, host);
+  assert.equal((await peer.until(snapshot)).chatReplies, true);
+  await syncChat(peer);
+  const original = '🎵'.repeat(500);
+  say(peer, 'original', original);
+  await chatAck(peer, 'original', 1);
+
+  await setClock(mf, host, base + 5000);
+  const reply = { type: 'chat_send', clientId: 'reply', body: original, replyTo: 1 };
+  peer.send({ ...reply, quote: { senderName: 'Forged name', body: 'Forged text' } });
+  await chatAck(peer, 'reply', 2);
+  const quote = { sequence: 1, senderName: 'Host', body: '🎵'.repeat(120) + '…' };
+  const live = await peer.until((event): event is Extract<ChatEvent, { type: 'chat_message' }> =>
+    event.type === 'chat_message' && event.message.clientId === 'reply');
+  assert.deepEqual(live.message.quote, quote);
+  say(peer, 'reply', original);
+  await chatError(peer, 'reply', 'CHAT_ID_REUSED');
+  peer.send({ ...reply, clientId: 'invalid', replyTo: 0 });
+  await chatError(peer, 'invalid', 'CHAT_INVALID_QUOTE');
+  peer.send({ ...reply, clientId: 'missing', replyTo: 100 });
+  await chatError(peer, 'missing', 'CHAT_QUOTE_UNAVAILABLE');
+
+  const expiry = base + chatRetentionMs;
+  for (let now = base + 20_000; now < expiry; now += 20_000) {
+    await setClock(mf, host, now);
+    await heartbeat(peer, now);
+  }
+  await setClock(mf, host, expiry);
+  peer = await attach(mf, host);
+  assert.equal((await syncChat(peer, 0)).expiredGap, true);
+  assert.deepEqual(replayed(peer), [live.message]);
+  peer.send(reply);
+  await chatAck(peer, 'reply', 2);
+  peer.send({ ...reply, clientId: 'expired' });
+  await chatError(peer, 'expired', 'CHAT_QUOTE_UNAVAILABLE');
+  say(peer, 'new-plain', 'The room can still chat.');
+  await chatAck(peer, 'new-plain', 3);
+});
+
 test('chat applies durable limits, strict replay expiry, bounded cleanup, and resets on teardown', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'musii-chat-'));
   let mf = worker(directory, true);

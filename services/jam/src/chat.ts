@@ -1,14 +1,21 @@
 import {
-  type ChatEvent, type ChatMessage, chatCleanupDelayMs, chatMemberLimit, chatRateWindowMs, chatRetentionMs,
+  type ChatEvent, type ChatMessage, type ChatQuote, chatCleanupDelayMs, chatMemberLimit, chatRateWindowMs, chatRetentionMs,
   chatRoomLimit, encoder, maxMessageBytes,
 } from './protocol';
 import type { Member } from './reducer';
 
 const metadataKey = 'chat';
-type ChatMetadata = { sequence: number; cleanupAt: number | null };
+type ChatMetadata = { sequence: number; cleanupAt: number | null; quotes?: true };
+type ChatRow = Omit<ChatMessage, 'quote'> & { quote?: string | null };
 type SendResult =
   | { message: ChatMessage; duplicate: boolean }
-  | { error: 'CHAT_ID_REUSED' | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL'; retryAt?: number };
+  | { error: 'CHAT_ID_REUSED' | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_QUOTE_UNAVAILABLE'; retryAt?: number };
+
+const messageColumns = 'sequence, senderId, senderName, body, clientId, acceptedAt';
+
+function fromRow({ quote, ...message }: ChatRow): ChatMessage {
+  return quote ? { ...message, quote: JSON.parse(quote) as ChatQuote } : message;
+}
 
 export class RoomChat {
   constructor(private readonly storage: DurableObjectStorage) {}
@@ -35,10 +42,11 @@ export class RoomChat {
   }
 
   replay(now: number, after: number | undefined, deliver: (event: ChatEvent) => void) {
-    const highWater = this.metadata?.sequence ?? 0;
+    const metadata = this.metadata;
+    const highWater = metadata?.sequence ?? 0;
     const cursor = after ?? 0;
-    const rows = cursor < highWater ? this.sql.exec<ChatMessage>(
-      `SELECT sequence, senderId, senderName, body, clientId, acceptedAt
+    const rows = cursor < highWater ? this.sql.exec<ChatRow>(
+      `SELECT ${messageColumns}${metadata?.quotes ? ', quote' : ''}
        FROM chat_messages WHERE sequence > ? AND sequence <= ? AND expiresAt > ? ORDER BY sequence`,
       cursor, highWater, now,
     ) : [];
@@ -48,31 +56,35 @@ export class RoomChat {
     let bytes = encoder.encode(JSON.stringify({ type: 'chat_replay', messages: [] })).length;
     const envelopeBytes = bytes;
     for (const row of rows) {
+      const message = fromRow(row);
       if (after !== undefined && row.sequence !== previous + 1) expiredGap = true;
       previous = row.sequence;
-      const cost = encoder.encode(JSON.stringify(row)).length + 1;
+      const cost = encoder.encode(JSON.stringify(message)).length + 1;
       if (bytes + cost > maxMessageBytes) {
         deliver({ type: 'chat_replay', messages: page });
         page = [];
         bytes = envelopeBytes;
       }
-      page.push(row);
+      page.push(message);
       bytes += cost;
     }
     if (page.length) deliver({ type: 'chat_replay', messages: page });
     deliver({ type: 'chat_replay', complete: true, highWater, expiredGap: expiredGap || (after !== undefined && previous < highWater) });
   }
 
-  async accept(sender: Member, clientId: string, body: string, now: number, roomDeadline: number): Promise<SendResult> {
+  async accept(sender: Member, clientId: string, body: string, now: number, roomDeadline: number,
+               replyTo?: number): Promise<SendResult> {
     const metadata = this.metadata;
     if (metadata) {
-      const duplicate = this.sql.exec<ChatMessage>(
-        `SELECT sequence, senderId, senderName, body, clientId, acceptedAt
+      const row = this.sql.exec<ChatRow>(
+        `SELECT ${messageColumns}${metadata.quotes ? ', quote' : ''}
          FROM chat_messages WHERE senderId = ? AND clientId = ? AND expiresAt > ?`,
         sender.memberId, clientId, now,
       ).toArray()[0];
-      if (duplicate) {
-        return duplicate.body === body ? { message: duplicate, duplicate: true } : { error: 'CHAT_ID_REUSED' };
+      if (row) {
+        const duplicate = fromRow(row);
+        return duplicate.body === body && duplicate.quote?.sequence === replyTo
+          ? { message: duplicate, duplicate: true } : { error: 'CHAT_ID_REUSED' };
       }
       const { total, oldestExpiry, recent, oldestSend } = this.sql.exec<{
         total: number; oldestExpiry: number; recent: number; oldestSend: number;
@@ -86,9 +98,21 @@ export class RoomChat {
       if (total >= chatRoomLimit) return { error: 'CHAT_BUFFER_FULL', retryAt: oldestExpiry };
     }
 
+    let quote: ChatQuote | undefined;
+    if (replyTo !== undefined) {
+      const source = metadata && this.sql.exec<ChatQuote>(
+        'SELECT sequence, senderName, body FROM chat_messages WHERE sequence = ? AND expiresAt > ?',
+        replyTo, now,
+      ).toArray()[0];
+      if (!source) return { error: 'CHAT_QUOTE_UNAVAILABLE' };
+      const points = [...source.body];
+      quote = { ...source, body: points.length > 120 ? points.slice(0, 120).join('') + '…' : source.body };
+    }
+
     const message: ChatMessage = {
       sequence: (metadata?.sequence ?? 0) + 1,
       senderId: sender.memberId, senderName: sender.displayName, body, clientId, acceptedAt: now,
+      ...(quote && { quote }),
     };
     const expiresAt = now + chatRetentionMs;
     const cleanupAt = Math.min(metadata?.cleanupAt ?? Infinity, expiresAt + chatCleanupDelayMs);
@@ -103,11 +127,15 @@ export class RoomChat {
           body TEXT NOT NULL, clientId TEXT NOT NULL, acceptedAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL
         )`);
       }
-      this.sql.exec(
-        'INSERT INTO chat_messages VALUES (?, ?, ?, ?, ?, ?, ?)',
-        message.sequence, message.senderId, message.senderName, message.body, message.clientId, now, expiresAt,
-      );
-      this.storage.kv.put(metadataKey, { sequence: message.sequence, cleanupAt });
+      if (quote && !metadata?.quotes) this.sql.exec('ALTER TABLE chat_messages ADD COLUMN quote TEXT');
+      const values = [message.sequence, message.senderId, message.senderName, message.body, message.clientId, now, expiresAt];
+      if (quote) {
+        this.sql.exec(`INSERT INTO chat_messages (${messageColumns}, expiresAt, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          ...values, JSON.stringify(quote));
+      } else {
+        this.sql.exec(`INSERT INTO chat_messages (${messageColumns}, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?)`, ...values);
+      }
+      this.storage.kv.put(metadataKey, { sequence: message.sequence, cleanupAt, ...((quote || metadata?.quotes) && { quotes: true }) });
     });
     await this.storage.sync();
     return { message, duplicate: false };
