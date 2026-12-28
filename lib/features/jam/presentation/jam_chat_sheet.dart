@@ -492,6 +492,8 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
               ],
             ),
           Row(
+            // Keep the text input mounted when the quote preview is added or removed.
+            key: const ValueKey('jam-chat-composer'),
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(

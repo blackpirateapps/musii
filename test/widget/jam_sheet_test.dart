@@ -705,6 +705,73 @@ void main() {
       verifyNever(() => room.jam.leave());
     },
   );
+  testWidgets(
+    'Room chat keeps the Android keyboard open while quoting and sending',
+    (tester) async {
+      final room = _Room(chatReplies: true)..receiveChat(1, 'Play this next?');
+      await _openJam(tester, room, size: const Size(360, 690), textScale: 1.6);
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+
+      final composer = find.byType(CupertinoTextField);
+      final message = find.text('Play this next?');
+      final preview = find.text('Replying to Sudip');
+      await tester.tap(composer);
+      await tester.pump();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+      addTearDown(tester.view.resetViewInsets);
+      tester.testTextInput.enterText('Yes, please');
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      final inputLog = tester.testTextInput.log;
+      inputLog.clear();
+
+      await tester.drag(message, const Offset(100, 0));
+      await tester.pumpAndSettle();
+      expect(preview, findsOneWidget);
+      expect(tester.testTextInput.isVisible, isTrue);
+
+      await tester.tap(find.bySemanticsLabel('Cancel quote'));
+      await tester.pumpAndSettle();
+      expect(preview, findsNothing);
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.drag(message, const Offset(100, 0));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Send'));
+      await tester.pumpAndSettle();
+      final sent = room.chatFrames.last;
+      expect(sent['replyTo'], 1);
+      expect(sent['body'], 'Yes, please');
+      expect(preview, findsNothing);
+      expect(tester.testTextInput.isVisible, isTrue);
+      room.receiveChat(
+        2,
+        'Yes, please',
+        sent: sent,
+        quote: {
+          'sequence': 1,
+          'senderName': 'Sudip',
+          'body': 'Play this next?',
+        },
+      );
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(
+        inputLog.where(
+          (call) =>
+              call.method == 'TextInput.hide' ||
+              call.method == 'TextInput.clearClient',
+        ),
+        isEmpty,
+      );
+      tester.testTextInput.enterText('Another message');
+      await tester.pump();
+      expect(room.chat.draft, 'Another message');
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
   testWidgets('Swipe to quote keeps the draft and retries the same reply', (
     tester,
   ) async {
