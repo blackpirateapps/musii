@@ -95,16 +95,18 @@ class MusiiAudioHandler extends BaseAudioHandler
   PlayerStateSnapshot get currentSnapshot => _snapshot;
   Stream<PlayerStateSnapshot> get snapshotStream => _stateController.stream;
 
-  bool setSleepTimer({required int minutes}) {
+  bool setSleepTimer({required int minutes, bool finishCurrentSong = true}) {
     if (_jam != null || !sleepTimerMinutes.contains(minutes)) return false;
     _sleepTimer.start(
       SoloSleepTimer.timed(
         minutes: minutes,
         endsAt: DateTime.now().add(Duration(minutes: minutes)),
+        finishCurrentSong: finishCurrentSong,
       ),
       () {
         final item = _currentQueueItem;
-        if (item != null &&
+        if (finishCurrentSong &&
+            item != null &&
             item.track.id == _loadedTrackId &&
             _player.playing) {
           _sleepTimer.finishSong(item.id);

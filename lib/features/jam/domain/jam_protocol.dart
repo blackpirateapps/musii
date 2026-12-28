@@ -295,6 +295,7 @@ class JamSleepTimer {
       entryId = data['entryId'] as String?,
       successorId = data['successorId'] as String?,
       finishingSong = data['finishingSong'] == true,
+      finishCurrentSong = data['finishCurrentSong'] != false,
       endsAtMs = data['endsAtServerMs'] as int?,
       pausedRemainingMs = data['remainingMs'] as int?;
 
@@ -303,6 +304,7 @@ class JamSleepTimer {
   final String? entryId;
   final String? successorId;
   final bool finishingSong;
+  final bool finishCurrentSong;
   final int? endsAtMs;
   final int? pausedRemainingMs;
 
@@ -333,6 +335,8 @@ class JamSnapshot {
       supportsChatReplies = data['chatReplies'] == true,
       supportsSleepTimer = data['sleepTimers'] is List,
       sleepTimerFinishesSong = data['sleepTimerFinishesSong'] == true,
+      sleepTimerFinishSongOptional =
+          data['sleepTimerFinishSongOptional'] == true,
       sleepTimers = ((data['sleepTimers'] as List?) ?? const [])
           .cast<JamJson>()
           .map(JamSleepTimer.fromJson)
@@ -371,6 +375,7 @@ class JamSnapshot {
   final bool supportsChatReplies;
   final bool supportsSleepTimer;
   final bool sleepTimerFinishesSong;
+  final bool sleepTimerFinishSongOptional;
   final List<JamSleepTimer> sleepTimers;
   final bool supportsSongTurn;
   final int songTurnRevision;

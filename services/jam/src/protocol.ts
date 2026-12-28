@@ -29,7 +29,9 @@ export type Credit = { memberId: string; displayName: string };
 export type Entry = Track & { entryId: string; addedBy?: Credit | 'system'; pickedBy?: Credit };
 export type SongTurn = { assignmentId: string; memberId: string };
 export const sleepMinutes = [5, 15, 30, 45, 60];
-export type SleepTimerData = ({ minutes: number } | { entryId: string }) & { successorId?: string };
+export type SleepTimerData = (
+  { minutes: number; finishCurrentSong?: false } | { entryId: string }
+) & { successorId?: string };
 export type SleepTimerView = SleepTimerData & {
   memberId: string; endsAtServerMs?: number; remainingMs?: number; finishingSong?: boolean;
 };
@@ -62,6 +64,7 @@ export type Snapshot = {
   songTurnRevision?: number;
   sleepTimers?: SleepTimerView[];
   sleepTimerFinishesSong?: true;
+  sleepTimerFinishSongOptional?: true;
   active: Anchor | null;
   pending: Anchor | null;
   currentTrack: Entry | null;
@@ -174,11 +177,17 @@ export function command(value: Record<string, unknown>, supportsLargeQueue = fal
     const data = object(value.data);
     const successor = data.successorId === undefined ? {} : { successorId: turnId(data.successorId) };
     if (data.entryId !== undefined && data.minutes === undefined) {
+      if (data.finishCurrentSong !== undefined) throw new RequestError('INVALID_COMMAND');
       return { type: 'command', commandId, action, data: { entryId: queueEntryId(data.entryId), ...successor } };
     }
     const minutes = whole(data.minutes, 'INVALID_COMMAND');
     if (data.entryId !== undefined || !sleepMinutes.includes(minutes)) throw new RequestError('INVALID_COMMAND');
-    return { type: 'command', commandId, action, data: { minutes, ...successor } };
+    if (data.finishCurrentSong !== undefined && typeof data.finishCurrentSong !== 'boolean') {
+      throw new RequestError('INVALID_COMMAND');
+    }
+    return { type: 'command', commandId, action, data: {
+      minutes, ...successor, ...(data.finishCurrentSong === false ? { finishCurrentSong: false } : {}),
+    } };
   }
   if (isTurnAction(action)) {
     const data = object(value.data);

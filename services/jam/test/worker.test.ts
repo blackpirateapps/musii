@@ -170,10 +170,16 @@ test('sleep timers are shared, cancelable, and hand off a room when the host goe
   assert.equal((await send(listener, 'setSleepTimer', 'guest-forged', {
     minutes: 5, successorId: host.memberId,
   })).code, 'HOST_ONLY');
-  assert.ok((await send(listener, 'setSleepTimer', 'guest-timer', { minutes: 5 })).accepted);
+  assert.ok((await send(listener, 'setSleepTimer', 'guest-timer', {
+    minutes: 5, finishCurrentSong: false,
+  })).accepted);
   const withTimer = await leader.until((msg): msg is Snapshot =>
     snapshot(msg) && msg.sleepTimers?.[0]?.memberId === guest.memberId);
-  assert.equal(withTimer.sleepTimers?.[0].endsAtServerMs, now + 301_000);
+  const timer = withTimer.sleepTimers?.[0];
+  assert.ok(timer && 'minutes' in timer);
+  assert.equal(timer.endsAtServerMs, now + 301_000);
+  assert.equal(timer.finishCurrentSong, false);
+  assert.equal(withTimer.sleepTimerFinishSongOptional, true);
   const canceled = await send(listener, 'cancelSleepTimer', 'guest-cancel');
   assert.ok(canceled.accepted);
   await leader.until((msg): msg is Snapshot =>

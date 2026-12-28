@@ -584,7 +584,7 @@ void main() {
     },
   );
 
-  test('a timed solo sleep timer pauses after the current song', () async {
+  Future<void> checkSoloSleepTimer({required bool finishCurrentSong}) async {
     final database = AppDatabase(NativeDatabase.memory());
     addTearDown(database.close);
     const client = YouTubeMusicClient(channel);
@@ -654,9 +654,27 @@ void main() {
       sleepTimer: sleepTimer,
     );
     await handler.loadAndPlayTrack(current, queue: [current, current]);
-    expect(handler.setSleepTimer(minutes: 5), isTrue);
+    expect(
+      handler.setSleepTimer(minutes: 5, finishCurrentSong: finishCurrentSong),
+      isTrue,
+    );
     clearInteractions(player);
     when(() => player.playing).thenReturn(true);
+    if (!finishCurrentSong) {
+      when(() => player.pause()).thenAnswer((_) async {
+        when(() => player.playing).thenReturn(false);
+      });
+      when(() => recents.recordPlayback(current.id, 0, false))
+          .thenAnswer((_) async => completed.complete());
+      sleepTimer.expire();
+      await completed.future.timeout(const Duration(seconds: 2));
+      expect(sleepTimer.value, isNull);
+      expect(handler.currentSnapshot.isPlaying, isFalse);
+      expect(handler.currentSnapshot.queueIndex, 0);
+      verify(() => player.pause()).called(1);
+      verifyNever(() => player.play());
+      return;
+    }
     sleepTimer.expire();
     expect(sleepTimer.value?.isFinishingSong, isTrue);
     verifyNever(() => player.pause());
@@ -674,7 +692,17 @@ void main() {
     expect(handler.currentSnapshot.queueIndex, 0);
     verify(() => player.pause()).called(1);
     verifyNever(() => player.play());
-  });
+  }
+
+  test(
+    'a timed solo sleep timer pauses after the current song by default',
+    () => checkSoloSleepTimer(finishCurrentSong: true),
+  );
+
+  test(
+    'a timed solo sleep timer can pause during the current song',
+    () => checkSoloSleepTimer(finishCurrentSong: false),
+  );
 
   test('Jam fences stale resolves, uses direct player actions, and restores the solo queue paused', () async {
     final database = AppDatabase(NativeDatabase.memory());

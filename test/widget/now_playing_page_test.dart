@@ -35,17 +35,29 @@ void main() {
     fileSize: 21500000,
   );
 
-  testWidgets('Now Playing can set and cancel a timed sleep timer', (
+  testWidgets('Now Playing animates, updates, and cancels the sleep timer', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final timer = SoloSleepTimerController();
     addTearDown(timer.dispose);
     final audio = _MockAudioHandler();
-    when(() => audio.setSleepTimer(minutes: 15)).thenAnswer((_) {
+    when(
+      () => audio.setSleepTimer(
+        minutes: any(named: 'minutes'),
+        finishCurrentSong: any(named: 'finishCurrentSong'),
+      ),
+    ).thenAnswer((invocation) {
+      final minutes = invocation.namedArguments[#minutes] as int;
       timer.start(
         SoloSleepTimer.timed(
-          minutes: 15,
-          endsAt: DateTime.now().add(const Duration(minutes: 15)),
+          minutes: minutes,
+          endsAt: DateTime.now().add(Duration(minutes: minutes)),
+          finishCurrentSong:
+              invocation.namedArguments[#finishCurrentSong] as bool,
         ),
         () {},
       );
@@ -78,23 +90,66 @@ void main() {
     final moon = find.byKey(const Key('sleep-timer-button'));
     await tester.ensureVisible(moon);
     await tester.tap(moon);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final title = find.text('Sleep Timer');
+    final partialY = tester.getTopLeft(title).dy;
     await tester.pumpAndSettle();
-    expect(find.text('Sleep Timer'), findsOneWidget);
-    expect(find.text('End of This Song'), findsNothing);
+    final settledY = tester.getTopLeft(title).dy;
+    expect(partialY, greaterThan(settledY));
+    expect(settledY, greaterThan(390));
+    final finishSwitch = find.byType(CupertinoSwitch);
+    expect(tester.widget<CupertinoSwitch>(finishSwitch).value, isTrue);
+    expect(find.text('Time remaining'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('5 min')).dy,
+      tester.getTopLeft(find.text('60 min')).dy,
+    );
     await tester.tap(find.text('15 min'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start Timer'));
     await tester.pumpAndSettle();
     verify(() => audio.setSleepTimer(minutes: 15)).called(1);
     expect(timer.value?.minutes, 15);
+
+    await tester.ensureVisible(moon);
+    await tester.tap(moon);
+    await tester.pumpAndSettle();
+    expect(find.text('Time remaining'), findsOneWidget);
+    expect(find.text('15:00'), findsOneWidget);
+
     timer.finishSong('current');
     await tester.pumpAndSettle();
     expect(
       find.text('Finishing song · 3:00', findRichText: true),
       findsOneWidget,
     );
+    expect(find.text('Finishing song'), findsOneWidget);
+    expect(find.text('3:00'), findsOneWidget);
+    await tester.tap(find.text('45 min'));
+    await tester.tap(finishSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Update Timer'));
+    await tester.pumpAndSettle();
+    verify(() => audio.setSleepTimer(minutes: 45, finishCurrentSong: false))
+        .called(1);
+    expect(timer.value?.finishCurrentSong, isFalse);
 
     await tester.ensureVisible(moon);
+    await tester.tap(moon);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CupertinoSwitch>(finishSwitch).value, isFalse);
+    await tester.fling(title, const Offset(0, 240), 2400);
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+
+    await tester.tap(moon);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Close sleep timer'));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(timer.value?.minutes, 45);
+
     await tester.tap(moon);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel Sleep Timer'));

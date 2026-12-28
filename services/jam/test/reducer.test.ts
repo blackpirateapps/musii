@@ -94,6 +94,26 @@ test('a timed Jam ending finishes the active song without starting the queued so
   assert.deepEqual(room.queue, [second]);
 });
 
+test('a guest sleep timer can leave during a song while the room keeps playing', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  const long = { ...first, durationMs: 310_000 };
+  host.deadline = time + long.durationMs;
+  room.currentTrack = long;
+  room.active = anchor(long, 0, time, true);
+  room.queue = [second];
+  assert.ok(commandOutcome(room, guest, command(room, 'setSleepTimer', 'immediate', {
+    minutes: 5, finishCurrentSong: false,
+  }), time).accepted);
+  const departures = new Set<string>();
+  assert.equal(advance(room, time + 300_000, departures), room);
+  assert.deepEqual([...departures], [guest.memberId]);
+  assert.deepEqual(snapshot(room, undefined, false, true).sleepTimers, []);
+  assert.equal(room.active?.entryId, long.entryId);
+  assert.equal(room.active?.playing, true);
+  assert.deepEqual(room.queue, [second]);
+});
+
 function turnRoom() {
   const room = roomAt();
   const [host, guest] = room.members;

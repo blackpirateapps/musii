@@ -72,6 +72,7 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     chatReplies: true,
     ...(supportsSleepTimers ? {
       sleepTimerFinishesSong: true,
+      sleepTimerFinishSongOptional: true,
       sleepTimers: room.members.flatMap((item) => {
         const timer = item.sleepTimer;
         return timer ? [sleepTimerView(room, item.memberId, timer)] : [];
@@ -177,7 +178,10 @@ function sleepDeadline(room: Room, timer?: SleepTimer): number {
 
 function sleepTimerView(room: Room, memberId: string, timer: SleepTimer): SleepTimerView {
   const expires = sleepDeadline(room, timer);
-  const selection = 'entryId' in timer ? { entryId: timer.entryId } : { minutes: timer.minutes };
+  const selection = 'entryId' in timer ? { entryId: timer.entryId } : {
+    minutes: timer.minutes,
+    ...(timer.finishCurrentSong === false ? { finishCurrentSong: false as const } : {}),
+  };
   return {
     ...selection, memberId, successorId: timer.successorId,
     ...(timer.finishingEntryId ? { finishingSong: true } : {}),
@@ -275,7 +279,7 @@ export function advance(room: Room, now: number, sleepDepartures = new Set<strin
         const timer = item.sleepTimer;
         if (sleepDeadline(room, timer) !== sleepAt || !timer) return false;
         const active = room.active;
-        if ('minutes' in timer && !timer.finishingEntryId && active?.playing &&
+        if ('minutes' in timer && timer.finishCurrentSong !== false && !timer.finishingEntryId && active?.playing &&
             active.effectiveAtServerMs <= sleepAt && sleepAt < trackEnd(active)) {
           timer.finishingEntryId = active.entryId;
           room.revision++;

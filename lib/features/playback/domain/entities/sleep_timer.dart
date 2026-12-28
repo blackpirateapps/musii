@@ -5,18 +5,23 @@ import 'package:flutter/foundation.dart';
 const sleepTimerMinutes = [5, 15, 30, 45, 60];
 
 class SoloSleepTimer {
-  const SoloSleepTimer.timed({required this.minutes, required this.endsAt})
-    : queueItemId = null;
+  const SoloSleepTimer.timed({
+    required this.minutes,
+    required this.endsAt,
+    this.finishCurrentSong = true,
+  }) : queueItemId = null;
 
   const SoloSleepTimer.finishingSong({
     required this.minutes,
     required String itemId,
   }) : queueItemId = itemId,
-       endsAt = null;
+       endsAt = null,
+       finishCurrentSong = true;
 
   final int minutes;
   final DateTime? endsAt;
   final String? queueItemId;
+  final bool finishCurrentSong;
 
   bool get isFinishingSong => queueItemId != null;
 }

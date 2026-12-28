@@ -17,6 +17,7 @@ import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
+import 'package:musii/features/playback/presentation/widgets/sleep_timer_sheet.dart';
 
 class _Jam extends Mock implements JamController {}
 
@@ -71,6 +72,8 @@ class _Room {
         'guestControls': guestControls,
         if (supportsSongTurn) 'songTurn': songTurn,
         'sleepTimers': sleepTimers,
+        'sleepTimerFinishesSong': true,
+        'sleepTimerFinishSongOptional': sleepTimerFinishSongOptional,
         'active': current == null
             ? null
             : {
@@ -137,6 +140,7 @@ class _Room {
   bool canGoPrevious = false;
   bool supportsSongTurn = false;
   bool supportsClearUpNext = false;
+  bool sleepTimerFinishSongOptional = false;
   JamJson? songTurn;
   final presentedTurns = <String>{};
   JamJson? current;
@@ -286,6 +290,77 @@ void main() {
     room.changed();
     await tester.pumpAndSettle();
     expect(countdown, findsNothing);
+  });
+
+  testWidgets('the Jam sleep timer scrolls and sends the updated handoff', (
+    tester,
+  ) async {
+    final room = _Room()
+      ..fill()
+      ..sleepTimers.add({
+        'memberId': 'member-0',
+        'minutes': 15,
+        'endsAtServerMs': 910_000,
+        'successorId': 'member-1',
+      });
+    when(() => room.jam.mySleepTimer)
+        .thenAnswer((_) => room.jam.snapshot!.sleepTimers.single);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 560);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(room._updates.dispose);
+    addTearDown(room.chat.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: CupertinoApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.6)),
+            child: child!,
+          ),
+          home: Builder(
+            builder: (context) => Center(
+              child: CupertinoButton(
+                onPressed: () => showSleepTimerSheet(context, jam: room.jam),
+                child: const Text('Open timer'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open timer'));
+    await tester.pumpAndSettle();
+    final finishSwitch = find.byType(CupertinoSwitch);
+    expect(tester.widget<CupertinoSwitch>(finishSwitch).onChanged, isNull);
+    expect(find.text('15:00').hitTestable(), findsOneWidget);
+    when(() => room.jam.sleepTimerNow).thenReturn(11_000);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('14:59').hitTestable(), findsOneWidget);
+
+    room.sleepTimerFinishSongOptional = true;
+    room.changed();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(finishSwitch);
+    await tester.tap(finishSwitch);
+    final save = find.text('Schedule Handoff');
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    verify(
+      () => room.jam.roomCommand(
+        JamAction.setSleepTimer,
+        data: {
+          'minutes': 15,
+          'finishCurrentSong': false,
+          'successorId': 'member-1',
+        },
+      ),
+    ).called(1);
+    expect(find.text('Sleep Timer'), findsNothing);
   });
 
   testWidgets('Play starts the queue from an empty local player', (
