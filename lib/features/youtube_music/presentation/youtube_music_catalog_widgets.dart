@@ -19,6 +19,7 @@ import '../../library/presentation/widgets/home_artwork_card.dart';
 import '../../library/presentation/widgets/home_sections.dart';
 import '../../library/presentation/widgets/song_row.dart';
 import '../../library/presentation/widgets/track_overflow_sheet.dart';
+import '../../playback/presentation/widgets/collection_queue_button.dart';
 import '../data/youtube_music_repository.dart';
 import '../data/youtube_music_client.dart';
 import '../domain/youtube_music_account.dart';
@@ -37,6 +38,7 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
     this.compact = false,
     this.ranks = const {},
     this.loadMoreForJam,
+    this.queueAction,
   }) : horizontal = false;
 
   const YouTubeMusicTrackSliver.shelf({super.key, required this.tracks})
@@ -45,6 +47,7 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
       compact = false,
       ranks = const {},
       loadMoreForJam = null,
+      queueAction = null,
       horizontal = true;
 
   final List<Track> tracks;
@@ -54,6 +57,7 @@ class YouTubeMusicTrackSliver extends ConsumerStatefulWidget {
   final bool compact;
   final Map<String, int> ranks;
   final Future<List<Track>> Function(int remaining)? loadMoreForJam;
+  final Widget? queueAction;
 
   @override
   ConsumerState<YouTubeMusicTrackSliver> createState() =>
@@ -161,6 +165,8 @@ class _YouTubeMusicTrackSliverState
               ),
             ),
           ),
+        if (widget.queueAction case final action?)
+          SliverToBoxAdapter(child: Center(child: action)),
         SliverList.builder(
           itemCount: widget.visibleIndices?.length ?? widget.tracks.length,
           itemBuilder: (context, rowIndex) {
@@ -398,7 +404,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     return null;
   }
 
-  Future<List<Track>> _loadTracksForDownload() async {
+  Future<List<Track>> _loadAllTracks() async {
     final repository = ref.read(youtubeMusicRepositoryProvider);
     final account = widget.account;
     final collection = widget.collection;
@@ -489,12 +495,13 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
     return AlbumDetailView(
       album: album,
       tracks: _albumTracks,
+      loadTracksForQueue: _nextPage == null ? null : _loadAllTracks,
       downloadAction: _albumTracks.isEmpty && _nextPage == null
           ? null
           : CollectionDownloadButton(
               collection: DownloadCollection.album(album),
               visibleTracks: _albumTracks,
-              loadTracks: _loadTracksForDownload,
+              loadTracks: _loadAllTracks,
               compact: true,
             ),
       onArtist: artist == null || artistId == null
@@ -720,7 +727,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
                   artworkUrl: collection.artworkUrl,
                 ),
                 visibleTracks: tracks,
-                loadTracks: _loadTracksForDownload,
+                loadTracks: _loadAllTracks,
                 compact: true,
               ),
       ),
@@ -758,6 +765,12 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
               tracks: tracks,
               showPlayButton: true,
               loadMoreForJam: _playlistContinuationForJam(),
+              queueAction: tracks.isEmpty && _nextPage == null
+                  ? null
+                  : CollectionQueueButton(
+                      tracks: tracks,
+                      loadTracks: _nextPage == null ? null : _loadAllTracks,
+                    ),
             ),
             SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
             const SliverToBoxAdapter(child: SizedBox(height: 120)),

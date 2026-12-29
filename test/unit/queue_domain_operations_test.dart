@@ -230,6 +230,25 @@ void main() {
     });
 
     test(
+      'Adding collections queues them in order without starting audio',
+      () async {
+        await handler.addTracksToQueue([trackA, trackB]);
+        final currentItem = handler.currentSnapshot.currentQueueItem;
+        await handler.addTracksToQueue([trackC, trackB]);
+
+        final snapshot = handler.currentSnapshot;
+        expect(snapshot.queue, [trackA, trackB, trackC, trackB]);
+        expect(snapshot.currentQueueItem, currentItem);
+        expect(
+          snapshot.queueItems.map((item) => item.id).toSet(),
+          hasLength(4),
+        );
+        expect(snapshot.isPlaying, isFalse);
+        verifyNever(() => mockCache.getOrDownloadTrack(any()));
+      },
+    );
+
+    test(
       'Reorder queue moves item and preserves current playing track',
       () async {
         await handler.loadAndPlayTrack(

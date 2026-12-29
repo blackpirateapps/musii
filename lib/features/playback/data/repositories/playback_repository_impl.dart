@@ -1410,6 +1410,41 @@ class MusiiAudioHandler extends BaseAudioHandler
     unawaited(_persistQueue());
   }
 
+  Future<void> addTracksToQueue(List<Track> tracks) async {
+    if (tracks.isEmpty) return;
+    if (_jam case final jam?) {
+      await jam.enqueueCollection(tracks);
+      return;
+    }
+    final wasEmpty = _currentQueue.isEmpty;
+    final items = tracks
+        .map((track) => QueueItem.fromTrack(_resolveTrackArtwork(track)))
+        .toList();
+    _currentQueue = List.of(_currentQueue);
+    _currentQueue.addAll(items);
+    _unshuffledQueue.addAll(items);
+    if (wasEmpty) {
+      final current = items.first.track;
+      _currentIndex = _playNextCount = 0;
+      mediaItem.add(_toMediaItem(current));
+      _emitSnapshot(
+        PlayerStateSnapshot(
+          currentTrack: current,
+          duration: Duration(milliseconds: current.durationMs),
+          shuffleMode: _shuffleMode,
+          repeatMode: _repeatMode,
+          queueItems: _currentQueue,
+        ),
+      );
+      _broadcastPlaybackState(isRestore: true);
+    } else {
+      _emitSnapshot(_snapshot.copyWith(queueItems: _currentQueue));
+    }
+    _syncMediaQueue();
+    await _persistQueue();
+    if (wasEmpty) await _persistState();
+  }
+
   void reorderQueue(int oldIndex, int newIndex) {
     if (_jam != null) return;
     if (oldIndex < 0 ||
@@ -1889,6 +1924,10 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
 
   @override
   Future<void> playLast(Track track) async => _audioHandler.playLast(track);
+
+  @override
+  Future<void> addTracksToQueue(List<Track> tracks) =>
+      _audioHandler.addTracksToQueue(tracks);
 
   @override
   Future<void> reorderQueue(int oldIndex, int newIndex) async =>

@@ -13,6 +13,7 @@ import '../../../listenbrainz/data/listenbrainz_api.dart';
 import '../../../listenbrainz/presentation/listenbrainz_links.dart';
 import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../../playback/presentation/widgets/mini_player.dart';
+import '../../../playback/presentation/widgets/collection_queue_button.dart';
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
 import 'album_listenbrainz_card.dart';
@@ -30,6 +31,7 @@ class AlbumDetailView extends ConsumerStatefulWidget {
     this.footer,
     this.downloadAction,
     this.libraryAction,
+    this.loadTracksForQueue,
     this.canFavorite = true,
   });
 
@@ -40,6 +42,7 @@ class AlbumDetailView extends ConsumerStatefulWidget {
   final Widget? footer;
   final Widget? downloadAction;
   final Widget? libraryAction;
+  final Future<List<Track>> Function()? loadTracksForQueue;
   final bool canFavorite;
 
   @override
@@ -252,6 +255,13 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                                 ? () =>
                                       _play(0, shuffle: true, collection: true)
                                 : null,
+                            queueAction:
+                                hasTracks || widget.loadTracksForQueue != null
+                                ? CollectionQueueButton(
+                                    tracks: widget.tracks,
+                                    loadTracks: widget.loadTracksForQueue,
+                                  )
+                                : null,
                           ),
                         ),
                         SliverPadding(
@@ -362,6 +372,7 @@ class _AlbumHeader extends StatelessWidget {
     required this.onArtist,
     required this.onPlay,
     required this.onShuffle,
+    this.queueAction,
   });
 
   final AlbumFavorite album;
@@ -371,6 +382,7 @@ class _AlbumHeader extends StatelessWidget {
   final VoidCallback? onArtist;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
+  final Widget? queueAction;
 
   @override
   Widget build(BuildContext context) {
@@ -469,6 +481,7 @@ class _AlbumHeader extends StatelessWidget {
               ),
             ],
           ),
+          ?queueAction,
           const SizedBox(height: 15),
           AlbumListenBrainzCard(
             album: listenBrainz,

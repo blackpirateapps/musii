@@ -725,12 +725,25 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   Future<void> playCollection(
     List<Track> tracks, {
     Future<List<Track>> Function(int remaining)? loadMore,
+  }) => _submitCollection(
+    tracks,
+    action: controlsPlayback
+        ? JamAction.playCollection
+        : JamAction.enqueueCollection,
+    loadMore: loadMore,
+  );
+
+  @override
+  Future<void> enqueueCollection(List<Track> tracks) =>
+      _submitCollection(tracks, action: JamAction.enqueueCollection);
+
+  Future<void> _submitCollection(
+    List<Track> tracks, {
+    required JamAction action,
+    Future<List<Track>> Function(int remaining)? loadMore,
   }) async {
     if (tracks.isEmpty) return;
-    final play = controlsPlayback;
-    final action = play
-        ? JamAction.playCollection
-        : JamAction.enqueueCollection;
+    final play = action == JamAction.playCollection;
     if (play) _supersedeTrackSelection();
     final selection = _trackSelection;
     final request = _beginPlaybackRequest(action)!;

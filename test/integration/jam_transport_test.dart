@@ -238,6 +238,22 @@ void main() {
       );
       expect(jam.catalogFeedback?.text, 'Added 100 songs to Jam.');
       expect(jam.skippedCollectionSongs, isNull);
+
+      commands.clear();
+      final queued = songs.take(30).toList();
+      await jam.enqueueCollection(queued).timeout(const Duration(seconds: 5));
+      expect(commands.first['action'], 'enqueueCollection');
+      expect(commands.first.containsKey('expectedPlaybackRevision'), isFalse);
+      expect(commands.skip(1).map((item) => item['action']).toSet(), {
+        'appendCollection',
+      });
+      expect(
+        commands.expand(
+          (item) =>
+              (item['data']['tracks'] as List).map((track) => track['videoId']),
+        ),
+        queued.map((song) => song.youtubeVideoId),
+      );
     },
   );
 

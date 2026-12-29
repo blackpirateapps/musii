@@ -466,12 +466,18 @@ void main() {
       await tester.pumpAndSettle();
       verify(() => favorites.setFavorite(storedAlbum, false)).called(1);
 
+      await tester.scrollUntilVisible(
+        find.text('Second song'),
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.tap(find.text('Second song'));
       await tester.pumpAndSettle();
       verifyInOrder([
         () => catalog.saveTracks(tracks),
         () => playback.playCollection(tracks, startIndex: 1, shuffle: false),
       ]);
+      await tester.ensureVisible(find.text('Shuffle'));
       await tester.tap(find.text('Shuffle'));
       await tester.pumpAndSettle();
       verify(
@@ -536,6 +542,10 @@ void main() {
             nextPage: null,
           ),
         );
+    when(() => catalog.saveTracks([_first, _second], preserveExisting: true))
+        .thenAnswer((_) async {});
+    when(() => playback.addTracksToQueue([_first, _second]))
+        .thenAnswer((_) async {});
     await tester.pumpWidget(home());
     await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube Music').first);
@@ -543,6 +553,14 @@ void main() {
     expect(_seeAll('Featured Playlists'), findsNothing);
     await tester.tap(find.text(_playlist.title));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add to Queue'));
+    await tester.tap(find.text('Add to Queue'));
+    await tester.pumpAndSettle();
+    verifyInOrder([
+      () => catalog.saveTracks([_first, _second], preserveExisting: true),
+      () => playback.addTracksToQueue([_first, _second]),
+    ]);
+    expect(find.text('Added to Queue'), findsOneWidget);
     await tester.ensureVisible(find.text('Load More'));
     await tester.tap(find.text('Load More'));
     await tester.pumpAndSettle();

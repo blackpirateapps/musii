@@ -9,6 +9,7 @@ import '../../../library/presentation/widgets/empty_state.dart';
 import '../../../library/presentation/widgets/playlist_card.dart';
 import '../../../library/presentation/widgets/song_row.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
+import '../../../playback/presentation/widgets/collection_queue_button.dart';
 import '../../domain/entities/playlist_entities.dart';
 
 class PlaylistDetailPage extends ConsumerWidget {
@@ -212,6 +213,8 @@ class PlaylistDetailPage extends ConsumerWidget {
                               ),
                             ],
                           ),
+                        if (tracks.isNotEmpty)
+                          CollectionQueueButton(tracks: tracks),
                         if (playlist.id.isNotEmpty && allEntries.isNotEmpty)
                           CollectionDownloadButton(
                             collection: DownloadCollection(

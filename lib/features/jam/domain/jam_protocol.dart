@@ -138,6 +138,7 @@ abstract interface class JamPlaybackDelegate {
   bool get locallySuspended;
   void intent(JamAction action, {Duration? position, Track? track});
   Future<void> playCollection(List<Track> tracks);
+  Future<void> enqueueCollection(List<Track> tracks);
   void suspendLocally();
   void playbackReady({bool reloaded = false});
   void playbackBuffering();
