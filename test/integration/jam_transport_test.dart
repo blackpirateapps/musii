@@ -345,6 +345,7 @@ void main() {
               'sleepTimer': true,
               'largeQueue': true,
               'songReactions': true,
+              'musiiProfiles': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),

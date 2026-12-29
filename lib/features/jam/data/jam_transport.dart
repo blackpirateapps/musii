@@ -22,6 +22,7 @@ class JamTransport {
     String path, {
     JamMembership? credential,
     JamJson? data,
+    String? accountToken,
   }) async {
     final uri = _url(path);
     final request = await _client
@@ -33,6 +34,9 @@ class JamTransport {
         HttpHeaders.authorizationHeader,
         'Bearer ${credential.credential}',
       );
+    }
+    if (accountToken != null) {
+      request.headers.set('X-Musii-Account', accountToken);
     }
     if (data != null) {
       request.headers.contentType = ContentType.json;
@@ -62,6 +66,7 @@ class JamTransport {
         'sleepTimer': true,
         'largeQueue': true,
         'songReactions': true,
+        'musiiProfiles': true,
       },
     );
     final uri = _url('/${membership.roomId}/ws')

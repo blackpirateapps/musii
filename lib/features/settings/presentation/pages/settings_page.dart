@@ -18,6 +18,9 @@ import '../../../library/domain/entities/sync_progress.dart';
 import '../../../library/presentation/widgets/sync_progress_sheet.dart';
 import '../../../listenbrainz/presentation/listenbrainz_providers.dart';
 import '../../../listenbrainz/presentation/listenbrainz_settings_page.dart';
+import '../../../musii_profile/presentation/musii_avatar.dart';
+import '../../../musii_profile/presentation/musii_profile_page.dart';
+import '../../../musii_profile/presentation/musii_profile_providers.dart';
 import '../../../youtube_music/presentation/youtube_music_account_tile.dart';
 import '../../domain/entities/app_theme_mode.dart';
 import 'manage_downloads_page.dart';
@@ -223,6 +226,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _SettingsSection(
           title: 'Accounts',
           children: [
+            const _MusiiProfileSettingsRow(),
             CupertinoListTile.notched(
               leading: const _SettingsIcon(
                 CupertinoIcons.cloud_fill,
@@ -499,6 +503,56 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
       ],
     );
+  }
+}
+
+class _MusiiProfileSettingsRow extends ConsumerWidget {
+  const _MusiiProfileSettingsRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final account = ref.watch(musiiAccountProvider);
+    Widget tile() {
+      final profile = account?.profile;
+      return CupertinoListTile.notched(
+        leadingSize: 36,
+        leading: MusiiAvatar(
+          displayName: profile?.displayName ?? '',
+          profile: profile,
+          image: profile?.hasAvatar == true
+              ? account?.repository.avatarUri(profile!)
+              : null,
+          headers: account?.avatarHeaders ?? const {},
+          size: 36,
+        ),
+        title: const Text('Musii Profile'),
+        subtitle: Text(
+          profile?.displayName ??
+              (account?.restoring == true ? 'Loading profile' : 'Sign In'),
+        ),
+        trailing: const CupertinoListTileChevron(),
+        onTap: () {
+          final jam = ref.read(jamControllerProvider);
+          Navigator.of(context, rootNavigator: true).push(
+            CupertinoPageRoute<void>(
+              builder: (_) => MusiiProfilePage(
+                account: account,
+                leaveJam: () async => await jam?.leave() ?? true,
+                jamNotice: () => jam?.joined != true
+                    ? null
+                    : jam!.host
+                    ? 'You are hosting a Jam. Continuing ends it for everyone.'
+                    : 'Continuing leaves your active Jam.',
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    return account == null
+        ? tile()
+        : ListenableBuilder(listenable: account, builder: (_, _) => tile());
   }
 }
 

@@ -1,6 +1,6 @@
 import { type RoomReactions, reactionView } from './reactions';
 import {
-  type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
+  type RoomProfile, type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
   type CollectionData, type SleepTimerData, type SleepTimerView, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
   coalescesTrackChange, encoder, maxMessageBytes, maxQueueEntries, maxLargeQueueEntries, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
@@ -12,8 +12,11 @@ type SleepTimer = SleepTimerData & { endsAtServerMs?: number; finishingEntryId?:
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
   socketId: string | null; deadline: number;
-  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean }[];
+  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean; musiiProfiles?: boolean }[];
   songTurn?: boolean;
+  profileClaim?: string;
+  accountId?: string;
+  profile?: RoomProfile;
   ticketUse: number[];
   commandUse: number[];
   invite?: Invite;
@@ -31,6 +34,7 @@ export type Room = {
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
   members: Member[];
+  profileVersion?: number;
   active: Anchor | null; pending: Anchor | null; natural: boolean;
   currentTrack: Entry | null; queue: Entry[];
   reactionRoundId?: string;
@@ -157,6 +161,9 @@ export function anchor(entry: Entry, positionMs: number, effectiveAtServerMs: nu
 export function removeMembers(room: Room, members: Member[]) {
   if (!members.length) return;
   const ids = new Set(members.map(({ memberId }) => memberId));
+  if (members.some((member) => member.profile)) {
+    room.profileVersion = (room.profileVersion ?? 0) + 1;
+  }
   room.members = room.members.filter((item) => !ids.has(item.memberId));
   if (room.songTurn && ids.has(room.songTurn.memberId)) setSongTurn(room, null);
   room.outcomes = room.outcomes.filter((item) => !ids.has(item.memberId));

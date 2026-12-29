@@ -12,20 +12,6 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
-export function memberAvatar(member: MemberView, holding = false): HTMLElement {
-  const avatar = document.createElement('span');
-  avatar.className = 'member-avatar';
-  avatar.setAttribute('aria-hidden', 'true');
-  avatar.textContent = Array.from(member.displayName)[0]?.toLocaleUpperCase() ?? '?';
-  if (holding) {
-    const badge = document.createElement('span');
-    badge.className = 'turn-badge';
-    badge.textContent = '🎧';
-    avatar.append(badge);
-  }
-  return avatar;
-}
-
 export class WebSongTurn {
   private readonly dialog = element<HTMLDialogElement>('turn-dialog');
   private readonly actions = element('turn-actions');
@@ -47,6 +33,8 @@ export class WebSongTurn {
     private readonly enable: () => Promise<void>,
     private readonly describe: (code: string) => string,
     private readonly report: (message: string) => void,
+    private readonly avatar: (member: MemberView) => HTMLElement,
+    private readonly memberName: (member: MemberView) => string,
   ) {
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(historyKey) ?? '[]');
@@ -239,13 +227,13 @@ export class WebSongTurn {
     const members = this.room?.members.filter((member) =>
       member.connected && member.songTurn && member.memberId !== this.memberId) ?? [];
     const targets = [...members.filter((member) => member.role === 'host'), ...members.filter((member) => member.role === 'guest')];
-    const key = JSON.stringify([targets, this.online, this.pending]);
+    const key = JSON.stringify([targets, targets.map(this.memberName), this.online, this.pending]);
     if (key === this.resultKey) return;
     this.resultKey = key;
     this.actions.replaceChildren();
     if (targets.length === 0) this.actions.textContent = 'No one else is available';
     for (const target of targets) {
-      this.option(target.displayName + (target.role === 'host' ? ' · Host' : ''), () => {
+      this.option(this.memberName(target) + (target.role === 'host' ? ' · Host' : ''), () => {
         if (!this.online) return;
         if (kind === 'give' && target.memberId === this.assignment?.memberId) this.close();
         else if (kind === 'give' && id) this.open({ kind: 'replace', id, target });
@@ -253,7 +241,7 @@ export class WebSongTurn {
           assignmentId: id, targetId: target.memberId,
           ...(id === null ? { expectedTurnRevision: revision } : {}),
         });
-      }, false, memberAvatar(target));
+      }, false, this.avatar(target));
     }
     this.setOptionsEnabled();
   }

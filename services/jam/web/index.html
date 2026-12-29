@@ -10,8 +10,10 @@
 <body>
 <main>
   <header><h1>Musii Jam</h1><p id="status" role="status" aria-live="polite">Ready to create or join a room.</p></header>
+  <button id="profile-open" type="button" hidden>Musii Profile</button>
   <section id="lobby" aria-label="Create or join a room">
     <form id="room-form">
+      <p id="lobby-profile" hidden></p>
       <label>Display name <input id="name" required autocomplete="nickname"></label>
       <label>Invite link <input id="invite" type="url" placeholder="Paste an invite link" spellcheck="false" autocomplete="off"></label>
       <p id="invite-loaded" hidden>Invite ready. Enter your name to join.</p>
@@ -20,6 +22,10 @@
         <button id="join" type="submit">Join room</button>
       </div>
     </form>
+    <div class="row">
+      <button id="profile-sign-in" type="button" hidden>Sign In</button>
+      <button id="profile-new" type="button" hidden>Use a New Profile</button>
+    </div>
   </section>
   <section id="room" hidden aria-label="Listening room">
     <div class="room-heading">
@@ -107,6 +113,24 @@
     </div>
     <details><summary>Diagnostics</summary><div class="row"><button id="drop">Drop connection</button><button id="reconnect">Reconnect</button></div><pre id="diagnostics"></pre><button id="copy-diagnostics">Copy diagnostics</button></details>
   </section>
+  <dialog id="profile-dialog" aria-labelledby="profile-title">
+    <div class="room-heading">
+      <h2 id="profile-title">Musii Profile</h2>
+      <button id="profile-close" type="button" aria-label="Close Musii Profile">Close</button>
+    </div>
+    <p id="profile-summary"></p>
+    <p id="profile-status" role="status"></p>
+    <button id="profile-retry" type="button" hidden>Refresh Profile</button>
+    <form id="profile-form">
+      <label>Username <input id="profile-username" autocomplete="username" required></label>
+      <label>Password <input id="profile-password" type="password" autocomplete="current-password" required></label>
+      <div class="row">
+        <button type="button" id="profile-show-password">Show password</button>
+        <button class="primary" id="profile-submit">Sign In</button>
+      </div>
+    </form>
+    <button id="profile-sign-out" type="button" hidden>Sign Out</button>
+  </dialog>
   <dialog id="turn-dialog" aria-labelledby="turn-title">
     <div class="room-heading">
       <h2 id="turn-title"></h2>

@@ -15,6 +15,9 @@ import '../../../core/logging/app_logger.dart';
 import '../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../library/domain/entities/music_entities.dart';
 import '../../library/presentation/widgets/album_artwork.dart';
+import '../../musii_profile/domain/musii_profile.dart';
+import '../../musii_profile/presentation/musii_avatar.dart';
+import '../../musii_profile/presentation/musii_profile_form.dart';
 import '../../playback/presentation/widgets/sleep_timer_sheet.dart';
 import '../../youtube_music/domain/youtube_music_collection.dart';
 import '../../youtube_music/presentation/youtube_music_search_provider.dart';
@@ -217,6 +220,7 @@ class _JamPill extends StatelessWidget {
 
 class _ParticipantsCard extends StatelessWidget {
   const _ParticipantsCard({
+    required this.jam,
     required this.members,
     required this.isHost,
     required this.guestControls,
@@ -227,6 +231,7 @@ class _ParticipantsCard extends StatelessWidget {
     required this.reactions,
   });
 
+  final JamController jam;
   final List<JamMember> members;
   final bool isHost;
   final bool guestControls;
@@ -244,20 +249,25 @@ class _ParticipantsCard extends StatelessWidget {
     Color(0xFF6A5678),
   ];
 
-  Widget _participantTile(JamMember member, Color color) {
+  Widget _participantTile(JamMember member, Color color) => ListenableBuilder(
+    listenable: jam.profiles,
+    builder: (_, _) => _participantTileContent(member, color),
+  );
+
+  Widget _participantTileContent(JamMember member, Color color) {
+    final name = jam.profiles.value[member.id]?.name ?? member.name;
     final role = member.host ? 'Host' : 'Guest';
     final presence = member.connected ? '' : ', reconnecting';
     final holdsTurn = member.id == turnHolder;
     final tile = Semantics(
-      label:
-          '${member.name}, $role$presence${holdsTurn ? ', turn to pick' : ''}',
+      label: '$name, $role$presence${holdsTurn ? ', turn to pick' : ''}',
       excludeSemantics: true,
       child: Row(
         children: [
           Stack(
             clipBehavior: Clip.none,
             children: [
-              _Avatar(name: member.name, color: color),
+              _Avatar(jam: jam, memberId: member.id, name: name, color: color),
               if (reactions case final reactions?)
                 Positioned(
                   right: -3,
@@ -294,7 +304,7 @@ class _ParticipantsCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  member.name,
+                  name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w500),
@@ -415,36 +425,42 @@ class _ParticipantsCard extends StatelessWidget {
 }
 
 class _Avatar extends StatelessWidget {
-  const _Avatar({required this.name, required this.color, this.size = 40});
+  const _Avatar({
+    required this.jam,
+    required this.memberId,
+    required this.name,
+    required this.color,
+    this.size = 40,
+  });
 
+  final JamController jam;
+  final String memberId;
   final String name;
   final Color color;
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    final trimmed = name.trim();
-    return ExcludeSemantics(
-      child: Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        padding: EdgeInsets.all(size * .20),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: color,
-          border: Border.all(color: const Color(0x12FFFFFF)),
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            trimmed.isEmpty ? '?' : trimmed.characters.first.toUpperCase(),
-            style: TextStyle(fontSize: size * .45, fontWeight: FontWeight.w500),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: jam.profiles,
+    builder: (_, _) {
+      final profile = jam.profiles.value[memberId]?.profile;
+      final room = jam.roomId;
+      final credential = jam.roomCredential;
+      return MusiiAvatar(
+        displayName: name,
+        profile: profile,
+        size: size,
+        legacyColor: color,
+        image: profile?.hasAvatar == true && room != null && credential != null
+            ? jam.transport.baseUrl.replace(path: profile!.avatarPath)
+            : null,
+        headers: {
+          'X-Musii-Room': ?room,
+          if (credential != null) 'Authorization': 'Bearer $credential',
+        },
+      );
+    },
+  );
 }
 
 Future<void> openIncomingJam(

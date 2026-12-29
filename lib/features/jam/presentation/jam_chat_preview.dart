@@ -63,6 +63,7 @@ class _JamChatPreviewState extends ConsumerState<JamChatPreview> {
                   resizeDuration: null,
                   onDismissed: (_) => unawaited(_dismiss(message)),
                   child: _ChatPreviewPill(
+                    jam: widget.jam,
                     message: message,
                     onOpen: () => unawaited(_showRoomChat(context, widget.jam)),
                     onDismiss: () => unawaited(_dismiss(message)),
@@ -102,11 +103,13 @@ class _JamChatPreviewState extends ConsumerState<JamChatPreview> {
 
 class _ChatPreviewPill extends StatelessWidget {
   const _ChatPreviewPill({
+    required this.jam,
     required this.message,
     required this.onOpen,
     required this.onDismiss,
   });
 
+  final JamController jam;
   final JamChatMessage message;
   final VoidCallback onOpen;
   final VoidCallback onDismiss;
@@ -135,6 +138,8 @@ class _ChatPreviewPill extends StatelessWidget {
                     DefaultTextStyle(
                       style: _bodyStyle,
                       child: _Avatar(
+                        jam: jam,
+                        memberId: message.senderId,
                         name: message.senderName,
                         color: const Color(0xFF80696D),
                         size: 30,

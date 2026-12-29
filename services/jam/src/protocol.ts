@@ -1,3 +1,13 @@
+export type RoomProfile = PublicProfile | { userId: string; profileRevision: number; deleted: true };
+export type PublicProfile = {
+  userId: string;
+  displayName: string;
+  username: string;
+  hasAvatar: boolean;
+  avatarRevision: number;
+  profileRevision: number;
+};
+
 export const protocol = 'musii-jam.v1';
 export const maxMessageBytes = 8192;
 export const maxCollectionMessageBytes = 160 * 1024;
@@ -123,7 +133,11 @@ export type SongReactionEvent =
   | ({ type: 'song_reaction_state'; commandId?: string;
        change?: { memberId: string; displayName: string; reaction: SongReaction | null } } & SongReactionState)
   | { type: 'song_reaction_error'; commandId: string; code: string; state?: SongReactionState };
-export type ServerMessage = Snapshot | Ack | Pong | ChatEvent | SongReactionEvent
+export type ProfileRoster = {
+  type: 'musii_profiles'; version: number;
+  members: { memberId: string; displayName: string; profile?: PublicProfile }[];
+};
+export type ServerMessage = ProfileRoster | Snapshot | Ack | Pong | ChatEvent | SongReactionEvent
   | { type: 'room_ended'; reason: string }
   | { type: 'playback_diagnostic'; entryId: string; deltaMs: number };
 

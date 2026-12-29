@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import '../../../core/error/failures.dart';
 import '../../../core/storage/secure_credential_store.dart';
 import '../../library/domain/entities/music_entities.dart';
+import '../../musii_profile/data/musii_account_controller.dart';
+import '../../musii_profile/domain/musii_profile.dart';
 import '../../playback/data/repositories/playback_repository_impl.dart';
 import '../../youtube_music/data/youtube_music_client.dart';
 import '../../youtube_music/data/youtube_music_repository.dart';
@@ -35,6 +37,7 @@ class _PlaybackRequest {
 class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   JamController({
     required this.transport,
+    this.account,
     required SecureCredentialStore storage,
     required MusiiAudioHandler audio,
     required YouTubeMusicRepository catalog,
@@ -46,6 +49,43 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   static const _nameKey = 'musii.jam.displayName';
   static const _maxInFlightCommands = 32;
   final JamTransport transport;
+  final MusiiAccountController? account;
+  final profiles =
+      ValueNotifier<Map<String, ({String name, MusiiProfile? profile})>>(
+        const {},
+      );
+  int _profileVersion = -1;
+  ProfileRoomAccess? _profileRoom;
+
+  String? get roomCredential => _membership?.credential;
+
+  void _applyProfiles(JamJson data) {
+    final version = data['version'] as int;
+    if (version <= _profileVersion) return;
+    final members = data['members'] as List<dynamic>;
+    if (members.length > jamMaxMembers) return;
+    final roster = <String, ({String name, MusiiProfile? profile})>{};
+    for (final item in members.cast<JamJson>()) {
+      final id = item['memberId'] as String;
+      final profile = item['profile'] as JamJson?;
+      roster[id] = (
+        name: item['displayName'] as String,
+        profile: profile == null ? null : MusiiProfile.fromJson(profile),
+      );
+    }
+    _profileVersion = version;
+    final previous = profiles.value[_membership?.memberId]?.profile;
+    final own = roster[_membership?.memberId]?.profile;
+    profiles.value = roster;
+    final cached = account?.profile;
+    if (cached != null &&
+        ((own?.userId == cached.userId &&
+                own!.profileRevision > cached.profileRevision) ||
+            (previous?.userId == cached.userId && own == null))) {
+      unawaited(account?.refresh(force: true));
+    }
+  }
+
   late final chat = JamChat(
     send: _sendRoomMessage,
     recover: () => _disconnected(_attempt),
@@ -253,26 +293,50 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       _report('Leave the current Jam before joining another room.');
       return false;
     }
-    final normalized = normalizeJamName(name);
-    if (normalized == null) {
-      _report(jamStatusMessage('INVALID_NAME'));
-      return false;
-    }
-
     _busy = true;
     _report(null);
     try {
-      await _storage.write(_nameKey, normalized);
-    } catch (_) {
-      // A local preference failure does not prevent room creation.
-    }
-    try {
-      final reply = await transport.post(
-        invite == null ? '' : '/${invite.roomId}/join',
-        data: invite == null
-            ? await _creationPayload(normalized)
-            : {'displayName': normalized, 'invite': invite.secret},
-      );
+      if (account case final profileAccount?) await profileAccount.restore();
+      if (account?.needsSignIn == true) {
+        _report('Sign in to use your Musii profile in this Jam.');
+        return false;
+      }
+      final token = account?.admissionToken;
+      final submittedName = token == null
+          ? name
+          : (account?.profile?.displayName ?? name);
+      final normalized = normalizeJamName(submittedName);
+      if (normalized == null ||
+          (account?.supported == true &&
+              token == null &&
+              validateProfileName(submittedName) != null)) {
+        _report(
+          validateProfileName(submittedName) ??
+              jamStatusMessage('INVALID_NAME'),
+        );
+        return false;
+      }
+      try {
+        await _storage.write(_nameKey, normalized);
+      } catch (_) {
+        // A local preference failure does not prevent room creation.
+      }
+      final path = invite == null ? '' : '/${invite.roomId}/join';
+      final data = invite == null
+          ? await _creationPayload(normalized)
+          : {'displayName': normalized, 'invite': invite.secret};
+      JamJson reply;
+      try {
+        reply = token == null
+            ? await transport.post(path, data: data)
+            : await transport.post(path, data: data, accountToken: token);
+      } on JamApiError catch (error) {
+        if (token == null || error.code != 'PROFILE_ADMISSION_UNAVAILABLE') {
+          rethrow;
+        }
+        // This code is emitted before the admission reaches the room.
+        reply = await transport.post(path, data: data);
+      }
       if (_disposed) return false;
       final member = JamMembership.fromJson(reply);
       final room = JamSnapshot.fromJson(reply['snapshot'] as JamJson);
@@ -287,7 +351,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       await _enter(member, room, creating: invite == null);
       return true;
     } catch (error) {
-      if (error is JamApiError && error.code != 'INTERNAL_ERROR') {
+      if (error is JamApiError && error.code == 'SIGN_IN_REQUIRED') {
+        unawaited(account?.refresh(force: true));
+        _report('Your Musii session has ended. Sign in again.');
+      } else if (error is JamApiError && error.code != 'INTERNAL_ERROR') {
         _report(jamStatusMessage(error.code));
       } else if (!joined) {
         _report(
@@ -366,6 +433,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _catalogNotice = _transportNotice = null;
     _skippedCollectionSongs = const [];
     _membership = membership;
+    _profileRoom = ProfileRoomAccess(membership.roomId, membership.credential);
+    _profileVersion = -1;
+    profiles.value = const {};
     _snapshot = room;
     _clock.reset(room?.clockEpoch);
     _connection = JamConnection.connecting;
@@ -454,6 +524,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   }
 
   void onNetworkOrVisibilityChange() {
+    account?.networkChanged();
     if (!joined || _leaving) return;
     if (_socket != null) {
       _resync = true;
@@ -513,6 +584,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         return;
       }
       switch (json['type']) {
+        case 'musii_profiles':
+          _applyProfiles(json);
         case 'room_snapshot':
           final room = JamSnapshot.fromJson(json);
           if (_snapshot?.clockEpoch == room.clockEpoch &&
@@ -538,6 +611,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           reactions.sync(room, connected: !_leaving);
           if (hadControls != controlsPlayback) _audio.updateJamControls();
           if (reconnected) {
+            if (_profileRoom case final access?) account?.attachRoom(access);
             chat.connect(
               supported: room.supportsChat,
               supportsReplies: room.supportsChatReplies,
@@ -1447,6 +1521,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _cancelTimersAndSocket();
     chat.reset();
     reactions.reset();
+    _profileRoom = null;
+    account?.detachRoom();
+    profiles.value = const {};
     _snapshot = null;
     _commands.clear();
     _failPlaybackRequests(message);
@@ -1791,6 +1868,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     chat.dispose();
     reactions.dispose();
     transport.dispose();
+    profiles.dispose();
     super.dispose();
   }
 }

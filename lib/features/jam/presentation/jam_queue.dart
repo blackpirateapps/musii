@@ -328,6 +328,7 @@ class _JamRoomState extends State<_JamRoom>
           ),
         if (members.isNotEmpty)
           _ParticipantsCard(
+            jam: widget.jam,
             members: members,
             reactions: widget.room?.supportsReactions == true
                 ? jam.reactions

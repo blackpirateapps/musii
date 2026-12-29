@@ -1,16 +1,17 @@
 import { DurableObject } from 'cloudflare:workers';
 import { RoomChat } from './chat';
+import { admissionName, cleanProfiles, profileApi, profilesEnabled, type ProfileBindings } from './profiles';
 import { type RoomReactions, isSongReaction, reactionCounts, reactionView } from './reactions';
 import {
-  type Ack, type ServerMessage, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ChatErrorCode, chatBody, chatClientId, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type Ack, type ServerMessage, type RoomProfile, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
+  type ChatErrorCode, chatBody, chatClientId, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
   attributedEntry, bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, playbackView, removeMembers, setSongTurn, snapshot, takeRateSlot,
 } from './reducer';
 
-interface Env {
+interface Env extends ProfileBindings {
   ROOMS: DurableObjectNamespace<JamRoom>;
   CREATE_LIMIT: RateLimit;
   JOIN_LIMIT: RateLimit;
@@ -27,6 +28,7 @@ const releaseAppLinks = {
 
 type SocketAttachment = {
   memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean;
+  musiiProfiles?: boolean; profileVersion?: number;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -103,7 +105,7 @@ function close(socket: WebSocket, reason: string) {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
       const url = new URL(request.url);
       if (url.pathname === '/.well-known/assetlinks.json') {
@@ -130,6 +132,7 @@ export default {
       }
       if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 
+      if (url.pathname.startsWith('/api/v1/profiles/')) return await profileApi(request, env, ctx);
       const create = request.method === 'POST' && url.pathname === '/api/v1/rooms';
       const match = /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|rotate-invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
       if (!create && (!match || !roomPattern.test(match[1]))) throw new RequestError('NOT_FOUND', 404);
@@ -144,12 +147,23 @@ export default {
       const room = env.ROOMS.getByName(roomId);
       if (limiter) {
         const parsed = await body(request);
+        const verifiedName = await admissionName(request, env).catch((error: unknown) => {
+          if (error instanceof RequestError && error.status < 500) throw error;
+          throw new RequestError('PROFILE_ADMISSION_UNAVAILABLE', 503);
+        });
+        if (verifiedName !== undefined) parsed.displayName = verifiedName;
         return room.fetch(new Request(url, { method: 'POST', body: JSON.stringify(parsed) }));
       }
-      return room.fetch(new Request(url, request));
+      const forwarded = new Request(url, request);
+      forwarded.headers.delete('Cookie');
+      forwarded.headers.delete('X-Musii-Account');
+      return room.fetch(forwarded);
     } catch (error) {
       return errorResponse(error);
     }
+  },
+  async scheduled(_event: ScheduledController, env: Env) {
+    await cleanProfiles(env);
   },
 } satisfies ExportedHandler<Env>;
 
@@ -205,6 +219,7 @@ export class JamRoom extends DurableObject<Env> {
         const member = state.members.find((m) => m.memberId === attachment.memberId && m.socketId === attachment.socketId);
         if (member) {
           send(socket, this.socketSnapshot(state, member, attachment));
+          this.sendProfiles(socket, state, attachment);
         } else {
           if (sleepDepartures?.has(attachment.memberId)) {
             send(socket, { type: 'room_ended', reason: 'SLEEP_TIMER_EXPIRED' });
@@ -215,6 +230,19 @@ export class JamRoom extends DurableObject<Env> {
           close(socket, 'MEMBERSHIP_REPLACED');
         }
       }
+    }
+  }
+
+  private sendProfiles(socket: WebSocket, room: Room, attachment: SocketAttachment) {
+    const version = room.profileVersion ?? 0;
+    if (!attachment.musiiProfiles || attachment.profileVersion === version) return;
+    if (send(socket, {
+      type: 'musii_profiles', version,
+      members: room.members.map(({ memberId, displayName, profile }) => ({
+        memberId, displayName, ...(profile && !('deleted' in profile) ? { profile } : {}),
+      })),
+    })) {
+      socket.serializeAttachment({ ...attachment, profileVersion: version });
     }
   }
 
@@ -390,11 +418,35 @@ export class JamRoom extends DurableObject<Env> {
     server.serializeAttachment({
       memberId: found.memberId, socketId: found.socketId, sleepTimer: authorization.sleepTimer === true,
       largeQueue: authorization.largeQueue === true, songReactions: authorization.songReactions === true,
+      musiiProfiles: authorization.musiiProfiles === true,
     } satisfies SocketAttachment);
     this.publish(room);
     return new Response(null, {
       status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': protocol, 'Cache-Control': 'no-store' },
     });
+  }
+
+  private async syncProfile(room: Room, request: Request) {
+    const { memberId, profile: rawProfile } = await body(request);
+    const profile = rawProfile as RoomProfile;
+    const sender = room.members.find((item) => item.memberId === memberId && item.accountId === profile.userId);
+    if (!sender) throw new RequestError('MEMBER_NOT_FOUND', 404);
+    if ((sender.profile?.profileRevision ?? 0) >= profile.profileRevision) return json({ synced: true });
+    const name = 'deleted' in profile ? 'Former member' : profile.displayName;
+    const nameChanged = name !== sender.displayName;
+    sender.profile = profile;
+    sender.displayName = name;
+    room.profileVersion = (room.profileVersion ?? 0) + 1;
+    if (nameChanged) room.revision++;
+    await this.commit(room);
+    for (const socket of this.ctx.getWebSockets()) {
+      const attachment = socket.deserializeAttachment() as SocketAttachment;
+      const member = room.members.find((item) => item.memberId === attachment.memberId && item.socketId === attachment.socketId);
+      if (!member) continue;
+      if (attachment.musiiProfiles) this.sendProfiles(socket, room, attachment);
+      else if (nameChanged) send(socket, this.socketSnapshot(room, member, attachment));
+    }
+    return json({ synced: true });
   }
 
   fetch(request: Request): Promise<Response> {
@@ -408,7 +460,34 @@ export class JamRoom extends DurableObject<Env> {
         if (isTerminal(state)) return json({ code: 'ROOM_ENDED', reason: state.reason }, 410);
         if (operation === 'join') return await this.join(request, state, now);
         if (operation === 'ws') return await this.acceptSocket(request, state, now);
+        // Internal routes are reachable only through the Worker binding.
+        if (operation === 'profile-sync') return await this.syncProfile(state, request);
         const { sender, credential } = await this.authenticate(request, state);
+        if (operation === 'profile-proof') {
+          const { claim, userId } = await body(request);
+          if (typeof claim === 'string') {
+            if (sender.accountId || (sender.profileClaim && !sameHash(sender.profileClaim, claim))) {
+              throw new RequestError('MEMBERSHIP_ALREADY_CLAIMED', 409);
+            }
+            sender.profileClaim = claim;
+            await this.commit(state);
+          }
+          if (typeof userId === 'string') {
+            if (sender.accountId && sender.accountId !== userId) throw new RequestError('MEMBERSHIP_ALREADY_CLAIMED', 409);
+            if (!sender.accountId) {
+              sender.accountId = userId;
+              await this.commit(state);
+            }
+          }
+          return json({ memberId: sender.memberId, displayName: sender.displayName, expiresAt: state.createdAt + maxRoomMs });
+        }
+        if (operation === 'profile-avatar') {
+          const { userId, avatarRevision } = await body(request);
+          const allowed = state.members.some(({ profile }) => profile && !('deleted' in profile) &&
+            profile.userId === userId && profile.avatarRevision === avatarRevision && profile.hasAvatar);
+          if (!allowed) throw new RequestError('AVATAR_NOT_FOUND', 404);
+          return json({ allowed: true });
+        }
         if (operation === 'invite' || operation === 'rotate-invite') {
           return await this.shareInvite(request, state, sender, credential, now, operation === 'rotate-invite');
         }
@@ -454,6 +533,7 @@ export class JamRoom extends DurableObject<Env> {
             hash: await digest(ticket), expires: now + 30_000,
             songTurn: capabilities.songTurn === true, sleepTimer: capabilities.sleepTimer === true,
             largeQueue: capabilities.largeQueue === true, songReactions: capabilities.songReactions === true,
+            musiiProfiles: capabilities.musiiProfiles === true && profilesEnabled(this.env),
           });
           await this.commit(state);
           return json({ ticket });

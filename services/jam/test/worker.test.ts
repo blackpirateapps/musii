@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import {
-  type Ack, type ChatEvent, type ChatMessage, type ServerMessage, type Snapshot, type Session, type SongReactionEvent, type SongReactionState,
+  type ProfileRoster, type PublicProfile, type Ack, type ChatEvent, type ChatMessage, type ServerMessage, type Snapshot, type Session, type SongReactionEvent, type SongReactionState,
   chatCleanupDelayMs, chatRateWindowMs, chatRetentionMs, chatRoomLimit, maxMessageBytes, protocol,
 } from '../src/protocol';
 import { fixtures } from '../web/fixtures';
@@ -19,15 +21,25 @@ const bundles = await Promise.all(['src/worker.ts', 'test/clock-worker.ts'].map(
 ));
 const testOrigin = 'http://musii.test';
 
-function worker(persist?: string, clocked = false) {
+function worker(persist?: string, clocked = false, profiles = false) {
   return new Miniflare(convertV4MiniflareOptions({
     name: 'musii-test', compatibilityDate: '2026-06-30',
     modules: [{ type: 'ESModule', path: 'worker.mjs', contents: bundles[clocked ? 1 : 0] }],
     durableObjects: { ROOMS: { className: 'JamRoom', useSQLite: true } },
     resourcePersistencePath: persist,
+    ...(profiles ? {
+      bindings: { MUSII_PROFILES: 'enabled' },
+      unsafeTriggerHandlers: true,
+      d1Databases: ['ACCOUNT_DB'],
+      r2Buckets: ['PROFILE_AVATARS'],
+    } : {}),
     ratelimits: {
       CREATE_LIMIT: { namespace_id: '1', simple: { limit: 5, period: 60 } },
       JOIN_LIMIT: { namespace_id: '2', simple: { limit: 15, period: 60 } },
+      ...(profiles ? {
+        PROFILE_LIMIT: { namespace_id: '3', simple: { limit: 180, period: 60 } },
+        PROFILE_AUTH_LIMIT: { namespace_id: '4', simple: { limit: 8, period: 60 } },
+      } : {}),
     },
     serviceBindings: { ASSETS: () => new Response('Browser harness') },
   }));
@@ -1190,4 +1202,340 @@ test('reconnects and runtime eviction keep selections until departure, handoff, 
   assert.equal((await post(mf, path + '/leave', undefined, guest)).status, 200);
   await listener.until((event): event is Extract<ServerMessage, { type: 'room_ended' }> => event.type === 'room_ended');
   assert.equal((await setClock(mf, host, base + 301_000)).songReactions, undefined);
+});
+
+const accountOrigin = 'https://musii.test';
+type AccountResponse = { profile: PublicProfile & { hasPassword: boolean }; token: string };
+let ipSuffix = 0;
+async function installProfileSchema(mf: Miniflare) {
+  const database = await mf.getD1Database('ACCOUNT_DB');
+  const schema = await readFile('migrations/0001_profiles.sql', 'utf8');
+  await database.batch(schema.split(/;\s*(?=CREATE |$)/).filter(Boolean).map((statement) => database.prepare(statement)));
+  return database;
+}
+
+async function profileWorker() {
+  const mf = worker(undefined, false, true);
+  return { mf, database: await installProfileSchema(mf) };
+}
+
+function account(mf: Miniflare, path: string, data?: object | Uint8Array, token?: string, headers: Record<string, string> = {}) {
+  const bytes = data instanceof Uint8Array;
+  return mf.dispatchFetch(accountOrigin + '/api/v1/profiles/' + path, {
+    method: data ? 'POST' : 'GET',
+    headers: {
+      'CF-Connecting-IP': '198.51.100.' + (++ipSuffix % 200 + 1),
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(data ? { 'Content-Type': bytes ? 'image/png' : 'application/json' } : {}),
+      ...headers,
+    },
+    body: bytes ? Buffer.from(data) : data ? JSON.stringify(data) : undefined,
+  });
+}
+
+async function newProfile(mf: Miniflare, name: string) {
+  const room = await (await post(mf, '', { displayName: name })).json() as Session;
+  const intent = randomBytes(32).toString('base64url');
+  const admission = { roomId: room.roomId, credential: room.credential };
+  const response = await account(mf, 'provision', { intent, ...admission });
+  assert.equal(response.status, 201, await response.clone().text());
+  return { room, intent, admission, ...await response.json() as AccountResponse };
+}
+
+test('admission proof gates idempotent provisioning and recovery across a lost response', async (t) => {
+  const { mf, database } = await profileWorker();
+  t.after(() => mf.dispose());
+  const caps = await account(mf, 'capabilities');
+  assert.deepEqual(await caps.json(), { musiiProfiles: true });
+  const nonexistent = { roomId: randomBytes(16).toString('base64url'), credential: randomBytes(32).toString('base64url') };
+  const denied = await account(mf, 'provision', { intent: randomBytes(32).toString('base64url'), ...nonexistent });
+  assert.equal(denied.status, 410);
+  const room = await (await post(mf, '', { displayName: '  سُدِيب 👋  ' })).json() as Session;
+  const badInvite = await post(mf, '/' + room.roomId + '/join', { displayName: 'Guest', invite: nonexistent.credential });
+  assert.equal(badInvite.status, 410);
+  assert.equal(await database.prepare('SELECT COUNT(*) FROM users').first('COUNT(*)'), 0);
+  const attempt = { intent: randomBytes(32).toString('base64url'), roomId: room.roomId, credential: room.credential };
+  const responses = await Promise.all([account(mf, 'provision', attempt), account(mf, 'provision', attempt)]);
+  for (const response of responses) assert.equal(response.status, 201, await response.clone().text());
+  const [created, retry] = await Promise.all(responses.map((response) => response.json() as Promise<AccountResponse>));
+  assert.equal(retry.token, created.token);
+  assert.equal(retry.profile.userId, created.profile.userId);
+  assert.equal(created.profile.displayName, 'سُدِيب 👋');
+  assert.match(created.profile.username, /^listener_[a-z0-9_]+$/);
+  assert.equal(await database.prepare('SELECT COUNT(*) FROM users').first('COUNT(*)'), 1);
+  assert.equal((await account(mf, 'provision', { ...attempt, intent: randomBytes(32).toString('base64url') })).status, 409);
+  await post(mf, '/' + room.roomId + '/leave', undefined, room);
+  const recovered = await account(mf, 'provision', attempt);
+  assert.equal((await recovered.json() as AccountResponse).token, created.token);
+  const signedOut = await account(mf, 'sign-out', {}, created.token);
+  assert.equal(signedOut.status, 200);
+  assert.equal((await account(mf, 'provision', attempt)).status, 409);
+});
+
+test('password lifecycle, session rotation policy, generic login errors and deletion receipts', async (t) => {
+  const { mf, database } = await profileWorker();
+  t.after(() => mf.dispose());
+  const owner = await newProfile(mf, 'Password owner');
+  const password = 'Museums and moonlight 𝄞';
+  const second = 'Another long passphrase ⚓';
+  assert.equal((await account(mf, 'password', { password }, owner.token)).status, 200);
+  const stored = await database.prepare('SELECT verifier FROM passwords').first<string>('verifier');
+  assert.match(stored!, /^argon2id-v1-m19456-t2-p1:/);
+  assert.ok(!stored!.includes(password));
+  const login = await account(mf, 'sign-in', { username: '@' + owner.profile.username.toUpperCase(), password });
+  assert.equal(login.status, 200, await login.clone().text());
+  const device = await login.json() as AccountResponse;
+  assert.notEqual(device.token, owner.token);
+  assert.equal(device.profile.userId, owner.profile.userId);
+  const wrong = await account(mf, 'sign-in', { username: owner.profile.username, password: second });
+  const unknown = await account(mf, 'sign-in', { username: 'unknownaccount', password: second });
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(await wrong.json(), await unknown.json());
+  assert.equal((await account(mf, 'password', { password: second, currentPassword: second }, owner.token)).status, 403);
+  assert.equal((await account(mf, 'password', { password: second, currentPassword: password }, owner.token)).status, 200);
+  assert.equal((await account(mf, 'me', undefined, device.token)).status, 401);
+  assert.equal((await account(mf, 'renew', {}, owner.token)).status, 200);
+  const fresh = await account(mf, 'sign-in', { username: owner.profile.username, password: second });
+  const { token } = await fresh.json() as AccountResponse;
+  assert.equal((await account(mf, 'delete', { username: owner.profile.username, currentPassword: password }, owner.token)).status, 403);
+  assert.equal((await account(mf, 'delete', { username: owner.profile.username, currentPassword: second }, owner.token)).status, 200);
+  assert.equal((await account(mf, 'delete', { username: owner.profile.username, currentPassword: second }, owner.token)).status, 200);
+  assert.equal((await account(mf, 'me', undefined, token)).status, 401);
+  assert.equal((await account(mf, 'sign-in', { username: owner.profile.username, password: second })).status, 401);
+  assert.equal(await database.prepare('SELECT COUNT(*) AS total FROM passwords').first('total'), 0);
+  assert.equal(await database.prepare('SELECT display_name FROM users WHERE id = ?').bind(owner.profile.userId).first('display_name'), null);
+});
+
+test('concurrent username claims, reserved names, expiry, and authenticated edits', async (t) => {
+  const { mf, database } = await profileWorker();
+  t.after(() => mf.dispose());
+  const a = await newProfile(mf, 'Listener');
+  const b = await newProfile(mf, 'Listener');
+  assert.notEqual(a.profile.userId, b.profile.userId);
+  assert.notEqual(a.profile.username, b.profile.username);
+  assert.equal((await account(mf, 'display-name', { displayName: 'Someone' })).status, 401);
+  assert.equal((await account(mf, 'display-name', { displayName: 'hidden\u202e' }, a.token)).status, 400);
+  assert.equal((await account(mf, 'username', { username: 'Admin' }, b.token)).status, 400);
+  const claims = await Promise.all([a, b].map(({ token }) => account(mf, 'username', { username: ' New_Identity ' }, token)));
+  assert.deepEqual(claims.map(({ status }) => status).sort(), [200, 409]);
+  const winner = claims.findIndex(({ status }) => status === 200) ? b : a;
+  assert.equal((await account(mf, 'username', { username: 'another_change' }, winner.token)).status, 429);
+  await database.prepare('UPDATE sessions SET expires_at = 0 WHERE user_id = ?').bind(a.profile.userId).run();
+  assert.equal((await account(mf, 'renew', {}, a.token)).status, 401);
+  assert.equal((await account(mf, 'me', undefined, b.token)).status, 200);
+});
+
+test('browser session is HttpOnly and cookie-authenticated mutations require same-origin requests', async (t) => {
+  const { mf } = await profileWorker();
+  t.after(() => mf.dispose());
+  const client = { Origin: accountOrigin, 'X-Musii-Profile': '1' };
+  const room = await (await post(mf, '', { displayName: 'Browser' })).json() as Session;
+  const prepared = await account(mf, 'prepare', {}, undefined, client);
+  const intent = prepared.headers.get('Set-Cookie')!;
+  assert.match(intent, /^__Host-musii_intent=[\w-]{43};/);
+  assert.match(intent, /Path=\/; HttpOnly; SameSite=Strict; Secure/);
+  const browser = await account(mf, 'provision', room, undefined, { ...client, Cookie: intent.split(';')[0] });
+  assert.equal(browser.status, 201, await browser.clone().text());
+  const result = await browser.json() as Record<string, unknown>;
+  assert.ok(result.profile);
+  assert.ok(!('token' in result));
+  const session = browser.headers.getSetCookie().find((value) => value.startsWith('__Host-musii_session'))!;
+  const Cookie = session.split(';')[0];
+  assert.equal((await account(mf, 'display-name', { displayName: 'Untrusted' }, undefined,
+    { ...client, Origin: 'https://other.test', Cookie })).status, 403);
+  assert.equal((await account(mf, 'display-name', { displayName: 'No origin' }, undefined,
+    { 'X-Musii-Profile': '1', Cookie })).status, 403);
+  assert.equal((await account(mf, 'display-name', { displayName: 'Browser profile' }, undefined,
+    { ...client, Cookie })).status, 200);
+});
+
+function pngChunk(kind: string, data: Buffer) {
+  const type = Buffer.from(kind);
+  const content = Buffer.concat([type, data]);
+  let crc = 0xffffffff;
+  for (const byte of content) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(data.length);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+  return Buffer.concat([size, content, checksum]);
+}
+
+function avatarPng(width = 256, rows = Buffer.alloc(256 * 769)) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(256, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', header),
+    pngChunk('tEXt', Buffer.from('Private\0Sensitive metadata')),
+    pngChunk('IDAT', deflateSync(rows)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+test('private sanitized avatar access, versioned replacement, and recoverable cleanup', async (t) => {
+  const { mf, database } = await profileWorker();
+  t.after(() => mf.dispose());
+  const owner = await newProfile(mf, 'Avatar owner');
+  const other = await newProfile(mf, 'Another listener');
+  const { token, profile, admission } = owner;
+  assert.equal((await account(mf, 'avatar', avatarPng(4096), token)).status, 422);
+  const malformed = avatarPng();
+  malformed[malformed.length - 1] ^= 1;
+  assert.equal((await account(mf, 'avatar', malformed, token)).status, 422);
+  assert.equal((await account(mf, 'avatar', avatarPng(256, Buffer.alloc(900_000)), token)).status, 422);
+  assert.equal((await account(mf, 'avatar', Buffer.alloc(290_000), token)).status, 413);
+  const image = avatarPng();
+  const upload = await account(mf, 'avatar', image, token);
+  assert.equal(upload.status, 200, await upload.clone().text());
+  const first = (await upload.json() as AccountResponse).profile;
+  const path = `avatars/${profile.userId}/${first.avatarRevision}`;
+  assert.equal((await account(mf, path)).status, 401);
+  assert.equal((await account(mf, path, undefined, other.token)).status, 404);
+  assert.equal((await account(mf, path, undefined, admission.credential, { 'X-Musii-Room': admission.roomId })).status, 404);
+  assert.equal((await account(mf, 'link', admission, token)).status, 200);
+  const allowed = await account(mf, path, undefined, admission.credential, { 'X-Musii-Room': admission.roomId });
+  assert.equal(allowed.status, 200);
+  const sanitized = Buffer.from(await allowed.arrayBuffer());
+  assert.ok(!sanitized.includes('Sensitive metadata'));
+  assert.equal(inflateSync(sanitized.subarray(41, sanitized.length - 16)).length, 256 * 769);
+  const next = await account(mf, 'avatar', image, token);
+  const nextProfile = (await next.json() as AccountResponse).profile;
+  assert.equal(nextProfile.avatarRevision, first.avatarRevision + 1);
+  assert.equal((await account(mf, path, undefined, token)).status, 404);
+  const bucket = await mf.getR2Bucket('PROFILE_AVATARS');
+  const prefix = 'musii/profiles/avatars/';
+  assert.equal((await bucket.list({ prefix })).objects.length, 2);
+  assert.equal((await account(mf, 'remove-avatar', {}, token)).status, 200);
+  assert.equal((await account(mf, `avatars/${profile.userId}/${nextProfile.avatarRevision}`, undefined, token)).status, 404);
+  assert.equal(await database.prepare("SELECT COUNT(*) AS total FROM avatar_cleanup").first('total'), 2);
+  await database.prepare('UPDATE avatar_cleanup SET due_at = 0').run();
+  const scheduled = await mf.dispatchFetch(accountOrigin + '/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*');
+  assert.equal(scheduled.status, 200, await scheduled.clone().text());
+  assert.equal(await scheduled.text(), 'ok');
+  assert.equal((await bucket.list({ prefix })).objects.length, 0);
+});
+
+test('compatible roster updates coexist with legacy snapshots and preserve queue and chat credits', async (t) => {
+  const { mf } = await profileWorker();
+  t.after(() => mf.dispose());
+  const host = await newProfile(mf, 'Host profile');
+  const ticketReply = await post(mf, '/' + host.room.roomId + '/socket-ticket', { musiiProfiles: true }, host.room);
+  const leader = await attach(mf, host.room, (await ticketReply.json() as { ticket: string }).ticket);
+  const roster = (name: string) => (message: ServerMessage): message is ProfileRoster =>
+    message.type === 'musii_profiles' && message.members.some((member) => member.profile?.displayName === name);
+  assert.equal((await account(mf, 'link', host.admission, host.token)).status, 200);
+  await leader.until(roster('Host profile'));
+  const invite = new URLSearchParams(new URL(host.room.inviteUrl!).hash.slice(1)).get('invite');
+  const guest = await (await post(mf, '/' + host.room.roomId + '/join', { displayName: 'Legacy guest', invite })).json() as Session;
+  const legacy = await attach(mf, guest);
+  await legacy.until(snapshot);
+  leader.send({ type: 'command', commandId: 'first-track', action: 'playTrack', expectedPlaybackRevision: 0, data: fixtures[0] });
+  const playing = await legacy.until((message): message is Snapshot => message.type === 'room_snapshot' && !!message.active);
+  await syncChat(leader, 0);
+  leader.send({ type: 'chat_send', clientId: 'before-profile-edit', body: 'Before profile edit' });
+  await chatAck(leader, 'before-profile-edit', 1);
+  const change = await account(mf, 'display-name', { displayName: 'Renamed host' }, host.token);
+  assert.equal(change.status, 200, await change.clone().text());
+  await leader.until(roster('Renamed host'));
+  const legacyUpdate = await legacy.until((message): message is Snapshot =>
+    message.type === 'room_snapshot' && message.members.some((member) => member.displayName === 'Renamed host'));
+  assert.equal(legacyUpdate.playbackRevision, playing.playbackRevision);
+  assert.deepEqual(legacyUpdate.active, playing.active);
+  assert.ok(!legacy.messages.some((message) => message.type === 'musii_profiles'));
+  assert.ok(legacyUpdate.members.every((member) => !('profile' in member)));
+  await syncChat(legacy, 0);
+  assert.equal(replayed(legacy)[0].senderName, 'Host profile');
+  leader.send({ type: 'chat_send', clientId: 'after-profile-edit', body: 'After profile edit' });
+  const newMessage = await legacy.until((message): message is Extract<ChatEvent, { type: 'chat_message' }> =>
+    message.type === 'chat_message' && message.message.clientId === 'after-profile-edit');
+  assert.equal(newMessage.message.senderName, 'Renamed host');
+  const forged = await mf.dispatchFetch(accountOrigin + '/api/v1/rooms/' + host.room.roomId + '/profile-sync', { method: 'POST' });
+  assert.equal(forged.status, 404);
+  const newRoom = await mf.dispatchFetch(accountOrigin + '/api/v1/rooms', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Musii-Account': host.token },
+    body: JSON.stringify({ displayName: 'Forged display name' }),
+  });
+  assert.equal(newRoom.status, 201);
+  assert.equal((await newRoom.json() as Session).snapshot.members[0].displayName, 'Renamed host');
+  await account(mf, 'delete', { username: host.profile.username }, host.token);
+  await legacy.until((message): message is Snapshot =>
+    message.type === 'room_snapshot' && message.members.some((member) => member.displayName === 'Former member'));
+  const ns = await mf.getDurableObjectNamespace('ROOMS');
+  const stale = await ns.get(ns.idFromName(host.room.roomId)).fetch(accountOrigin + '/api/v1/rooms/' + host.room.roomId + '/profile-sync', {
+    method: 'POST',
+    body: JSON.stringify({ memberId: host.room.memberId, profile: host.profile }),
+  });
+  assert.equal(stale.status, 200);
+  const reconnect = await attach(mf, host.room, (await (await post(mf, '/' + host.room.roomId + '/socket-ticket',
+    { musiiProfiles: true }, host.room)).json() as { ticket: string }).ticket);
+  const reconciled = await reconnect.until((message): message is ProfileRoster => message.type === 'musii_profiles');
+  assert.ok(reconciled.members.some((member) => member.displayName === 'Former member' && !member.profile));
+});
+
+test('enabling profiles on a persisted legacy room preserves its membership and playback during D1 maintenance', async (t) => {
+  const persist = await mkdtemp(join(tmpdir(), 'musii-profile-upgrade-'));
+  const before = worker(persist);
+  let session: Session;
+  let initial: Snapshot;
+  try {
+    assert.deepEqual(await (await account(before, 'capabilities')).json(), { musiiProfiles: false });
+    session = await (await post(before, '', {
+      displayName: 'Saved listener\u202e', initialTrack: fixtures[0], initialPlaying: true,
+    })).json() as Session;
+    const peer = await attach(before, session);
+    initial = await peer.until(snapshot);
+    assert.ok(initial.active?.playing);
+  } finally {
+    await before.dispose();
+  }
+  const after = worker(persist, false, true);
+  t.after(async () => {
+    await after.dispose();
+    await rm(persist, { recursive: true, force: true });
+  });
+  const peer = await attach(after, session);
+  const restored = await peer.until(snapshot);
+  assert.equal(restored.clockEpoch, initial.clockEpoch);
+  assert.equal(restored.playbackRevision, initial.playbackRevision);
+  assert.deepEqual(restored.active, initial.active);
+  const admitted = await mfAdmissionDuringMaintenance(after);
+  assert.equal(admitted.status, 503);
+  assert.deepEqual(await admitted.json(), { code: 'PROFILE_ADMISSION_UNAVAILABLE' });
+
+  const data = { roomId: session.roomId, credential: session.credential, intent: randomBytes(32).toString('base64url') };
+  assert.equal((await account(after, 'provision', data)).status, 500);
+  peer.send({ type: 'command', commandId: 'during-maintenance', action: 'pause', expectedPlaybackRevision: initial.playbackRevision });
+  await peer.until((frame): frame is Ack => frame.type === 'command_ack' && frame.commandId === 'during-maintenance' && frame.accepted);
+  await installProfileSchema(after);
+  const invalidName = await account(after, 'provision', data);
+  assert.deepEqual(await invalidName.json(), { code: 'INVALID_NAME' });
+  const fixed = await account(after, 'provision', { ...data, displayName: 'Saved listener' });
+  assert.equal(fixed.status, 201, await fixed.clone().text());
+  assert.equal((await fixed.json() as AccountResponse).profile.displayName, 'Saved listener');
+});
+
+function mfAdmissionDuringMaintenance(mf: Miniflare) {
+  return mf.dispatchFetch(accountOrigin + '/api/v1/rooms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Musii-Account': randomBytes(32).toString('base64url') },
+    body: JSON.stringify({ displayName: 'Cached account name' }),
+  });
+}
+
+test('provisioning and password entry have separate IP rate buckets', async (t) => {
+  const { mf } = await profileWorker();
+  t.after(() => mf.dispose());
+  const headers = { 'CF-Connecting-IP': '192.0.2.55' };
+  for (let index = 0; index < 8; index++) {
+    assert.equal((await account(mf, 'provision', {}, undefined, headers)).status, 400);
+  }
+  assert.equal((await account(mf, 'provision', {}, undefined, headers)).status, 429);
+  assert.equal((await account(mf, 'sign-in', {}, undefined, headers)).status, 401);
 });

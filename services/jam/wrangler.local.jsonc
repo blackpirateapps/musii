@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "musii-jam-local",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-06-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist",
+    "run_worker_first": ["/api/*", "/.well-known/assetlinks.json", "/join", "/song/*"]
+  },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "JamRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["JamRoom"] }],
+  "ratelimits": [
+    { "name": "CREATE_LIMIT", "namespace_id": "19401", "simple": { "limit": 5, "period": 60 } },
+    { "name": "JOIN_LIMIT", "namespace_id": "19402", "simple": { "limit": 15, "period": 60 } },
+    { "name": "PROFILE_LIMIT", "namespace_id": "19403", "simple": { "limit": 180, "period": 60 } },
+    { "name": "PROFILE_AUTH_LIMIT", "namespace_id": "19404", "simple": { "limit": 8, "period": 60 } }
+  ],
+  "vars": { "MUSII_PROFILES": "enabled" },
+  "d1_databases": [
+    { "binding": "ACCOUNT_DB", "database_name": "musii-accounts-local", "database_id": "00000000-0000-4000-8000-000000000001" }
+  ],
+  "r2_buckets": [{ "binding": "PROFILE_AVATARS", "bucket_name": "musii-avatars-local" }],
+  "triggers": { "crons": ["*/5 * * * *"] }
+}

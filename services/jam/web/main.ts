@@ -8,7 +8,9 @@ import { RoomClock } from './clock';
 import { fixtures } from './fixtures';
 import { attachYouTube, IFramePlayer, type LocalPlayer, SimulatedPlayer } from './player';
 import { WebSongReactions } from './reactions';
-import { memberAvatar, WebSongTurn } from './song-turn';
+import { WebSongTurn } from './song-turn';
+import { WebProfiles } from './profiles';
+import { RoomAvatars } from './profile-avatars';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -75,6 +77,10 @@ function sendRoomMessage(frame: unknown) {
 }
 const chat = new WebRoomChat(sendRoomMessage, () => void connect());
 const reactions = new WebSongReactions(sendRoomMessage);
+const avatars = new RoomAvatars();
+const profiles = new WebProfiles(renderAdmission, () => leave(true), () =>
+  !membership ? '' : ownMember()?.role === 'host' ? 'Continuing ends the Jam for everyone.' : 'Continuing leaves your active Jam.',
+);
 const seatFree = () => !!snapshot && snapshot.members.length < maxMembers;
 const canControl = () => ownMember()?.role === 'host' || snapshot?.guestControls === true;
 const isQueueEdit = (action: Action) =>
@@ -128,6 +134,7 @@ function report(message: string) {
 }
 
 const messages: Record<string, string> = {
+  SIGN_IN_REQUIRED: 'Your Musii session has ended. Sign in again.',
   INVITE_EXPIRED: 'This invite expired. Ask a participant for a fresh link.',
   ROOM_FULL: 'This room already has ' + maxMembers + ' participants.',
   ROOM_ENDED: 'This room has ended.',
@@ -163,16 +170,19 @@ const songTurn = new WebSongTurn(
   () => updateRoom('settings', { guestControls: true }),
   (code) => messages[code] ?? 'The room rejected the command.',
   report,
+  (member) => avatars.avatar(member, membership),
+  (member) => avatars.name(member),
 );
 
 class ApiError extends Error {}
 
-async function post<T>(path: string, data?: unknown, session?: Membership): Promise<T> {
+async function post<T>(path: string, data?: unknown, session?: Membership, useProfile = false): Promise<T> {
   const response = await fetch('/api/v1/rooms' + path, {
     method: 'POST',
     headers: {
       ...(data ? { 'Content-Type': 'application/json' } : {}),
       ...(session ? { Authorization: 'Bearer ' + session.credential } : {}),
+      ...(useProfile ? profiles.admissionHeaders : {}),
     },
     body: data ? JSON.stringify(data) : undefined,
     signal: AbortSignal.timeout(10_000),
@@ -205,8 +215,15 @@ function setMembership(session: Session) {
 async function enter(create: boolean) {
   if (opening) return;
   if (membership) return report('Leave the current room before joining a different one.');
-  const displayName = nameInput.value.trim().normalize('NFC');
-  if (!displayName || [...displayName].length > 24 || /[\p{Cc}\p{Cs}]/u.test(nameInput.value)) {
+  await profiles.restore();
+  if (opening || membership) return;
+  if (profiles.blocked) return report('Sign in to use your Musii profile in this Jam.');
+  const displayName = profiles.supported && profiles.profile
+    ? profiles.profile.displayName
+    : nameInput.value.trim().normalize('NFC');
+  if (!displayName || [...displayName].length > 24 || /[\p{Cc}\p{Cs}]/u.test(displayName) ||
+      (profiles.supported && (/[\p{Cf}\p{Zl}\p{Zp}]/u.test(displayName.replace(/[\u200c\u200d]/g, '')) ||
+        !/[^\p{White_Space}\p{Cf}\p{M}]/u.test(displayName)))) {
     return report(messages.INVALID_NAME);
   }
   let invite = inviteFromFragment;
@@ -218,11 +235,18 @@ async function enter(create: boolean) {
   report(create ? 'Creating room…' : 'Joining room…');
   writeStored('localStorage', nameKey, displayName);
   try {
-    const session = create
-      ? await post<Session>('', { displayName })
-      : await post<Session>('/' + invite!.roomId + '/join', { displayName, invite: invite!.invite });
+    const path = create ? '' : '/' + invite!.roomId + '/join';
+    const payload = create ? { displayName } : { displayName, invite: invite!.invite };
+    let session: Session;
+    try {
+      session = await post<Session>(path, payload, undefined, true);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.message !== 'PROFILE_ADMISSION_UNAVAILABLE') throw error;
+      session = await post<Session>(path, payload);
+    }
     setMembership(session);
   } catch (error) {
+    if (error instanceof ApiError && error.message === 'SIGN_IN_REQUIRED') void profiles.restore(true);
     report(error instanceof ApiError && error.message !== 'INTERNAL_ERROR' ? describe(error) : create
       ? 'Creation could not be confirmed. An unconnected room expires after 60 seconds.'
       : 'Joining could not be confirmed. The seat may be held for 60 seconds, then the host can share a fresh invite.');
@@ -239,6 +263,8 @@ function clearRoom(message: string) {
   clearTimeout(reconnectTimer);
   clearTimeout(transitionTimer);
   membership = undefined;
+  avatars.clear();
+  profiles.detach();
   writeStored('sessionStorage', sessionKey);
   snapshot = undefined;
   chat.reset();
@@ -270,7 +296,7 @@ async function connect() {
   render();
   try {
     const { ticket } = await post<{ ticket: string }>(
-      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true }, membership,
+      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true, musiiProfiles: true }, membership,
     );
     if (attempt !== currentAttempt || !membership) return;
     const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
@@ -358,6 +384,18 @@ function retryCommands() {
 
 function receive(message: ServerMessage) {
   switch (message.type) {
+    case 'musii_profiles': {
+      const previous = avatars.profile(membership?.memberId);
+      if (avatars.accept(message)) {
+        const next = avatars.profile(membership?.memberId);
+        const cached = profiles.profile;
+        if (cached && ((next && next.userId === cached.userId && next.profileRevision > cached.profileRevision) ||
+            (previous?.userId === cached.userId && !next))) void profiles.restore(true);
+        renderMembers();
+        songTurn.update(snapshot, membership?.memberId, connected() && !leaving);
+      }
+      break;
+    }
     case 'room_snapshot':
       if (snapshot?.clockEpoch !== message.clockEpoch) {
         clock.reset(message.clockEpoch);
@@ -383,6 +421,7 @@ function receive(message: ServerMessage) {
       }
       if (message.active?.entryId !== snapshot?.active?.entryId) guestDiagnostic = '';
       snapshot = message;
+      if (membership && reconnected) profiles.attach(membership);
       reactions.sync(message);
       if (reconnected) {
         if (membership) chat.connect(message, membership.memberId);
@@ -543,6 +582,51 @@ function renderSleepCountdowns() {
   while (list.children.length > timers.length) list.lastElementChild?.remove();
 }
 
+function renderAdmission() {
+  const blocked = opening || profiles.blocked;
+  element<HTMLButtonElement>('create').disabled = blocked;
+  element<HTMLButtonElement>('join').disabled = blocked;
+  element('invite-loaded').textContent = profiles.profile && profiles.supported
+    ? 'Invite ready. Join with your Musii profile.' : 'Invite ready. Enter your name to join.';
+}
+
+function renderMembers() {
+  const host = ownMember()?.role === 'host';
+  const online = connected();
+  element('members').replaceChildren(...(snapshot?.members.slice().sort((a, b) => Number(b.role === 'host') - Number(a.role === 'host')).map((m) => {
+    const item = document.createElement('li');
+    const displayName = avatars.name(m);
+    const name = document.createElement('span');
+    const holding = snapshot?.songTurn?.memberId === m.memberId;
+    item.dataset.memberId = m.memberId;
+    name.className = 'member-name';
+    name.textContent = displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting');
+    name.title = name.textContent;
+    if (holding) {
+      const turnLabel = document.createElement('span');
+      turnLabel.className = 'visually-hidden';
+      turnLabel.textContent = ' · turn to pick';
+      name.append(turnLabel);
+    }
+    const avatar = avatars.avatar(m, membership, holding);
+    reactions.attachBadge(m.memberId, avatar);
+    item.append(avatar, name);
+    if (host && m.role === 'guest') {
+      const remove = document.createElement('button');
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove ' + displayName);
+      remove.disabled = !online || updatingRoom;
+      remove.onclick = () => {
+        if (confirm('Remove ' + displayName + '? Existing invite links will expire.')) {
+          void updateRoom('remove', { memberId: m.memberId });
+        }
+      };
+      item.append(' ', remove);
+    }
+    return item;
+  }) ?? []));
+}
+
 function render() {
   const active = !!membership;
   const host = ownMember()?.role === 'host';
@@ -550,8 +634,7 @@ function render() {
   element('lobby').hidden = active;
   element('room').hidden = !active;
   renderSleepCountdowns();
-  element<HTMLButtonElement>('create').disabled = opening;
-  element<HTMLButtonElement>('join').disabled = opening;
+  renderAdmission();
   const roomStatus = online && snapshot?.members.length === 1 && host ? 'Connected · waiting for a guest' : connection;
   status.textContent = active
     ? [roomStatus, pageMessage].filter(Boolean).join(' · ')
@@ -581,37 +664,7 @@ function render() {
   const guestControls = element<HTMLInputElement>('guest-controls');
   if (!updatingRoom) guestControls.checked = snapshot?.guestControls === true;
   guestControls.disabled = !online || updatingRoom;
-  element('members').replaceChildren(...(snapshot?.members.slice().sort((a, b) => Number(b.role === 'host') - Number(a.role === 'host')).map((m) => {
-    const item = document.createElement('li');
-    const name = document.createElement('span');
-    const holding = snapshot?.songTurn?.memberId === m.memberId;
-    item.dataset.memberId = m.memberId;
-    name.className = 'member-name';
-    name.textContent = m.displayName + ' · ' + (m.role === 'host' ? 'Host' : 'Guest') + (m.connected ? '' : ' · reconnecting');
-    name.title = name.textContent;
-    if (holding) {
-      const turnLabel = document.createElement('span');
-      turnLabel.className = 'visually-hidden';
-      turnLabel.textContent = ' · turn to pick';
-      name.append(turnLabel);
-    }
-    const avatar = memberAvatar(m, holding);
-    reactions.attachBadge(m.memberId, avatar);
-    item.append(avatar, name);
-    if (host && m.role === 'guest') {
-      const remove = document.createElement('button');
-      remove.textContent = 'Remove';
-      remove.setAttribute('aria-label', 'Remove ' + m.displayName);
-      remove.disabled = !online || updatingRoom;
-      remove.onclick = () => {
-        if (confirm('Remove ' + m.displayName + '? Existing invite links will expire.')) {
-          void updateRoom('remove', { memberId: m.memberId });
-        }
-      };
-      item.append(' ', remove);
-    }
-    return item;
-  }) ?? []));
+  renderMembers();
   const entries = snapshot?.queue ?? [];
   const editable = online && canControl() && !roomActionPending();
   const clearUpNext = element<HTMLButtonElement>('clear-up-next');
@@ -758,9 +811,10 @@ function waitForRoom(session: Membership, revision = 0): Promise<boolean> {
   });
 }
 
-async function leave() {
-  if (!membership || leaving) return;
-  if (ownMember()?.role === 'host' && !confirm('End the Jam for everyone?')) return;
+async function leave(forAccount = false): Promise<boolean> {
+  if (!membership) return true;
+  if (leaving) return false;
+  if (!forAccount && ownMember()?.role === 'host' && !confirm('End the Jam for everyone?')) return false;
   leaving = true;
   render();
   try {
@@ -769,7 +823,7 @@ async function leave() {
   } catch (error) {
     if (error instanceof ApiError && ['ROOM_ENDED', 'INVALID_CREDENTIAL'].includes(error.message)) {
       clearRoom(describe(error));
-    } else if (confirm('Departure could not be confirmed. Leave this device now? Your seat expires if you do not reconnect.')) {
+    } else if (!forAccount && confirm('Departure could not be confirmed. Leave this device now? Your seat expires if you do not reconnect.')) {
       clearRoom('Left on this device. The room service could not confirm departure.');
     } else if (!connected()) {
       void connect();
@@ -778,6 +832,7 @@ async function leave() {
     leaving = false;
     render();
   }
+  return !membership;
 }
 
 element('room-form').onsubmit = (event) => { event.preventDefault(); void enter(false); };
@@ -873,17 +928,20 @@ setInterval(() => {
 setInterval(probe, 20_000);
 setInterval(retryCommands, 4000);
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void profiles.restore();
   if (!document.hidden && membership) {
     probe();
     applyTimeline();
   }
 });
 window.addEventListener('online', () => {
+  void profiles.restore(true).then(() => profiles.sync());
   if (!socketOpen()) void connect();
   else probe();
 });
 
 readInviteFragment();
+void profiles.restore().then(() => profiles.sync());
 try {
   const stored = JSON.parse(readStored('sessionStorage', sessionKey) ?? 'null') as Membership | null;
   if (stored && roomPattern.test(stored.roomId) && opaque.test(stored.credential)) {

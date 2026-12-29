@@ -57,6 +57,9 @@ dependencies:
   url_launcher: ^6.3.2
   flutter_secure_storage: ^11.2.0
   unorm_dart: ^0.3.4
+  image_picker: ^1.2.4
+  image_picker_android: ^0.8.13+26
+  image_picker_platform_interface: ^2.11.2
 
 dev_dependencies:
   flutter_test:

@@ -274,6 +274,8 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: _Avatar(
+                      jam: widget.jam,
+                      memberId: message.senderId,
                       name: message.senderName,
                       size: 28,
                       color: const Color(0xFF755466),

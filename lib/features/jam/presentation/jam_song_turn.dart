@@ -340,7 +340,7 @@ mixin _JamSongTurnFlow on State<_JamRoom>, WidgetsBindingObserver {
         builder: (context) => _TurnPanel(
           title: passing ? 'Pass my turn' : 'Give a turn',
           child: ListenableBuilder(
-            listenable: jam,
+            listenable: Listenable.merge([jam, jam.profiles]),
             builder: (context, _) {
               final candidates = _turnTargets();
               return ListView(
@@ -360,9 +360,11 @@ mixin _JamSongTurnFlow on State<_JamRoom>, WidgetsBindingObserver {
                   for (final member in candidates)
                     _TurnOption(
                       key: ValueKey(member.id),
-                      title: member.name,
+                      title: jam.profiles.value[member.id]?.name ?? member.name,
                       subtitle: member.host ? 'Host' : 'Guest',
                       leading: _Avatar(
+                        jam: jam,
+                        memberId: member.id,
                         name: member.name,
                         color: const Color(0xFF6B4056),
                         size: 34,

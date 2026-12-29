@@ -42,6 +42,7 @@ class _Room {
     chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
     when(() => jam.chat).thenReturn(chat);
     when(() => jam.reactions).thenReturn(reactions);
+    when(() => jam.profiles).thenReturn(ValueNotifier(const {}));
     when(() => jam.addListener(any())).thenAnswer(
       (call) =>
           _updates.addListener(call.positionalArguments.single as VoidCallback),

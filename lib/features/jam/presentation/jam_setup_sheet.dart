@@ -34,6 +34,7 @@ class _JamSheetState extends State<_JamSheet> {
   @override
   void initState() {
     super.initState();
+    unawaited(jam.account?.refresh());
     if (_invite case final invite?) {
       _url.text = jam.transport.baseUrl
           .replace(
@@ -44,7 +45,11 @@ class _JamSheetState extends State<_JamSheet> {
     }
     unawaited(
       jam.previousName().then((name) {
-        if (mounted && !_nameEdited) setState(() => _name.text = name);
+        if (mounted && !_nameEdited) {
+          setState(
+            () => _name.text = jam.account?.profile?.displayName ?? name,
+          );
+        }
       }),
     );
   }
@@ -137,7 +142,7 @@ class _JamSheetState extends State<_JamSheet> {
   Future<void> _submit() async {
     if (_busy || jam.joined) return;
     final create = _create;
-    final name = _name.text;
+    final name = _setupProfile?.displayName ?? _name.text;
     final invite = create ? null : _parseInvite();
     if (normalizeJamName(name) == null || (!create && invite == null)) return;
     FocusScope.of(context).unfocus();
@@ -192,12 +197,74 @@ class _JamSheetState extends State<_JamSheet> {
     _inviteChanged(pasted);
   }
 
+  MusiiProfile? get _setupProfile =>
+      jam.account?.supported == false ? null : jam.account?.profile;
+
+  Future<void> _chooseNewProfile() async {
+    if (await _confirm(
+          'Start a separate Musii profile?',
+          'The next Jam you join or start will create a new account with a different username.',
+          'Use a new profile',
+        ) &&
+        mounted) {
+      await jam.account?.allowNewProfile();
+    }
+  }
+
+  Widget _setupProfileSummary(MusiiProfile profile) => Padding(
+    padding: _setupFieldPadding,
+    child: Row(
+      children: [
+        MusiiAvatar(
+          displayName: profile.displayName,
+          profile: profile,
+          image: profile.hasAvatar
+              ? jam.account!.repository.avatarUri(profile)
+              : null,
+          headers: jam.account!.avatarHeaders,
+        ),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _create ? 'Starting as' : 'Joining as',
+                style: const TextStyle(color: _secondary),
+              ),
+              Text(
+                profile.displayName,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
   Widget _setup(BuildContext context) {
     final invite = _create ? null : _parseInvite();
-    final validName = normalizeJamName(_name.text) != null;
-    final canSubmit = !_busy && validName && (_create || invite != null);
+    final account = jam.account;
+    final profile = _setupProfile;
+    final needsSignIn = account?.needsSignIn == true;
+    final restoring = account?.restoring == true;
+    final validation = account?.supported == true
+        ? validateProfileName(_name.text)
+        : normalizeJamName(_name.text) == null
+        ? jamStatusMessage('INVALID_NAME')
+        : null;
+    final validName = profile != null || validation == null;
+    final canSubmit =
+        !_busy &&
+        !restoring &&
+        !needsSignIn &&
+        validName &&
+        (_create || invite != null);
     final title = _create ? 'Start a Jam' : 'Join a Jam';
-    final action = _create ? 'Create room' : 'Join room';
+    final action = account?.supported == true
+        ? (_create ? 'Start Jam' : 'Join Jam')
+        : (_create ? 'Create room' : 'Join room');
     final error = _create ? _createError : _joinError;
 
     return _JamSetupSurface(
@@ -347,23 +414,32 @@ class _JamSheetState extends State<_JamSheet> {
                         ),
                       ),
                     ],
-                    _JamSetupField(
-                      label: 'Display name',
-                      error: !validName && _name.text.isNotEmpty
-                          ? jamStatusMessage('INVALID_NAME')
-                          : null,
-                      field: CupertinoTextField(
-                        controller: _name,
-                        focusNode: _nameFocus,
-                        decoration: null,
+                    if (profile != null)
+                      _setupProfileSummary(profile)
+                    else if (restoring)
+                      Padding(
                         padding: _setupFieldPadding,
-                        style: _setupFieldStyle,
-                        textCapitalization: TextCapitalization.words,
-                        autofillHints: const [AutofillHints.nickname],
-                        enabled: !_busy,
-                        onChanged: _nameChanged,
+                        child: Semantics(
+                          label: 'Loading Musii profile',
+                          child: const CupertinoActivityIndicator(),
+                        ),
+                      )
+                    else if (!needsSignIn)
+                      _JamSetupField(
+                        label: 'Display name',
+                        error: _name.text.isNotEmpty ? validation : null,
+                        field: CupertinoTextField(
+                          controller: _name,
+                          focusNode: _nameFocus,
+                          decoration: null,
+                          padding: _setupFieldPadding,
+                          style: _setupFieldStyle,
+                          textCapitalization: TextCapitalization.words,
+                          autofillHints: const [AutofillHints.nickname],
+                          enabled: !_busy,
+                          onChanged: _nameChanged,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -373,48 +449,63 @@ class _JamSheetState extends State<_JamSheet> {
                   child: _JamSetupError(error),
                 ),
               SizedBox(height: _create ? AppSpacing.xxl : AppSpacing.lg),
-              Semantics(
-                enabled: canSubmit,
-                child: CupertinoButton.filled(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
+              if (needsSignIn && account != null) ...[
+                const Text('Sign in to use your existing Musii account.'),
+                CupertinoButton.filled(
+                  onPressed: () => showMusiiProfileForm(
+                    context,
+                    account,
+                    ProfileOperation.signIn,
                   ),
-                  minimumSize: const Size.fromHeight(54),
-                  borderRadius: const BorderRadius.all(Radius.circular(24)),
-                  color: _setupAction,
-                  disabledColor: _submitting ? _setupAction : _setupDisabled,
-                  pressedOpacity: 1,
-                  onPressed: canSubmit ? _submit : null,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Opacity(
-                        opacity: _submitting ? 0 : 1,
-                        child: Text(
-                          action,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w600,
-                            color: canSubmit
-                                ? CupertinoColors.white
-                                : const Color(0xFFE2D7E9),
+                  child: const Text('Sign In'),
+                ),
+                CupertinoButton(
+                  onPressed: _chooseNewProfile,
+                  child: const Text('Use a New Profile'),
+                ),
+              ] else
+                Semantics(
+                  enabled: canSubmit,
+                  child: CupertinoButton.filled(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    minimumSize: const Size.fromHeight(54),
+                    borderRadius: const BorderRadius.all(Radius.circular(24)),
+                    color: _setupAction,
+                    disabledColor: _submitting ? _setupAction : _setupDisabled,
+                    pressedOpacity: 1,
+                    onPressed: canSubmit ? _submit : null,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Opacity(
+                          opacity: _submitting ? 0 : 1,
+                          child: Text(
+                            action,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w600,
+                              color: canSubmit
+                                  ? CupertinoColors.white
+                                  : const Color(0xFFE2D7E9),
+                            ),
                           ),
                         ),
-                      ),
-                      if (_submitting)
-                        Semantics(
-                          label: _create ? 'Creating room' : 'Joining room',
-                          liveRegion: true,
-                          child: const CupertinoActivityIndicator(
-                            color: CupertinoColors.white,
+                        if (_submitting)
+                          Semantics(
+                            label: _create ? 'Creating room' : 'Joining room',
+                            liveRegion: true,
+                            child: const CupertinoActivityIndicator(
+                              color: CupertinoColors.white,
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -474,7 +565,12 @@ class _JamSheetState extends State<_JamSheet> {
                                 onRemoveGuest: _removeGuest,
                               ),
                             )
-                          : _setup(context),
+                          : jam.account == null
+                          ? _setup(context)
+                          : ListenableBuilder(
+                              listenable: jam.account!,
+                              builder: (context, _) => _setup(context),
+                            ),
                     ),
                   );
                 },

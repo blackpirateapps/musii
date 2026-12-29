@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/bootstrap/providers.dart';
 import '../../../core/storage/secure_credential_store.dart';
+import '../../musii_profile/presentation/musii_profile_providers.dart';
 import '../data/jam_controller.dart';
 import '../data/jam_transport.dart';
 import '../domain/jam_protocol.dart';
@@ -13,6 +14,7 @@ final jamControllerProvider = Provider<JamController?>((ref) {
   if (url == null) return null;
   final controller = JamController(
     transport: JamTransport(url),
+    account: ref.watch(musiiAccountProvider),
     storage: ref.watch(secureCredentialStoreProvider),
     audio: ref.watch(musiiAudioHandlerProvider),
     catalog: ref.watch(youtubeMusicRepositoryProvider),

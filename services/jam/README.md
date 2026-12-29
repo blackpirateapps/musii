@@ -117,3 +117,61 @@ Switch to **YouTube player** for an audible test, keep the tab foregrounded, and
 - **Room works locally but not after deployment**. Confirm the URL in the APK build, the Worker route and Durable Object migration in Workers & Pages, and Free usage for the relevant operation.
 
 The browser uses YouTube's visible player and retains its standard controls. Musii Android uses the existing on-device YouTube Music resolver. Review the resolver and [YouTube developer policies](https://developers.google.com/youtube/terms/developer-policies-guide) before enabling public builds.
+
+## Permanent Musii profiles
+
+A profile is optional for music playback. Android and the browser provision an account after the first authenticated Jam admission. Android stores the account token, cached profile, and pending provisioning receipt in origin-scoped secure storage. The browser uses an HttpOnly, Secure, SameSite=Strict `__Host-` session cookie on HTTPS, with an HttpOnly provisioning cookie and same-origin mutation checks. The browser's tab storage retains its existing temporary Jam credentials and can remember an admitted room while provisioning is pending.
+
+An account can set a password to sign in on another device. Passwordless access relies on an existing authenticated session. Musii has no password reset or unauthenticated recovery. Sessions can renew up to 180 days from an authenticated renewal. Changing a password revokes other account sessions and keeps the current session. Sign-out and deletion in the app use the existing Jam leave flow. A host's confirmed departure ends the room. Account deletion revokes every account session and clears public profile data. Existing chat and queue credits retain the display name recorded when they were written.
+
+### Local development with profiles
+
+The default Wrangler config keeps profiles disabled and supports the legacy setup documented above. The local config uses emulated D1 and R2 resources and a separate Worker name.
+
+```sh
+cd services/jam
+npm ci
+npx wrangler d1 migrations apply ACCOUNT_DB --local --config wrangler.local.jsonc
+npm run dev -- --config wrangler.local.jsonc --ip 127.0.0.1
+```
+
+Run `npm run check`, `npm test`, and `npm run test:browser`. The browser command runs the existing suite with profiles disabled, then the profile suite with an isolated local database and bucket. To trigger the cleanup cron during local development, call `http://127.0.0.1:8787/cdn-cgi/local/scheduled`. Use the existing `adb reverse` procedure with a CI-built debug APK for Android device testing.
+
+### Configure and stage on Cloudflare
+
+1. Create a D1 database for Musii accounts and a private R2 bucket for avatars, or use an existing private bucket with the dedicated Musii prefix. Use separate resources for staging and production.
+2. Add the bindings in your deployment config using the shapes in [wrangler.local.jsonc](wrangler.local.jsonc). Use the actual D1 database UUID for `ACCOUNT_DB` and the bucket name for `PROFILE_AVATARS`. Add the `PROFILE_LIMIT` and `PROFILE_AUTH_LIMIT` bindings and the five-minute cron. Keep the existing `ROOMS` namespace and migration tags.
+3. Apply [0001_profiles.sql](migrations/0001_profiles.sql) in staging with `npx wrangler d1 migrations apply ACCOUNT_DB --remote --config <staging-config>`. The avatar keys have the form `musii/profiles/avatars/<random>.png`. R2 displays the prefix as folders once the first object is uploaded. Keep public bucket access disabled. [R2 objects and prefixes](https://developers.cloudflare.com/r2/objects/)
+4. Use Workers Paid for the CPU budget required by Argon2id. Build with `npm run build` and validate the config with `npx wrangler deploy --dry-run --config <staging-config>`. Enable staging by setting `MUSII_PROFILES=enabled`. Measure sign-in, password changes, and avatar uploads against the deployed runtime and check that cleanups run. The local harness exercises the same password implementation and D1/R2 calls. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+5. Test the installed release APK and a browser together before enabling the bindings for production. Users should be able to enter existing rooms, send chat and playback commands, and restore membership. Verify a new APK against the legacy Worker too. Apply production bindings, migrations, and releases only after the production change is authorized.
+
+To disable the feature, set `MUSII_PROFILES=disabled` or remove the variable. Keep D1, R2, and the cleanup cron bound so pending cleanup can finish. Existing Jam admission and playback stay available. To re-enable profiles, restore the flag with the original resources. Roll back application code with profile data and the existing Durable Object namespace retained.
+
+### Profile API
+
+Profile routes live under `/api/v1/profiles`. Responses use structured `{code}` errors. Android uses `Authorization: Bearer <account-token>` for private profile requests. Browser account requests send `X-Musii-Profile: 1`; POST requests also require the browser's same-origin `Origin`. Account and Jam credentials serve separate endpoints.
+
+| Route | Method | Contract |
+| --- | --- | --- |
+| `capabilities` | GET | Returns `musiiProfiles` when the feature flag and bindings are ready. |
+| `prepare` | POST | Sets the browser's provisioning cookie before the first provisioning attempt. |
+| `provision` | POST | Accepts `roomId`, temporary Jam `credential`, and a random Android `intent` or the browser's intent cookie. A committed receipt restores the same new session for up to two days. |
+| `link` | POST | Associates a proved room membership with the authenticated account. Takes `roomId` and temporary Jam `credential`. |
+| `sign-in`, `sign-out`, `renew` | POST | Signs in with username/password, revokes this session, or extends its expiration when due. |
+| `me` | GET | Returns the authenticated profile. |
+| `display-name`, `username` | POST | Saves a validated field. Use `profileRevision` to detect a stale edit. Username claims are case-insensitive and limited to one change per hour. |
+| `username-availability` | POST | Checks a normalized username for an authenticated editor. The unique D1 constraint decides concurrent claims. |
+| `password` | POST | Accepts a new password and the current password when one exists. Passwords use at least 15 characters and at most 1,024 UTF-8 bytes. |
+| `avatar`, `remove-avatar` | POST | Uploads a 256 × 256 PNG up to 280 KiB, or clears the current object. `X-Musii-Avatar-Revision` protects against a stale write. |
+| `avatars/<userId>/<avatarRevision>` | GET | Serves the current version to its authenticated owner or a valid room member. For room access, use `X-Musii-Room: <roomId>` and the Jam bearer. |
+| `delete` | POST | Takes the confirmed username and, where configured, the account's current password. A short-lived receipt makes repeated deletion requests safe. |
+
+A returning Android client can pass `X-Musii-Account` on create or join. The browser opts in with `X-Musii-Profile: 1`. The Worker resolves the display name from the authenticated account before admission. Updated clients opt in separately with `musiiProfiles: true` in their existing socket ticket. The Worker sends `musii_profiles` frames to opted-in sockets, carrying a revisioned public roster alongside the existing `musii-jam.v1` stream.
+
+### Manual profile smoke test
+
+- Start and join with a fresh client, then repeat with a saved Jam name. Try an expired invite and a full room. Open Settings during setup and after completion. Reopen the app and confirm the same username and default avatar.
+- Change an avatar from the gallery and camera, cancel a crop, remove a saved photo, and retry an interrupted upload. Check gesture navigation, TalkBack, high text scaling, and both appearance themes on Android.
+- Join from Android and a browser with different accounts. Open chat, start playback, and rename or change one avatar while the other participant edits the queue. Confirm current roster updates, original chat and queue attribution, and avatar restoration on reconnect.
+- Set a password on an authenticated Android device and sign into a separate browser or phone. Change the password, then confirm the other account session needs sign-in again. Test both sign-out warning paths and delete a test account with the correct confirmation. Check that the music service connections remain available.
+- Repeat room admission with an existing release and a Worker without the profile flag. Simulate unavailable account storage and verify that room admission, existing queue commands, and playback continue.
