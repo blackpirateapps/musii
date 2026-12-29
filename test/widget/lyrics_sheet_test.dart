@@ -93,7 +93,10 @@ class FakePlaybackRepository implements PlaybackRepository {
   Future<void> playLast(Track track) async {}
 
   @override
-  Future<void> addTracksToQueue(List<Track> tracks) async {}
+  Future<void> addTracksToQueue(
+    List<Track> tracks, {
+    bool next = false,
+  }) async {}
 
   @override
   Future<void> reorderQueue(int oldIndex, int newIndex) async {}

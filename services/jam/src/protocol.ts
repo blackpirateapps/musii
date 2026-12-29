@@ -66,6 +66,7 @@ export type Snapshot = {
   inviteVersion?: number;
   canGoPrevious?: boolean;
   collectionPlayback?: boolean;
+  enqueueNext?: true;
   collectionQueueLimit?: number;
   clearUpNext?: boolean;
   chat?: boolean;
@@ -92,9 +93,9 @@ export type TurnData = {
 export const isTurnAction = (action: unknown): action is TurnAction =>
   action === 'giveTurn' || action === 'endTurn' || action === 'passTurn' || action === 'pickTurn';
 export type CollectionData = { tracks: Track[]; largeQueue?: true; collectionId?: string };
-export const isCollectionAction = (action: unknown): action is 'playCollection' | 'enqueueCollection' | 'appendCollection' =>
-  action === 'playCollection' || action === 'enqueueCollection' || action === 'appendCollection';
-export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
+export const isCollectionAction = (action: unknown): action is 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'appendCollection' =>
+  action === 'playCollection' || action === 'enqueueCollection' || action === 'enqueueNext' || action === 'appendCollection';
+export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
   | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'setSleepTimer' | 'cancelSleepTimer' | TurnAction;
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
@@ -238,6 +239,7 @@ export function command(value: Record<string, unknown>, supportsLargeQueue = fal
   if (action === 'clearUpNext') return { type: 'command', commandId, action };
   if (isCollectionAction(action)) {
     const { tracks, collectionId } = object(value.data);
+    if (action === 'enqueueNext' && collectionId !== undefined) throw new RequestError('INVALID_COMMAND');
     if ((action === 'appendCollection' || collectionId !== undefined) && !supportsLargeQueue) {
       throw new RequestError('INVALID_COMMAND');
     }

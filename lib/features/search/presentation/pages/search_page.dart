@@ -13,6 +13,7 @@ import '../../data/repositories/search_repository_impl.dart';
 import '../widgets/search_explore.dart';
 import '../widgets/search_filters_sheet.dart';
 import '../widgets/search_sections.dart';
+import '../../../library/presentation/widgets/track_selection.dart';
 
 enum _SearchScope {
   all('All'),
@@ -229,7 +230,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             const SearchExplore(),
           const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.md)),
         ],
-      ),
+      ).withTrackSelection(scopeId: (_input, _scope, _filtersSelected)),
     );
   }
 }

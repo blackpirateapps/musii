@@ -17,6 +17,7 @@ import '../../../youtube_music/presentation/youtube_music_search_provider.dart';
 import '../../../youtube_music/presentation/youtube_music_search_sliver.dart';
 import '../../data/repositories/search_repository_impl.dart';
 import '../../domain/search_relevance.dart';
+import '../../../library/presentation/widgets/track_selection.dart';
 
 class SearchSection {
   const SearchSection({
@@ -177,7 +178,7 @@ class SearchSection {
                   child: SizedBox(height: AppSpacing.md),
                 ),
               ],
-            ),
+            ).withTrackSelection(),
           ),
         ),
       ),

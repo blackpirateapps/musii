@@ -365,6 +365,42 @@ void main() {
     ]);
   });
 
+  testWidgets('Home song selection queues the chosen songs in tap order', (
+    tester,
+  ) async {
+    final tracks = [_second, _first];
+    when(() => catalog.saveTracks(tracks, preserveExisting: true))
+        .thenAnswer((_) async {});
+    when(() => playback.addTracksToQueue(tracks, next: true))
+        .thenAnswer((_) async {});
+    await tester.pumpWidget(home());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('YouTube Music').first);
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text(_second.title));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await tester.ensureVisible(find.text(_first.title));
+    await tester.tap(find.text(_first.title));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.text('Play Next'));
+    await tester.pumpAndSettle();
+    verifyInOrder([
+      () => catalog.saveTracks(tracks, preserveExisting: true),
+      () => playback.addTracksToQueue(tracks, next: true),
+    ]);
+    verifyNever(
+      () => playback.playTrack(
+        any(),
+        queue: any(named: 'queue'),
+        queueIndex: any(named: 'queueIndex'),
+      ),
+    );
+    expect(find.text('2 selected'), findsNothing);
+  });
+
   testWidgets(
     'album detail plays and shuffles tracks and reflects favourites',
     (tester) async {

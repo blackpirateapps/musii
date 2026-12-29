@@ -9,6 +9,7 @@ import '../providers/home_feed_provider.dart';
 import '../widgets/home_sections.dart';
 import '../widgets/song_row.dart';
 import '../widgets/track_overflow_sheet.dart';
+import '../widgets/track_selection.dart';
 
 class HomeTrackListPage extends ConsumerWidget {
   const HomeTrackListPage.history({super.key, required this.source})
@@ -90,7 +91,7 @@ class HomeTrackListPage extends ConsumerWidget {
               ),
             ),
           ],
-        ),
+        ).withTrackSelection(),
       ),
     );
   }

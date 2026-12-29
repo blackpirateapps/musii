@@ -67,10 +67,14 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
             result.error("invalid_id", "Invalid video ID", null)
             return
         }
-        if (call.method == "createPrivatePlaylist" && videoId != null && !videoIdPattern.matches(videoId)) {
-            result.error("invalid_id", "Invalid video ID", null)
-            return
-        }
+        val playlistVideos = if (call.method == "createPrivatePlaylist") {
+            val ids = call.argument<List<*>>("videoIds") ?: listOfNotNull(videoId)
+            if (ids.any { it !is String || !videoIdPattern.matches(it) }) {
+                result.error("invalid_id", "Invalid video ID", null)
+                return
+            }
+            ids.filterIsInstance<String>()
+        } else emptyList()
         val nonce = call.argument<String>("nonce")
         if (isHistory && !YouTubeMusicHistory.validNonce(nonce)) {
             result.error("invalid_nonce", null, null)
@@ -127,7 +131,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                     "createPrivatePlaylist" -> catalog.createPrivatePlaylist(
                         call.argument<String>("title").orEmpty(),
                         call.argument<String>("description"),
-                        videoId,
+                        playlistVideos,
                         session!!,
                     )
                     "addToPlaylist" -> catalog.addToPlaylist(

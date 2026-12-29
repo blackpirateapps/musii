@@ -8,7 +8,9 @@ import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/result/result.dart';
 import 'package:musii/core/database/app_database.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/library/presentation/widgets/song_row.dart';
 import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
+import 'package:musii/features/library/presentation/widgets/track_selection.dart';
 import 'package:musii/features/listenbrainz/data/listenbrainz_api.dart';
 import 'package:musii/features/listenbrainz/data/listenbrainz_repository.dart';
 import 'package:musii/features/listenbrainz/presentation/listenbrainz_providers.dart';
@@ -116,6 +118,61 @@ void main() {
     await tester.tap(find.text('Track actions'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'selection adds multiple songs through the existing playlist picker',
+    (tester) async {
+      final other = _track.copyWith(
+        id: 'youtube_second',
+        title: 'Another song',
+        youtubeVideoId: 'abcdefghijk',
+      );
+      when(() => catalog.saveTracks([other, _track], preserveExisting: true))
+          .thenAnswer((_) async {});
+      when(() => playlists.addTracksToPlaylist('night', [other.id, _track.id]))
+          .thenAnswer((_) async => const Success(null));
+
+      var taps = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            youtubeMusicRepositoryProvider.overrideWithValue(catalog),
+            playlistsProvider.overrideWith((_) => Stream.value([playlist])),
+            playlistTracksProvider('night')
+                .overrideWith((_) => Stream.value([])),
+            playlistRepositoryProvider.overrideWithValue(playlists),
+          ],
+          child: CupertinoApp(
+            home: CupertinoPageScaffold(
+              child: TrackSelectionScope(
+                child: ListView(
+                  children: [
+                    for (final track in [_track, other])
+                      SongRow(track: track, onTap: () => taps++),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.longPress(find.text(other.title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_track.title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to Playlist'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 songs selected'), findsOneWidget);
+      await tester.tap(find.text('Late Night'));
+      await tester.pumpAndSettle();
+
+      verify(
+        () => playlists.addTracksToPlaylist('night', [other.id, _track.id]),
+      ).called(1);
+      expect(find.text('2 selected'), findsNothing);
+      expect(taps, 0);
+    },
+  );
 
   testWidgets('Now Playing shows ListenBrainz stats for the selected track', (
     tester,

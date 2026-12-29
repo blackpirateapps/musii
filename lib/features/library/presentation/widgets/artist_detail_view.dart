@@ -14,6 +14,7 @@ import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
 import 'home_surfaces.dart';
 import 'song_row.dart';
+import 'track_selection.dart';
 
 const artistSongPreviewCount = 3;
 const _primaryPlayColor = Color(0xFFD61555);
@@ -182,7 +183,7 @@ class ArtistDetailView extends ConsumerWidget {
                               child: _ArtistBottomClearance(),
                             ),
                           ],
-                        ),
+                        ).withTrackSelection(),
                       ),
                     ],
                   ),
@@ -435,7 +436,7 @@ class ArtistSongsPage extends StatelessWidget {
           songs,
           const SliverToBoxAdapter(child: _ArtistBottomClearance()),
         ],
-      ),
+      ).withTrackSelection(),
     ),
   );
 }

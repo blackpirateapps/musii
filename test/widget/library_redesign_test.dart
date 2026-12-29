@@ -689,7 +689,11 @@ void main() {
         find.descendant(of: drive, matching: find.text('Same Song')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Download for Offline'), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(find.text('Download for Offline'), findsNothing);
+      expect(find.text('Add to Playlist'), findsOneWidget);
+      expect(find.text('Play Next'), findsOneWidget);
+      expect(find.text('Add to Queue'), findsOneWidget);
     },
   );
 

@@ -23,6 +23,7 @@ import '../widgets/song_row.dart';
 import '../widgets/track_overflow_sheet.dart';
 import 'album_detail_page.dart';
 import 'artist_detail_page.dart';
+import '../widgets/track_selection.dart';
 
 enum LibraryCategory {
   albums('Albums', [LibrarySort.artist, LibrarySort.releaseYear]),
@@ -661,7 +662,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             child: SizedBox(height: scope == null ? 100 : AppSpacing.md),
           ),
         ],
-      ),
+      ).withTrackSelection(scopeId: (category, scope, account, _filter)),
     );
   }
 }

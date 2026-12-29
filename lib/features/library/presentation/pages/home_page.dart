@@ -17,6 +17,7 @@ import '../widgets/home_sections.dart';
 import '../widgets/home_surfaces.dart';
 import '../widgets/home_youtube_sections.dart';
 import 'home_track_list_page.dart';
+import '../widgets/track_selection.dart';
 
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
@@ -193,7 +194,7 @@ class _HomePageState extends ConsumerState<HomePage>
                             const SliverToBoxAdapter(child: HomeDriveSetup()),
                           SliverToBoxAdapter(child: SizedBox(height: bottom)),
                         ],
-                      );
+                      ).withTrackSelection(scopeId: source);
                     },
                   ),
                 ),

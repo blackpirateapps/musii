@@ -18,6 +18,7 @@ abstract class PlaylistRepository {
     String name, {
     String? description,
     String? initialTrackId,
+    List<String> initialTrackIds = const [],
     bool syncWithYouTubeMusic = false,
   });
   Future<Result<void, AppFailure>> renamePlaylist(
@@ -28,6 +29,10 @@ abstract class PlaylistRepository {
   Future<Result<void, AppFailure>> addTrackToPlaylist(
     String playlistId,
     String trackId,
+  );
+  Future<Result<void, AppFailure>> addTracksToPlaylist(
+    String playlistId,
+    List<String> trackIds,
   );
   Future<Result<void, AppFailure>> removeTrackFromPlaylist(
     String playlistId,

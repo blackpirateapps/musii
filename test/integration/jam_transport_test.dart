@@ -111,6 +111,7 @@ void main() {
         'revision': 1,
         'playbackRevision': 0,
         'collectionPlayback': true,
+        'enqueueNext': true,
         'collectionQueueLimit': 200,
         'queue': [],
         'members': [
@@ -251,6 +252,19 @@ void main() {
         commands.expand(
           (item) =>
               (item['data']['tracks'] as List).map((track) => track['videoId']),
+        ),
+        queued.map((song) => song.youtubeVideoId),
+      );
+
+      commands.clear();
+      await jam
+          .enqueueCollection(queued, next: true)
+          .timeout(const Duration(seconds: 5));
+      expect(commands.single['action'], 'enqueueNext');
+      expect(commands.single['data']['collectionId'], isNull);
+      expect(
+        (commands.single['data']['tracks'] as List).map(
+          (track) => track['videoId'],
         ),
         queued.map((song) => song.youtubeVideoId),
       );

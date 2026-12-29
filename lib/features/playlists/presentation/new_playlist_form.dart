@@ -7,6 +7,7 @@ import '../../library/domain/entities/music_entities.dart';
 Future<bool> showNewPlaylistForm(
   BuildContext context, {
   Track? initialTrack,
+  List<Track> initialTracks = const [],
 }) async =>
     await showCupertinoSheet<bool>(
       context: context,
@@ -14,6 +15,7 @@ Future<bool> showNewPlaylistForm(
       topGap: 0.14,
       scrollableBuilder: (_, controller) => _NewPlaylistForm(
         initialTrack: initialTrack,
+        initialTracks: initialTracks,
         scrollController: controller,
       ),
     ) ??
@@ -22,10 +24,12 @@ Future<bool> showNewPlaylistForm(
 class _NewPlaylistForm extends ConsumerStatefulWidget {
   const _NewPlaylistForm({
     required this.initialTrack,
+    required this.initialTracks,
     required this.scrollController,
   });
 
   final Track? initialTrack;
+  final List<Track> initialTracks;
   final ScrollController scrollController;
 
   @override
@@ -55,13 +59,21 @@ class _NewPlaylistFormState extends ConsumerState<_NewPlaylistForm> {
       _saving = true;
       _error = null;
     });
-    final result = await ref
-        .read(playlistRepositoryProvider)
-        .createPlaylist(
-          _name.text.trim(),
-          initialTrackId: widget.initialTrack?.id,
-          syncWithYouTubeMusic: _sync,
-        );
+    final repository = ref.read(playlistRepositoryProvider);
+    final name = _name.text.trim();
+    final result = widget.initialTracks.isEmpty
+        ? await repository.createPlaylist(
+            name,
+            initialTrackId: widget.initialTrack?.id,
+            syncWithYouTubeMusic: _sync,
+          )
+        : await repository.createPlaylist(
+            name,
+            initialTrackIds: widget.initialTracks
+                .map((track) => track.id)
+                .toList(),
+            syncWithYouTubeMusic: _sync,
+          );
     if (!mounted) return;
     if (result.isSuccess) {
       Navigator.pop(context, true);
@@ -77,8 +89,9 @@ class _NewPlaylistFormState extends ConsumerState<_NewPlaylistForm> {
   Widget build(BuildContext context) {
     final account = ref.watch(activeYouTubeMusicAccountProvider);
     final canSyncTrack =
-        widget.initialTrack == null ||
-        widget.initialTrack?.youtubeVideoId != null;
+        (widget.initialTrack == null ||
+            widget.initialTrack?.youtubeVideoId != null) &&
+        widget.initialTracks.every((track) => track.youtubeVideoId != null);
     final background = CupertinoColors.systemGroupedBackground.resolveFrom(
       context,
     );

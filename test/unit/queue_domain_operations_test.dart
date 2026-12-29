@@ -235,13 +235,21 @@ void main() {
         await handler.addTracksToQueue([trackA, trackB]);
         final currentItem = handler.currentSnapshot.currentQueueItem;
         await handler.addTracksToQueue([trackC, trackB]);
+        await handler.addTracksToQueue([trackF, trackE], next: true);
 
         final snapshot = handler.currentSnapshot;
-        expect(snapshot.queue, [trackA, trackB, trackC, trackB]);
+        expect(snapshot.queue, [
+          trackA,
+          trackF,
+          trackE,
+          trackB,
+          trackC,
+          trackB,
+        ]);
         expect(snapshot.currentQueueItem, currentItem);
         expect(
           snapshot.queueItems.map((item) => item.id).toSet(),
-          hasLength(4),
+          hasLength(6),
         );
         expect(snapshot.isPlaying, isFalse);
         verifyNever(() => mockCache.getOrDownloadTrack(any()));

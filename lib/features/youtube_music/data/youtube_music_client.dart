@@ -310,12 +310,14 @@ class YouTubeMusicClient {
     required String cookie,
     String? description,
     String? videoId,
+    List<String> videoIds = const [],
   }) async {
     try {
       final response = await _request('createPrivatePlaylist', {
         'title': title,
         'description': ?description,
         'videoId': ?videoId,
+        if (videoIds.isNotEmpty) 'videoIds': videoIds,
         'cookie': cookie,
       });
       final id = response['playlistId'];

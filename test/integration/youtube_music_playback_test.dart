@@ -73,8 +73,11 @@ class _JamDelegate implements JamPlaybackDelegate {
   }
 
   @override
-  Future<void> enqueueCollection(List<Track> tracks) async {
-    actions.add(JamAction.enqueueCollection);
+  Future<void> enqueueCollection(
+    List<Track> tracks, {
+    bool next = false,
+  }) async {
+    actions.add(next ? JamAction.enqueueNext : JamAction.enqueueCollection);
     collection = tracks;
   }
 

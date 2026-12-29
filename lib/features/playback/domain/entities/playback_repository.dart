@@ -36,7 +36,7 @@ abstract class PlaybackRepository {
   Future<void> playNext(Track track);
   Future<void> moveQueueItemNext(String queueItemId);
   Future<void> playLast(Track track);
-  Future<void> addTracksToQueue(List<Track> tracks);
+  Future<void> addTracksToQueue(List<Track> tracks, {bool next = false});
   Future<void> reorderQueue(int oldIndex, int newIndex);
   Future<void> moveQueueItem(String queueItemId, int destinationIndex);
   Future<void> removeFromQueue(int index);

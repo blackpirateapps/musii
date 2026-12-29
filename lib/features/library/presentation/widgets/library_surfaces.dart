@@ -18,6 +18,7 @@ import 'album_artwork.dart';
 import 'home_sections.dart';
 import 'home_surfaces.dart';
 import 'library_list_controls.dart';
+import 'track_selection.dart';
 
 const libraryGutter = 18.0;
 const libraryGridGap = AppSpacing.sm;
@@ -48,10 +49,12 @@ class LibraryScaffold extends StatelessWidget {
     super.key,
     required this.controller,
     required this.slivers,
+    this.songSelectionId,
   });
 
   final ScrollController controller;
   final List<Widget> slivers;
+  final Object? songSelectionId;
 
   @override
   Widget build(BuildContext context) {
@@ -81,7 +84,7 @@ class LibraryScaffold extends StatelessWidget {
                     child: SizedBox(height: AppSpacing.md),
                   ),
                 ],
-              ),
+              ).withTrackSelection(scopeId: songSelectionId),
             ),
           ],
         ),

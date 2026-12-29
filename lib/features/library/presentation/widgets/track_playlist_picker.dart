@@ -1,9 +1,9 @@
 part of 'track_overflow_sheet.dart';
 
 class _PlaylistChoices extends ConsumerStatefulWidget {
-  const _PlaylistChoices({required this.track, required this.onAdded});
+  const _PlaylistChoices({required this.tracks, required this.onAdded});
 
-  final Track track;
+  final List<Track> tracks;
   final VoidCallback onAdded;
 
   @override
@@ -30,7 +30,8 @@ class _PlaylistChoicesState extends ConsumerState<_PlaylistChoices> {
   Future<void> _newPlaylist() async {
     final created = await showNewPlaylistForm(
       context,
-      initialTrack: widget.track,
+      initialTrack: widget.tracks.length == 1 ? widget.tracks.single : null,
+      initialTracks: widget.tracks.length > 1 ? widget.tracks : const [],
     );
     if (created && mounted) widget.onAdded();
   }
@@ -38,10 +39,10 @@ class _PlaylistChoicesState extends ConsumerState<_PlaylistChoices> {
   Future<void> _addTo(Playlist playlist) async {
     final repository = ref.read(playlistRepositoryProvider);
     await _save(() async {
-      final result = await repository.addTrackToPlaylist(
-        playlist.id,
-        widget.track.id,
-      );
+      final ids = widget.tracks.map((track) => track.id).toList();
+      final result = ids.length == 1
+          ? await repository.addTrackToPlaylist(playlist.id, ids.single)
+          : await repository.addTracksToPlaylist(playlist.id, ids);
       return result.failureOrNull;
     });
   }
@@ -55,10 +56,16 @@ class _PlaylistChoicesState extends ConsumerState<_PlaylistChoices> {
           child: Column(
             children: [
               const SizedBox(height: 9),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: _TrackHeader(track: widget.track),
-              ),
+              if (widget.tracks.length == 1)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: _TrackHeader(track: widget.tracks.single),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text('${widget.tracks.length} songs selected'),
+                ),
               const SizedBox(height: 3),
               _SheetRow(
                 title: 'New Playlist',

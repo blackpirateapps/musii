@@ -323,6 +323,18 @@ test('collection commands preserve order and enforce playback permissions on the
   leader.send({ ...play, data: { tracks: fixtures } });
   await leader.until((event): event is Ack => event.type === 'command_ack' &&
     event.commandId === play.commandId && event.code === 'COMMAND_ID_REUSED');
+
+  assert.equal(playing.enqueueNext, true);
+  const next = { type: 'command', commandId: 'queue-next', action: 'enqueueNext', data: { tracks } };
+  listener.send(next);
+  assert.equal((await ack(listener, next.commandId)).code, 'HOST_ONLY');
+  leader.send(next);
+  const nextAck = await ack(leader, next.commandId);
+  assert.equal(nextAck.addedTracks, tracks.length);
+  const afterNext = await leader.until((event): event is Snapshot => snapshot(event) && event.revision === nextAck.revision);
+  assert.deepEqual(afterNext.active, playing.active);
+  assert.deepEqual(afterNext.queue.slice(tracks.length), playing.queue);
+  assert.deepEqual(afterNext.queue.slice(0, tracks.length).map(({ videoId }) => videoId), tracks.map(({ videoId }) => videoId));
 });
 
 test('the production Jam hostname associates with the Android release signer', async (t) => {

@@ -322,7 +322,7 @@ final class YouTubeMusicCatalog {
         return Collections.emptyMap();
     }
 
-    Map<String, Object> createPrivatePlaylist(String title, String description, String videoId,
+    Map<String, Object> createPrivatePlaylist(String title, String description, List<String> videoIds,
             YouTubeMusicSession session) throws IOException, ExtractionException {
         if (title.trim().isEmpty() || title.contains("<") || title.contains(">")) {
             throw new IllegalArgumentException("Invalid playlist name");
@@ -331,7 +331,7 @@ final class YouTubeMusicCatalog {
         fields.put("title", title);
         fields.put("description", description == null ? "" : description);
         fields.put("privacyStatus", "PRIVATE");
-        if (videoId != null) fields.put("videoIds", List.of(videoId));
+        if (!videoIds.isEmpty()) fields.put("videoIds", videoIds);
         JsonObject response = request("playlist/create", null, fields, null, null, session);
         String id = response.getString("playlistId", "");
         if (!id.matches("[A-Za-z0-9_-]{2,180}")) {

@@ -89,6 +89,7 @@ enum JamAction {
   playTrack,
   playCollection,
   enqueueCollection,
+  enqueueNext,
   appendCollection,
   play,
   pause,
@@ -117,6 +118,7 @@ enum JamAction {
   bool get isCollection =>
       this == playCollection ||
       this == enqueueCollection ||
+      this == enqueueNext ||
       this == appendCollection;
 
   bool get usesPlaybackRevision =>
@@ -124,6 +126,7 @@ enum JamAction {
       !isSleepTimer &&
       this != enqueue &&
       this != enqueueCollection &&
+      this != enqueueNext &&
       this != appendCollection &&
       this != playNext &&
       this != removeEntry &&
@@ -138,7 +141,7 @@ abstract interface class JamPlaybackDelegate {
   bool get locallySuspended;
   void intent(JamAction action, {Duration? position, Track? track});
   Future<void> playCollection(List<Track> tracks);
-  Future<void> enqueueCollection(List<Track> tracks);
+  Future<void> enqueueCollection(List<Track> tracks, {bool next = false});
   void suspendLocally();
   void playbackReady({bool reloaded = false});
   void playbackBuffering();
@@ -362,6 +365,7 @@ class JamSnapshot {
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       canGoPrevious = data['canGoPrevious'] as bool?,
       supportsCollectionPlayback = data['collectionPlayback'] == true,
+      supportsEnqueueNext = data['enqueueNext'] == true,
       collectionQueueLimit =
           (data['collectionQueueLimit'] as int? ?? jamMaxQueueEntries).clamp(
             jamMaxQueueEntries,
@@ -410,6 +414,7 @@ class JamSnapshot {
   final int inviteVersion;
   final bool? canGoPrevious;
   final bool supportsCollectionPlayback;
+  final bool supportsEnqueueNext;
   final int collectionQueueLimit;
   final bool supportsClearUpNext;
   final bool supportsChat;

@@ -147,6 +147,7 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
     String name, {
     String? description,
     String? initialTrackId,
+    List<String> initialTrackIds = const [],
     bool syncWithYouTubeMusic = false,
   }) async {
     try {
@@ -155,6 +156,7 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
         throw const ValidationFailure('Enter a playlist name.');
       }
       final notes = description?.trim();
+      var trackIds = [?initialTrackId, ...initialTrackIds];
       String? youtubePlaylistId;
       if (syncWithYouTubeMusic) {
         if (title.contains('<') || title.contains('>')) {
@@ -162,15 +164,25 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
             'Remove < or > from the playlist name.',
           );
         }
-        final videoId = initialTrackId == null
-            ? null
-            : await _requireVideoId(initialTrackId);
-        youtubePlaylistId = await _youtubeMusic.createPrivatePlaylist(
-          title,
-          description: notes,
-          videoId: videoId,
-          cookie: await _requireCookie(),
-        );
+        final videos = <String, String>{};
+        for (final trackId in trackIds) {
+          videos.putIfAbsent(await _requireVideoId(trackId), () => trackId);
+        }
+        trackIds = videos.values.toList();
+        final cookie = await _requireCookie();
+        youtubePlaylistId = videos.length <= 1
+            ? await _youtubeMusic.createPrivatePlaylist(
+                title,
+                description: notes,
+                videoId: videos.keys.firstOrNull,
+                cookie: cookie,
+              )
+            : await _youtubeMusic.createPrivatePlaylist(
+                title,
+                description: notes,
+                videoIds: videos.keys.toList(),
+                cookie: cookie,
+              );
       }
       final id = 'pl_${DateTime.now().microsecondsSinceEpoch}';
       await _database.transaction(() async {
@@ -187,8 +199,8 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
                 updatedAt: Value(DateTime.now()),
               ),
             );
-        if (initialTrackId != null) {
-          await _appendTrack(id, initialTrackId, 0);
+        for (final (index, trackId) in trackIds.indexed) {
+          await _appendTrack(id, trackId, index);
         }
       });
       return Result.success(id);
@@ -246,7 +258,14 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
   Future<Result<void, AppFailure>> addTrackToPlaylist(
     String playlistId,
     String trackId,
+  ) => addTracksToPlaylist(playlistId, [trackId]);
+
+  @override
+  Future<Result<void, AppFailure>> addTracksToPlaylist(
+    String playlistId,
+    List<String> trackIds,
   ) async {
+    if (trackIds.isEmpty) return const Result.success(null);
     final previous = _pendingAdditions[playlistId];
     final completion = Completer<void>();
     _pendingAdditions[playlistId] = completion.future;
@@ -262,29 +281,28 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
       }
       final entries = _database.playlistTracks;
       if (playlist.youtubePlaylistId case final youtubePlaylistId?) {
-        final existing =
-            await (_database.select(entries)
-                  ..where(
-                    (row) =>
-                        row.playlistId.equals(playlistId) &
-                        row.trackId.equals(trackId),
-                  )
-                  ..limit(1))
-                .getSingleOrNull();
-        if (existing != null) return const Result.success(null);
-        await _youtubeMusic.addToPlaylist(
-          youtubePlaylistId,
-          await _requireVideoId(trackId),
-          cookie: await _requireCookie(),
-        );
+        final current = await (_database.select(
+          entries,
+        )..where((row) => row.playlistId.equals(playlistId))).get();
+        final addedIds = current.map((row) => row.trackId).toSet();
+        final pending = [
+          for (final trackId in trackIds)
+            if (addedIds.add(trackId))
+              (trackId, await _requireVideoId(trackId)),
+        ];
+        if (pending.isEmpty) return const Result.success(null);
+        final cookie = await _requireCookie();
+        for (final (trackId, videoId) in pending) {
+          await _youtubeMusic.addToPlaylist(
+            youtubePlaylistId,
+            videoId,
+            cookie: cookie,
+          );
+          await _appendTracks(playlistId, [trackId]);
+        }
+      } else {
+        await _appendTracks(playlistId, trackIds);
       }
-      await _database.transaction(() async {
-        final existingTracks = await (_database.select(
-          _database.playlistTracks,
-        )..where((tbl) => tbl.playlistId.equals(playlistId))).get();
-
-        await _appendTrack(playlistId, trackId, existingTracks.length);
-      });
       return const Result.success(null);
     } on AppFailure catch (failure) {
       return Result.failure(failure);
@@ -299,6 +317,19 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
       }
     }
   }
+
+  Future<void> _appendTracks(String playlistId, List<String> trackIds) =>
+      _database.transaction(() async {
+        final entries = _database.playlistTracks;
+        final count = entries.id.count();
+        final query = _database.selectOnly(entries)
+          ..addColumns([count])
+          ..where(entries.playlistId.equals(playlistId));
+        final start = (await query.getSingle()).read(count) ?? 0;
+        for (final (index, trackId) in trackIds.indexed) {
+          await _appendTrack(playlistId, trackId, start + index);
+        }
+      });
 
   Future<String> _requireCookie() async {
     if (_youtubeMusicCookie case final load?) return load();

@@ -24,6 +24,7 @@ import '../data/youtube_music_repository.dart';
 import '../data/youtube_music_client.dart';
 import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
+import '../../library/presentation/widgets/track_selection.dart';
 
 String youtubeMusicErrorMessage(Object error) => error is AppFailure
     ? error.message
@@ -179,6 +180,7 @@ class _YouTubeMusicTrackSliverState
                   isPlaying && track.albumName == null && currentAlbum != null
                   ? track.copyWith(albumName: currentAlbum)
                   : track,
+              selectionOccurrence: (this, index),
               isPlaying: isPlaying,
               compact: widget.compact,
               artworkSize: widget.compact ? 46 : 52,
@@ -775,7 +777,7 @@ class _CollectionPageState extends ConsumerState<_YouTubeMusicCollectionPage> {
             SliverToBoxAdapter(child: _footer(isEmpty: _sections.isEmpty)),
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
           ],
-        ),
+        ).withTrackSelection(),
       ),
     );
   }

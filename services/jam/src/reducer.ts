@@ -76,6 +76,7 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
     canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
     collectionPlayback: true,
+    enqueueNext: true,
     ...(supportsLargeQueue ? { collectionQueueLimit: maxLargeQueueEntries } : {}),
     clearUpNext: true,
     chat: true,
@@ -571,6 +572,11 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     return addCollection(room, sender, tracks, false, now, true, next < 0 ? room.queue.length : next);
   }
   if (isTurnAction(cmd.action)) return applyTurn(room, sender, cmd.action, cmd.data as TurnData, now);
+  if (cmd.action === 'enqueueNext') {
+    if (sender.role !== 'host' && !room.guestControls) return 'HOST_ONLY';
+    const { tracks, largeQueue } = cmd.data as CollectionData;
+    return addCollection(room, sender, tracks, false, now, largeQueue, 0);
+  }
   if (cmd.action === 'enqueueCollection') {
     const { tracks, largeQueue, collectionId } = cmd.data as CollectionData;
     const result = addCollection(room, sender, tracks, false, now, largeQueue);

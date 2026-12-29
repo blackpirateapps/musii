@@ -12,6 +12,7 @@ import '../domain/youtube_music_account.dart';
 import '../domain/youtube_music_collection.dart';
 import 'youtube_music_account_tile.dart';
 import 'youtube_music_catalog_widgets.dart';
+import '../../library/presentation/widgets/track_selection.dart';
 
 class YouTubeMusicAccountFeedPage extends ConsumerStatefulWidget {
   const YouTubeMusicAccountFeedPage.library({super.key});
@@ -67,7 +68,7 @@ class _YouTubeMusicAccountFeedPageState
             ],
             const SliverToBoxAdapter(child: SizedBox(height: 120)),
           ],
-        ),
+        ).withTrackSelection(scopeId: (account, _category)),
       ),
     );
   }

@@ -11,6 +11,7 @@ import 'home_artwork_card.dart';
 import 'home_sections.dart';
 import 'song_row.dart';
 import 'track_overflow_sheet.dart';
+import 'track_selection.dart';
 
 class DownloadedCollectionShelf extends StatelessWidget {
   const DownloadedCollectionShelf({
@@ -136,7 +137,7 @@ class _DownloadedCollectionPage extends ConsumerWidget {
                   ),
                   const SliverToBoxAdapter(child: SizedBox(height: 120)),
                 ],
-              ),
+              ).withTrackSelection(scopeId: id),
       ),
     );
   }

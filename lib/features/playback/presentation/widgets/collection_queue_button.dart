@@ -8,6 +8,7 @@ import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/error/failures.dart';
 import '../../../jam/presentation/jam_providers.dart';
 import '../../../library/domain/entities/music_entities.dart';
+import '../../../library/presentation/widgets/track_selection.dart';
 
 class CollectionQueueButton extends ConsumerStatefulWidget {
   const CollectionQueueButton({
@@ -88,25 +89,30 @@ class _CollectionQueueButtonState extends ConsumerState<CollectionQueueButton> {
   }
 
   @override
-  Widget build(BuildContext context) => CupertinoButton(
-    onPressed: _adding || (widget.tracks.isEmpty && widget.loadTracks == null)
-        ? null
-        : _add,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (_adding)
-          const CupertinoActivityIndicator()
-        else
-          Icon(
-            _added ? CupertinoIcons.check_mark : CupertinoIcons.text_badge_plus,
+  Widget build(BuildContext context) {
+    if (TrackSelectionScope.isActiveOf(context)) return const SizedBox.shrink();
+    return CupertinoButton(
+      onPressed: _adding || (widget.tracks.isEmpty && widget.loadTracks == null)
+          ? null
+          : _add,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_adding)
+            const CupertinoActivityIndicator()
+          else
+            Icon(
+              _added
+                  ? CupertinoIcons.check_mark
+                  : CupertinoIcons.text_badge_plus,
+            ),
+          const SizedBox(width: 8),
+          Semantics(
+            liveRegion: true,
+            child: Text(_added ? 'Added to Queue' : 'Add to Queue'),
           ),
-        const SizedBox(width: 8),
-        Semantics(
-          liveRegion: true,
-          child: Text(_added ? 'Added to Queue' : 'Add to Queue'),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }

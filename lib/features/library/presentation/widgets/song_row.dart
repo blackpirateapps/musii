@@ -5,6 +5,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../domain/entities/music_entities.dart';
 import 'album_artwork.dart';
 import 'home_surfaces.dart';
+import 'track_selection.dart';
 import '../../../cache/presentation/track_title.dart';
 
 class SongRow extends StatelessWidget {
@@ -18,6 +19,7 @@ class SongRow extends StatelessWidget {
   final String? subtitle;
   final double artworkSize;
   final EdgeInsetsGeometry? padding;
+  final Object? selectionOccurrence;
 
   const SongRow({
     super.key,
@@ -31,6 +33,7 @@ class SongRow extends StatelessWidget {
     this.subtitle,
     this.artworkSize = 52,
     this.padding,
+    this.selectionOccurrence,
   });
 
   String _formatDuration(int ms) {
@@ -43,6 +46,12 @@ class SongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final selection = TrackSelectionScope.rowOf(
+      context,
+      track,
+      occurrence: selectionOccurrence,
+    );
+    final selecting = selection?.active == true;
     final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     final artist = track.artistName ?? 'Unknown Artist';
     final album = track.displayAlbumName;
@@ -67,144 +76,151 @@ class SongRow extends StatelessWidget {
         ? homeActionColor(context)
         : CupertinoColors.systemPink;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      onLongPress: () {
-        HapticFeedback.mediumImpact();
-        if (onLongPress != null) {
-          onLongPress!();
-        } else if (onMore != null) {
-          onMore!();
-        }
-      },
-      child: Padding(
-        padding:
-            padding ??
-            EdgeInsets.symmetric(
-              horizontal: compact ? AppSpacing.lg : AppSpacing.md,
-              vertical: compact ? AppSpacing.xxs : AppSpacing.sm,
-            ),
-        child: Row(
-          children: [
-            if (trackNumber != null)
-              Container(
-                width: 32,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '$trackNumber',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w400,
-                    color: isDark
-                        ? CupertinoColors.white.withOpacity(0.5)
-                        : CupertinoColors.black.withOpacity(0.5),
-                  ),
-                ),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.only(right: 16.0),
-                child: ExcludeSemantics(
-                  child: AlbumArtwork(
-                    artworkPath: track.artworkPath,
-                    artworkUrl: track.artworkUrl,
-                    title: track.title,
-                    artist: track.artistName,
-                    size: artworkSize,
-                    borderRadius: 10.0,
-                  ),
-                ),
+    return Semantics(
+      selected: selecting ? selection!.selected : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: selection?.tapOr(onTap) ?? onTap,
+        onLongPress:
+            selection?.toggle ??
+            () {
+              HapticFeedback.mediumImpact();
+              if (onLongPress != null) {
+                onLongPress!();
+              } else if (onMore != null) {
+                onMore!();
+              }
+            },
+        child: Padding(
+          padding:
+              padding ??
+              EdgeInsets.symmetric(
+                horizontal: compact ? AppSpacing.lg : AppSpacing.md,
+                vertical: compact ? AppSpacing.xxs : AppSpacing.sm,
               ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      if (isPlaying)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6.0),
-                          child: Icon(
-                            CupertinoIcons.speaker_2_fill,
-                            size: 14,
-                            color: activeColor,
+          child: Row(
+            children: [
+              if (trackNumber != null)
+                Container(
+                  width: 32,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '$trackNumber',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: isDark
+                          ? CupertinoColors.white.withOpacity(0.5)
+                          : CupertinoColors.black.withOpacity(0.5),
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(right: 16.0),
+                  child: ExcludeSemantics(
+                    child: AlbumArtwork(
+                      artworkPath: track.artworkPath,
+                      artworkUrl: track.artworkUrl,
+                      title: track.title,
+                      artist: track.artistName,
+                      size: artworkSize,
+                      borderRadius: 10.0,
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        if (isPlaying)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6.0),
+                            child: Icon(
+                              CupertinoIcons.speaker_2_fill,
+                              size: 14,
+                              color: activeColor,
+                            ),
+                          ),
+                        Expanded(
+                          child: TrackTitle(
+                            track: track,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: isPlaying
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              letterSpacing: -0.2,
+                              color: isPlaying
+                                  ? activeColor
+                                  : (isDark
+                                        ? CupertinoColors.white
+                                        : CupertinoColors.black),
+                            ),
                           ),
                         ),
-                      Expanded(
-                        child: TrackTitle(
-                          track: track,
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: isPlaying
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            letterSpacing: -0.2,
-                            color: isPlaying
-                                ? activeColor
-                                : (isDark
-                                      ? CupertinoColors.white
-                                      : CupertinoColors.black),
-                          ),
+                      ],
+                    ),
+                    if (detail != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          color: detailColor,
                         ),
                       ),
                     ],
-                  ),
-                  if (detail != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      detail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
-                        color: detailColor,
+                    if (showAlbumOnOwnLine)
+                      Text(
+                        album,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: detailColor),
                       ),
-                    ),
                   ],
-                  if (showAlbumOnOwnLine)
-                    Text(
-                      album,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: detailColor),
-                    ),
-                ],
-              ),
-            ),
-            if (!compact) ...[
-              const SizedBox(width: 12),
-              Text(
-                _formatDuration(track.durationMs),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w400,
-                  color: isDark
-                      ? CupertinoColors.white.withOpacity(0.4)
-                      : CupertinoColors.black.withOpacity(0.4),
                 ),
               ),
-            ],
-            if (onMore != null)
-              Semantics(
-                label: 'More options for ${track.title}',
-                child: CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size.square(44),
-                  onPressed: onMore,
-                  child: Icon(
-                    CupertinoIcons.ellipsis,
-                    size: 20,
+              if (!compact) ...[
+                const SizedBox(width: 12),
+                Text(
+                  _formatDuration(track.durationMs),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
                     color: isDark
                         ? CupertinoColors.white.withOpacity(0.4)
                         : CupertinoColors.black.withOpacity(0.4),
                   ),
                 ),
-              ),
-          ],
+              ],
+              if (selecting)
+                SizedBox(width: 44, child: selection!.indicator)
+              else if (onMore != null)
+                Semantics(
+                  label: 'More options for ${track.title}',
+                  child: CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size.square(44),
+                    onPressed: onMore,
+                    child: Icon(
+                      CupertinoIcons.ellipsis,
+                      size: 20,
+                      color: isDark
+                          ? CupertinoColors.white.withOpacity(0.4)
+                          : CupertinoColors.black.withOpacity(0.4),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

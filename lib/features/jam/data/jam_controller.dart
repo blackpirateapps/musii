@@ -221,7 +221,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     JamAction.playTrack ||
     JamAction.enqueue ||
     JamAction.playCollection ||
-    JamAction.enqueueCollection => true,
+    JamAction.enqueueCollection ||
+    JamAction.enqueueNext => true,
     _ => false,
   };
 
@@ -734,8 +735,11 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   );
 
   @override
-  Future<void> enqueueCollection(List<Track> tracks) =>
-      _submitCollection(tracks, action: JamAction.enqueueCollection);
+  Future<void> enqueueCollection(List<Track> tracks, {bool next = false}) =>
+      _submitCollection(
+        tracks,
+        action: next ? JamAction.enqueueNext : JamAction.enqueueCollection,
+      );
 
   Future<void> _submitCollection(
     List<Track> tracks, {
@@ -752,12 +756,17 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       _completePlaybackRequest(request, jamStatusMessage('RECONNECTING'));
       return;
     }
-    if (!room.supportsCollectionPlayback) {
+    if (!room.supportsCollectionPlayback ||
+        (action == JamAction.enqueueNext && !room.supportsEnqueueNext)) {
       _completePlaybackRequest(request, jamStatusMessage('INVALID_COMMAND'));
       return;
     }
 
-    final progressive = room.collectionQueueLimit > jamMaxQueueEntries;
+    // A Play Next batch is inserted atomically so another queue edit cannot
+    // split the selected songs or change their relative order.
+    final progressive =
+        action != JamAction.enqueueNext &&
+        room.collectionQueueLimit > jamMaxQueueEntries;
     final collectionId = progressive ? jamId() : null;
     final limit = room.collectionQueueLimit + (play ? 1 : 0);
     final songs = List.of(tracks);
@@ -863,7 +872,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     if (room == null || _connection != JamConnection.connected || _leaving) {
       return (added: 0, error: 'RECONNECTING');
     }
-    if (action == JamAction.playCollection && !controlsPlayback) {
+    if ((action == JamAction.playCollection ||
+            action == JamAction.enqueueNext) &&
+        !controlsPlayback) {
       return (added: 0, error: 'HOST_ONLY');
     }
     if (_commands.length >= _maxInFlightCommands) {
@@ -874,7 +885,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       'tracks': tracks,
       'collectionId': ?collectionId,
     });
-    if (collectionId == null) {
+    if (room.collectionQueueLimit <= jamMaxQueueEntries) {
       while (tracks.isNotEmpty &&
           utf8.encode(jsonEncode(command)).length > jamMessageBytes) {
         tracks.removeLast();
@@ -1138,7 +1149,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       JamAction.playTrack => 'Selecting song in Jam…',
       JamAction.enqueue => 'Adding song to Jam…',
       JamAction.playCollection ||
-      JamAction.enqueueCollection => 'Preparing collection for Jam…',
+      JamAction.enqueueCollection ||
+      JamAction.enqueueNext => 'Preparing collection for Jam…',
       JamAction.next => 'Skipping to next song…',
       JamAction.play => 'Starting Jam playback…',
       _ => null,

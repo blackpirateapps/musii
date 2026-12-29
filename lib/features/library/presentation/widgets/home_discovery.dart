@@ -15,6 +15,7 @@ import 'home_collection_page.dart';
 import 'home_sections.dart';
 import 'home_surfaces.dart';
 import '../../../cache/presentation/track_title.dart';
+import 'track_selection.dart';
 
 final _discoveryProvider =
     FutureProvider.family<
@@ -387,6 +388,8 @@ class _DiscoverySongsState extends ConsumerState<_DiscoverySongs> {
             : widget.tracks.length,
         itemBuilder: (context, index) {
           final track = widget.tracks[index];
+          final selection = TrackSelectionScope.rowOf(context, track);
+          final selecting = selection?.active == true;
           final rank = widget.ranks[track.id];
           final error = _failed == track.id || (active == track.id && failed);
           final pending = _pending == track.id;
@@ -399,79 +402,95 @@ class _DiscoverySongsState extends ConsumerState<_DiscoverySongs> {
                 ),
               ),
             ),
-            child: CupertinoButton(
-              minimumSize: const Size.square(48),
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              onPressed: pending ? null : () => _play(index),
-              child: Semantics(
-                label: [
-                  '${error ? 'Retry' : 'Play'} ${track.title}',
-                  ?track.artistName,
-                  if (rank != null) 'Rank $rank',
-                ].join(', '),
-                value: pending
-                    ? 'Loading'
-                    : error
-                    ? 'Playback failed'
-                    : null,
-                liveRegion: error,
-                excludeSemantics: true,
-                child: Row(
-                  children: [
-                    if (rank != null) ...[
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 20),
-                        child: Text(
-                          '$rank',
-                          style: TextStyle(
-                            color: CupertinoColors.label.resolveFrom(context),
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14,
+            child: GestureDetector(
+              onLongPress: selection?.toggle,
+              child: CupertinoButton(
+                minimumSize: const Size.square(48),
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                onPressed: selecting
+                    ? selection!.toggle
+                    : pending
+                    ? null
+                    : () => _play(index),
+                child: Semantics(
+                  label: [
+                    if (selecting)
+                      track.title
+                    else
+                      '${error ? 'Retry' : 'Play'} ${track.title}',
+                    ?track.artistName,
+                    if (rank != null) 'Rank $rank',
+                  ].join(', '),
+                  value: pending
+                      ? 'Loading'
+                      : error
+                      ? 'Playback failed'
+                      : null,
+                  liveRegion: error,
+                  selected: selecting ? selection!.selected : null,
+                  excludeSemantics: true,
+                  child: Row(
+                    children: [
+                      if (rank != null) ...[
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 20),
+                          child: Text(
+                            '$rank',
+                            style: TextStyle(
+                              color: CupertinoColors.label.resolveFrom(context),
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                            ),
                           ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                      ],
+                      AlbumArtwork(
+                        artworkUrl: track.artworkUrl,
+                        title: track.title,
+                        artist: track.artistName,
+                        size: 50,
+                        borderRadius: AppRadii.small,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TrackTitle(
+                              track: track,
+                              maxLines: 2,
+                              style: TextStyle(
+                                fontSize: 16,
+                                color: CupertinoColors.label.resolveFrom(
+                                  context,
+                                ),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (error || track.artistName != null)
+                              Text(
+                                error
+                                    ? 'Playback failed. Tap to retry.'
+                                    : track.artistName!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: homeSecondaryColor(context),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       const SizedBox(width: AppSpacing.xs),
+                      if (selecting)
+                        selection!.indicator
+                      else
+                        HomePlayIcon(loading: pending),
+                      const SizedBox(width: AppSpacing.xxs),
                     ],
-                    AlbumArtwork(
-                      artworkUrl: track.artworkUrl,
-                      title: track.title,
-                      artist: track.artistName,
-                      size: 50,
-                      borderRadius: AppRadii.small,
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          TrackTitle(
-                            track: track,
-                            maxLines: 2,
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: CupertinoColors.label.resolveFrom(context),
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          if (error || track.artistName != null)
-                            Text(
-                              error
-                                  ? 'Playback failed. Tap to retry.'
-                                  : track.artistName!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: homeSecondaryColor(context),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    HomePlayIcon(loading: pending),
-                    const SizedBox(width: AppSpacing.xxs),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -591,7 +610,7 @@ class _DiscoveryCategoryPageState
               ),
             ),
           ],
-        ),
+        ).withTrackSelection(),
       ),
     );
   }

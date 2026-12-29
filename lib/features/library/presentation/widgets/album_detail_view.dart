@@ -20,6 +20,7 @@ import 'album_listenbrainz_card.dart';
 import 'artwork_backdrop.dart';
 import 'track_overflow_sheet.dart';
 import '../../../cache/presentation/track_title.dart';
+import 'track_selection.dart';
 
 class AlbumDetailView extends ConsumerStatefulWidget {
   const AlbumDetailView({
@@ -287,7 +288,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                           ),
                         ),
                       ],
-                    ),
+                    ).withTrackSelection(),
                   ),
                 ],
               ),
@@ -749,6 +750,12 @@ class _AlbumTracks extends ConsumerWidget {
       itemCount: tracks.length,
       itemBuilder: (context, index) {
         final track = tracks[index];
+        final selection = TrackSelectionScope.rowOf(
+          context,
+          track,
+          occurrence: index,
+        );
+        final selecting = selection?.active == true;
         final disc = track.discNumber;
         final showDisc =
             disc != null &&
@@ -774,85 +781,94 @@ class _AlbumTracks extends ConsumerWidget {
             Row(
               children: [
                 Expanded(
-                  child: Semantics(
-                    selected: active,
-                    child: CupertinoButton(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(0, 36),
-                      onPressed: () => onPlay(index),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 30,
-                            child: active
-                                ? Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      for (final height in [7.0, 13.0, 9.0])
-                                        Container(
-                                          width: 3,
-                                          height: height,
-                                          margin: const EdgeInsets.only(
-                                            right: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: accent,
-                                            borderRadius: BorderRadius.circular(
-                                              2,
+                  child: GestureDetector(
+                    onLongPress: selection?.toggle,
+                    child: Semantics(
+                      selected: selecting ? selection!.selected : active,
+                      child: CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(0, 36),
+                        onPressed:
+                            selection?.tapOr(() => onPlay(index)) ??
+                            () => onPlay(index),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 30,
+                              child: active
+                                  ? Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        for (final height in [7.0, 13.0, 9.0])
+                                          Container(
+                                            width: 3,
+                                            height: height,
+                                            margin: const EdgeInsets.only(
+                                              right: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: accent,
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
                                             ),
                                           ),
-                                        ),
-                                    ],
-                                  )
-                                : Text(
-                                    '${track.trackNumber ?? index + 1}',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: muted,
+                                      ],
+                                    )
+                                  : Text(
+                                      '${track.trackNumber ?? index + 1}',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: muted,
+                                      ),
                                     ),
-                                  ),
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: TrackTitle(
-                              track: track,
-                              maxLines: 2,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: active ? accent : foreground,
-                                fontWeight: active
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: TrackTitle(
+                                track: track,
+                                maxLines: 2,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: active ? accent : foreground,
+                                  fontWeight: active
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
                               ),
                             ),
-                          ),
-                          if (track.durationMs > 0) ...[
-                            const SizedBox(width: 8),
-                            Text(
-                              '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
-                              style: TextStyle(fontSize: 12, color: muted),
-                            ),
+                            if (track.durationMs > 0) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
+                                style: TextStyle(fontSize: 12, color: muted),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-                CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size.square(36),
-                  onPressed: () => onMore(track, index),
-                  child: Semantics(
-                    label: 'Options for ${track.title}',
-                    child: Icon(
-                      CupertinoIcons.ellipsis,
-                      size: 17,
-                      color: muted,
+                if (selecting)
+                  SizedBox(width: 36, child: selection!.indicator)
+                else
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size.square(36),
+                    onPressed: () => onMore(track, index),
+                    child: Semantics(
+                      label: 'Options for ${track.title}',
+                      child: Icon(
+                        CupertinoIcons.ellipsis,
+                        size: 17,
+                        color: muted,
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
             if (index < tracks.length - 1)

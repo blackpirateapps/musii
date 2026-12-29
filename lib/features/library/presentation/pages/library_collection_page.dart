@@ -23,6 +23,7 @@ import '../widgets/home_surfaces.dart';
 import '../widgets/library_list_controls.dart';
 import '../widgets/library_surfaces.dart';
 import '../widgets/track_overflow_sheet.dart';
+import '../widgets/track_selection.dart';
 import '../../../cache/presentation/track_title.dart';
 
 enum LibraryAlbumView { collection, recent, saved }
@@ -404,6 +405,7 @@ class _LibraryCollectionPageState extends ConsumerState<LibraryCollectionPage> {
 
     return LibraryScaffold(
       controller: _scroll,
+      songSelectionId: (_source, widget.category, account, _query),
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
@@ -803,6 +805,8 @@ class _LibrarySongRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final selection = TrackSelectionScope.rowOf(context, track);
+    final selecting = selection?.active == true;
     final identity = libraryTrackIdentity(track);
     final playing = ref.watch(
       playerStateProvider.select((state) {
@@ -825,12 +829,13 @@ class _LibrarySongRow extends ConsumerWidget {
           children: [
             Expanded(
               child: GestureDetector(
-                onLongPress: onMore,
+                onLongPress: selection?.toggle ?? onMore,
                 child: CupertinoButton(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   minimumSize: const Size.square(48),
-                  onPressed: onTap,
+                  onPressed: selection?.tapOr(onTap) ?? onTap,
                   child: Semantics(
+                    selected: selecting ? selection!.selected : null,
                     value: active ? (playing ? 'Playing' : 'Paused') : null,
                     child: Row(
                       children: [
@@ -885,20 +890,23 @@ class _LibrarySongRow extends ConsumerWidget {
                 ),
               ),
             ),
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size.square(48),
-              onPressed: onMore,
-              child: Semantics(
-                label: 'More actions for ${track.title}',
-                excludeSemantics: true,
-                child: Icon(
-                  CupertinoIcons.ellipsis,
-                  size: 20,
-                  color: secondary,
+            if (selecting)
+              SizedBox(width: 48, child: selection!.indicator)
+            else
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size.square(48),
+                onPressed: onMore,
+                child: Semantics(
+                  label: 'More actions for ${track.title}',
+                  excludeSemantics: true,
+                  child: Icon(
+                    CupertinoIcons.ellipsis,
+                    size: 20,
+                    color: secondary,
+                  ),
                 ),
               ),
-            ),
           ],
         ),
         if (showDivider)

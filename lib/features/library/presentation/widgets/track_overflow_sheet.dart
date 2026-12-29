@@ -88,6 +88,28 @@ Future<void> showTrackActionSheet({
   );
 }
 
+Future<bool> showTracksPlaylistPicker(
+  BuildContext context,
+  List<Track> tracks,
+) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  return await showCupertinoModalPopup<bool>(
+        context: context,
+        barrierColor: const Color(0x440B0710),
+        semanticsDismissible: true,
+        builder: (_) => UncontrolledProviderScope(
+          container: container,
+          child: TrackOverflowSheet(
+            track: tracks.first,
+            trackContext: TrackActionContext.library,
+            origin: context,
+            tracksForPlaylist: tracks,
+          ),
+        ),
+      ) ??
+      false;
+}
+
 class TrackOverflowSheet extends ConsumerStatefulWidget {
   const TrackOverflowSheet({
     super.key,
@@ -99,6 +121,7 @@ class TrackOverflowSheet extends ConsumerStatefulWidget {
     this.onPlay,
     this.onRemovedFromQueue,
     this.onRemoveFromPlaylist,
+    this.tracksForPlaylist,
   });
 
   final Track track;
@@ -109,6 +132,7 @@ class TrackOverflowSheet extends ConsumerStatefulWidget {
   final VoidCallback? onPlay;
   final VoidCallback? onRemovedFromQueue;
   final VoidCallback? onRemoveFromPlaylist;
+  final List<Track>? tracksForPlaylist;
 
   @override
   ConsumerState<TrackOverflowSheet> createState() => _TrackOverflowSheetState();
@@ -126,15 +150,16 @@ final _offlineStatusProvider = FutureProvider.autoDispose.family<bool?, String>(
 );
 
 class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
-  bool _pickingPlaylist = false;
+  late bool _pickingPlaylist = _playlistOnly;
   double? _downloadProgress;
   YouTubeMusicCategory? _openingCollection;
 
   Track get _track => widget.track;
   bool get _inQueue => widget.trackContext == TrackActionContext.queue;
   bool get _nowPlaying => widget.trackContext == TrackActionContext.nowPlaying;
+  bool get _playlistOnly => widget.tracksForPlaylist != null;
 
-  void _close() => Navigator.of(context).pop();
+  void _close({bool? added}) => Navigator.of(context).pop(added);
 
   void _run(VoidCallback action) {
     _close();
@@ -491,10 +516,11 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(27);
     return PopScope(
-      canPop: !_pickingPlaylist,
+      canPop: !_pickingPlaylist || _playlistOnly,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop &&
             _pickingPlaylist &&
+            !_playlistOnly &&
             ModalRoute.isCurrentOf(context) == true) {
           _back();
         }
@@ -549,11 +575,14 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
                                 if (_pickingPlaylist)
                                   Row(
                                     children: [
-                                      _RoundButton(
-                                        icon: CupertinoIcons.chevron_left,
-                                        label: 'Back to track actions',
-                                        onPressed: _back,
-                                      ),
+                                      if (_playlistOnly)
+                                        const SizedBox(width: 44)
+                                      else
+                                        _RoundButton(
+                                          icon: CupertinoIcons.chevron_left,
+                                          label: 'Back to track actions',
+                                          onPressed: _back,
+                                        ),
                                       const Expanded(
                                         child: Text(
                                           'Add to Playlist',
@@ -579,14 +608,20 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
                                     slivers: [
                                       if (_pickingPlaylist)
                                         _PlaylistChoices(
-                                          track: _track,
+                                          tracks:
+                                              widget.tracksForPlaylist ??
+                                              [_track],
                                           onAdded: () {
                                             if (_pickingPlaylist &&
                                                 ModalRoute.isCurrentOf(
                                                       context,
                                                     ) ==
                                                     true) {
-                                              _close();
+                                              _close(
+                                                added: _playlistOnly
+                                                    ? true
+                                                    : null,
+                                              );
                                             }
                                           },
                                         )

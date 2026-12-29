@@ -14,6 +14,7 @@ import '../../../youtube_music/domain/youtube_music_collection.dart';
 import '../../../youtube_music/domain/youtube_music_explore.dart';
 import '../../../youtube_music/presentation/youtube_music_catalog_widgets.dart';
 import 'explore_tiles.dart';
+import '../../../library/presentation/widgets/track_selection.dart';
 
 typedef _ExploreRequest = ({
   YouTubeExploreFeed feed,
@@ -208,10 +209,15 @@ void _openList(BuildContext context, String title, List<Widget> slivers) {
 }
 
 class _ExploreScaffold extends StatelessWidget {
-  const _ExploreScaffold({required this.title, required this.slivers});
+  const _ExploreScaffold({
+    required this.title,
+    required this.slivers,
+    this.selectionId,
+  });
 
   final String title;
   final List<Widget> slivers;
+  final Object? selectionId;
 
   @override
   Widget build(BuildContext context) => CupertinoPageScaffold(
@@ -228,7 +234,7 @@ class _ExploreScaffold extends StatelessWidget {
         ...slivers,
         const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xl)),
       ],
-    ),
+    ).withTrackSelection(scopeId: selectionId),
   );
 }
 
@@ -307,6 +313,7 @@ class _ExplorePageState extends ConsumerState<_ExplorePage> {
 
     return _ExploreScaffold(
       title: widget.title,
+      selectionId: (region, account),
       slivers: [
         if (charts)
           SliverToBoxAdapter(

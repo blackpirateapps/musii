@@ -351,6 +351,26 @@ void main() {
       final reordered = await playlistRepo.watchPlaylistTracks(plId).first;
       expect(reordered[0].id, equals('t2'));
       expect(reordered[1].id, equals('t1'));
+
+      expect(
+        (await playlistRepo.addTracksToPlaylist(plId, [
+          't2',
+          'missing',
+        ])).isFailure,
+        isTrue,
+      );
+      expect(
+        (await playlistRepo.watchPlaylistTracks(plId).first).map((t) => t.id),
+        ['t2', 't1'],
+      );
+      expect(
+        (await playlistRepo.addTracksToPlaylist(plId, ['t2', 't1'])).isSuccess,
+        isTrue,
+      );
+      expect(
+        (await playlistRepo.watchPlaylistTracks(plId).first).map((t) => t.id),
+        ['t2', 't1', 't2', 't1'],
+      );
     });
 
     test('recently played records actual playback above threshold', () async {

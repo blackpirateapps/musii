@@ -11,6 +11,7 @@ import '../../../library/presentation/widgets/song_row.dart';
 import '../../../library/presentation/widgets/track_overflow_sheet.dart';
 import '../../../playback/presentation/widgets/collection_queue_button.dart';
 import '../../domain/entities/playlist_entities.dart';
+import '../../../library/presentation/widgets/track_selection.dart';
 
 class PlaylistDetailPage extends ConsumerWidget {
   final String playlistId;
@@ -251,6 +252,7 @@ class PlaylistDetailPage extends ConsumerWidget {
                       final isPlaying = currentTrackId == track.id;
                       return SongRow(
                         track: track,
+                        selectionOccurrence: entries[index].id,
                         isPlaying: isPlaying,
                         trackNumber: index + 1,
                         onTap: () => ref
@@ -291,7 +293,7 @@ class PlaylistDetailPage extends ConsumerWidget {
 
                 const SliverToBoxAdapter(child: SizedBox(height: 120)),
               ],
-            );
+            ).withTrackSelection(scopeId: playlistId);
           },
         ),
       ),

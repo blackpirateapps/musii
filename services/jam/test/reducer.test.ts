@@ -546,6 +546,27 @@ test('queue edits are authorized and act on single occurrences against the lates
   assert.equal(room.currentTrack, first);
 });
 
+test('a Play Next selection inserts its songs together without changing the active song', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  room.queue.push(second);
+  const originalAnchor = room.active;
+  const tracks = [fixtures[1], fixtures[2], fixtures[1]];
+  const selection = command(room, 'enqueueNext', 'selection', { tracks });
+  assert.equal(commandOutcome(room, guest, selection, time).code, 'HOST_ONLY');
+  assert.deepEqual(room.queue, [second]);
+  room.guestControls = true;
+  const next = { ...selection, commandId: 'allowed-selection' };
+  assert.equal(commandOutcome(room, guest, next, time).addedTracks, 3);
+  assert.equal(commandOutcome(room, guest, next, time + 1).addedTracks, 3);
+  assert.deepEqual(room.queue.map((entry) => entry.videoId), [...tracks, second].map((entry) => entry.videoId));
+  assert.equal(room.queue.at(-1), second);
+  assert.equal(room.active, originalAnchor);
+  assert.equal(room.currentTrack, first);
+  assert.equal(room.playbackRevision, 1);
+  assert.equal(snapshot(room, host.memberId).enqueueNext, true);
+});
+
 test('Play now consumes the requested duplicate atomically and Previous can walk actual history', () => {
   const room = roomAt();
   const [host, guest] = room.members;
