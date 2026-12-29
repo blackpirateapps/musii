@@ -8,6 +8,8 @@ The optional `canGoPrevious` snapshot field announces support for `previous`, `p
 
 ## Deploy on Cloudflare Workers Free
 
+The checked-in Wrangler config targets Musii production. If you are deploying a separate instance, use your own Worker name, domain, D1 database, and private R2 bucket. See [Permanent Musii profiles](#permanent-musii-profiles) for the required bindings.
+
 1. Sign in to a Cloudflare account on **Workers Free**. Under **Workers & Pages**, register the account's `workers.dev` subdomain if prompted. Node 22.12 or newer is required. [Cloudflare CLI setup](https://developers.cloudflare.com/workers/get-started/guide/) · [workers.dev configuration](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
 2. From the Musii checkout, install the locked dependencies and deploy as the account owner.
 
@@ -126,7 +128,7 @@ An account can set a password to sign in on another device. Passwordless access 
 
 ### Local development with profiles
 
-The default Wrangler config keeps profiles disabled and supports the legacy setup documented above. The local config uses emulated D1 and R2 resources and a separate Worker name.
+The default Wrangler config targets the production Worker on jam.blackpiratex.com. Use the local config for development with emulated D1 and R2 resources and a separate Worker name.
 
 ```sh
 cd services/jam
@@ -135,17 +137,17 @@ npx wrangler d1 migrations apply ACCOUNT_DB --local --config wrangler.local.json
 npm run dev -- --config wrangler.local.jsonc --ip 127.0.0.1
 ```
 
-Run `npm run check`, `npm test`, and `npm run test:browser`. The browser command runs the existing suite with profiles disabled, then the profile suite with an isolated local database and bucket. To trigger the cleanup cron during local development, call `http://127.0.0.1:8787/cdn-cgi/local/scheduled`. Use the existing `adb reverse` procedure with a CI-built debug APK for Android device testing.
+Run `npm run check`, `npm test`, and `npm run test:browser`. The browser command runs the existing suite with the local profile flag disabled, then the profile suite with an isolated local database and bucket. To trigger the cleanup cron during local development, call `http://127.0.0.1:8787/cdn-cgi/local/scheduled`. Use the existing `adb reverse` procedure with a CI-built debug APK for Android device testing.
 
 ### Configure and stage on Cloudflare
 
 1. Create a D1 database for Musii accounts and a private R2 bucket for avatars, or use an existing private bucket with the dedicated Musii prefix. Use separate resources for staging and production.
-2. Add the bindings in your deployment config using the shapes in [wrangler.local.jsonc](wrangler.local.jsonc). Use the actual D1 database UUID for `ACCOUNT_DB` and the bucket name for `PROFILE_AVATARS`. Add the `PROFILE_LIMIT` and `PROFILE_AUTH_LIMIT` bindings and the five-minute cron. Keep the existing `ROOMS` namespace and migration tags.
+2. Add the bindings in your deployment config using the shapes in [wrangler.local.jsonc](wrangler.local.jsonc). Use the actual D1 database UUID for `ACCOUNT_DB` and the bucket name for `PROFILE_AVATARS`. Add `PROFILE_COMPUTE`, `PROFILE_LIMIT`, `PROFILE_AUTH_LIMIT`, and the five-minute cron. Migration `v2` creates a separate SQLite-backed `ProfileCompute` namespace. Keep the existing `ROOMS` namespace and its `v1` migration.
 3. Apply [0001_profiles.sql](migrations/0001_profiles.sql) in staging with `npx wrangler d1 migrations apply ACCOUNT_DB --remote --config <staging-config>`. The avatar keys have the form `musii/profiles/avatars/<random>.png`. R2 displays the prefix as folders once the first object is uploaded. Keep public bucket access disabled. [R2 objects and prefixes](https://developers.cloudflare.com/r2/objects/)
-4. Use Workers Paid for the CPU budget required by Argon2id. Build with `npm run build` and validate the config with `npx wrangler deploy --dry-run --config <staging-config>`. Enable staging by setting `MUSII_PROFILES=enabled`. Measure sign-in, password changes, and avatar uploads against the deployed runtime and check that cleanups run. The local harness exercises the same password implementation and D1/R2 calls. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+4. Argon2id and PNG validation run through the private `ProfileCompute` Durable Object, which has a separate CPU budget on Workers Free. Build with `npm run build` and validate the config with `npx wrangler deploy --dry-run --config <staging-config>`. Enable staging by setting `MUSII_PROFILES=enabled`. Measure sign-in, password changes, and avatar uploads against the deployed runtime and check that cleanups run. The local harness exercises the same password implementation and D1/R2 calls. [Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/) · [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 5. Test the installed release APK and a browser together before enabling the bindings for production. Users should be able to enter existing rooms, send chat and playback commands, and restore membership. Verify a new APK against the legacy Worker too. Apply production bindings, migrations, and releases only after the production change is authorized.
 
-To disable the feature, set `MUSII_PROFILES=disabled` or remove the variable. Keep D1, R2, and the cleanup cron bound so pending cleanup can finish. Existing Jam admission and playback stay available. To re-enable profiles, restore the flag with the original resources. Roll back application code with profile data and the existing Durable Object namespace retained.
+To disable the feature, set `MUSII_PROFILES=disabled` or remove the variable. Keep D1, R2, `PROFILE_COMPUTE`, and the cleanup cron bound so pending cleanup can finish. After a Durable Object migration, the rollback target must include the same class lifecycle changes. Existing Jam admission and playback stay available. To re-enable profiles, restore the flag with the original resources. Roll back application code with profile data and the existing Durable Object namespace retained.
 
 ### Profile API
 

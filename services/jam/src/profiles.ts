@@ -1,10 +1,12 @@
-import { maxAvatarBytes, readBounded, sanitizeAvatar } from './avatar';
-import { hashPassword, passwordInput, verifyPassword } from './passwords';
+import { maxAvatarBytes, readBounded } from './avatar';
+import { passwordInput } from './passwords';
+import { computeValue, type ProfileCompute } from './profile-compute';
 import { type PublicProfile, type RoomProfile, digest, encoder, displayName, id, maxRoomMs, object, opaque, RequestError, roomPattern, sameHash } from './protocol';
 
 export interface ProfileBindings {
   ACCOUNT_DB?: D1Database;
   PROFILE_AVATARS?: R2Bucket;
+  PROFILE_COMPUTE?: DurableObjectNamespace<ProfileCompute>;
   PROFILE_LIMIT?: RateLimit;
   PROFILE_AUTH_LIMIT?: RateLimit;
   MUSII_PROFILES?: string;
@@ -38,7 +40,14 @@ const activeSession = 'EXISTS (SELECT 1 FROM sessions WHERE hash = ? AND user_id
 const profileSelect = 'SELECT u.*, p.verifier FROM users u LEFT JOIN passwords p ON p.user_id = u.id';
 const db = (env: ProfileBindings) => env.ACCOUNT_DB!;
 export const profilesEnabled = (env: ProfileBindings) =>
-  env.MUSII_PROFILES === 'enabled' && !!(env.ACCOUNT_DB && env.PROFILE_AVATARS && env.PROFILE_LIMIT && env.PROFILE_AUTH_LIMIT);
+  env.MUSII_PROFILES === 'enabled' &&
+    !!(env.ACCOUNT_DB && env.PROFILE_AVATARS && env.PROFILE_COMPUTE && env.PROFILE_LIMIT && env.PROFILE_AUTH_LIMIT);
+
+function compute(env: ProfileBindings, key: string) {
+  // Spread expensive operations across a small number of internal objects.
+  const shard = [...key].reduce((value, char) => (value * 31 + char.charCodeAt(0)) % 16, 0);
+  return env.PROFILE_COMPUTE!.getByName(String(shard));
+}
 
 export function validProfileName(value: unknown) {
   const name = displayName(typeof value === 'string' ? value.trim() : value);
@@ -178,8 +187,8 @@ async function propagate(env: ProfileBindings, link: RoomLink, profile: RoomProf
   }
 }
 async function publish(env: ProfileBindings, user: User) {
-  const { results } = await db(env).prepare('SELECT * FROM profile_rooms WHERE user_id = ? AND expires_at > ? LIMIT 20')
-    .bind(user.id, now()).all<RoomLink>();
+  const { results } = await db(env).prepare('SELECT * FROM profile_rooms WHERE user_id = ? AND expires_at > ? AND synced_revision < ? LIMIT 16')
+    .bind(user.id, now(), user.revision).all<RoomLink>();
   await Promise.allSettled(results.map((link) => propagate(env, link, roomProfile(user))));
 }
 async function linkRoom(env: ProfileBindings, user: User, room: Admission) {
@@ -277,7 +286,7 @@ async function signIn(request: Request, env: ProfileBindings, browser: boolean, 
   }
   await rate(env.PROFILE_AUTH_LIMIT!, 'login-name:' + name);
   const user = await db(env).prepare(profileSelect + ' WHERE u.username = ? AND u.deleted_at IS NULL').bind(name).first<User>();
-  if (!await verifyPassword(password, user?.verifier ?? null) || !user) throw new RequestError('INVALID_CREDENTIALS', 401);
+  if (!computeValue(await compute(env, name).verify(password, user?.verifier ?? null)) || !user) throw new RequestError('INVALID_CREDENTIALS', 401);
   const token = id(32);
   const time = now();
   const hash = await digest(token);
@@ -291,10 +300,10 @@ async function signIn(request: Request, env: ProfileBindings, browser: boolean, 
 
 async function changePassword(env: ProfileBindings, user: User, data: Record<string, unknown>) {
   const password = passwordInput(data.password, true);
-  if (user.verifier && !await verifyPassword(passwordInput(data.currentPassword), user.verifier)) {
+  if (user.verifier && !computeValue(await compute(env, user.id).verify(passwordInput(data.currentPassword), user.verifier))) {
     throw new RequestError('INCORRECT_PASSWORD', 403);
   }
-  const verifier = await hashPassword(password);
+  const verifier = computeValue(await compute(env, user.id).hash(password));
   const time = now();
   const results = await db(env).batch([
     db(env).prepare(`
@@ -323,7 +332,7 @@ async function changeAvatar(env: ProfileBindings, request: Request, user: User, 
   let key: string | null = null;
   if (upload) {
     if (request.headers.get('Content-Type') !== 'image/png') throw new RequestError('INVALID_AVATAR', 415);
-    const clean = await sanitizeAvatar(await readBounded(request.body, maxAvatarBytes));
+    const clean = computeValue(await compute(env, user.id).sanitize(await readBounded(request.body, maxAvatarBytes)));
     key = 'musii/profiles/avatars/' + id(32) + '.png';
     await db(env).prepare('INSERT INTO avatar_cleanup VALUES (?, ?)').bind(key, now() + 3_600_000).run();
     await env.PROFILE_AVATARS!.put(key, clean, { httpMetadata: { contentType: 'image/png' } });
@@ -364,7 +373,7 @@ async function avatar(request: Request, env: ProfileBindings, token: string | un
 
 async function removeAccount(env: ProfileBindings, user: User, data: Record<string, unknown>) {
   if (username(data.username) !== user.username) throw new RequestError('CONFIRM_USERNAME', 422);
-  if (user.verifier && !await verifyPassword(passwordInput(data.currentPassword), user.verifier)) {
+  if (user.verifier && !computeValue(await compute(env, user.id).verify(passwordInput(data.currentPassword), user.verifier))) {
     throw new RequestError('INCORRECT_PASSWORD', 403);
   }
   const time = now();
@@ -484,7 +493,7 @@ export async function cleanProfiles(env: ProfileBindings) {
     db(env).prepare(`
       SELECT u.*, r.user_id,r.room_id,r.member_id FROM profile_rooms r JOIN users u ON u.id = r.user_id
       WHERE r.expires_at > ? AND r.synced_revision < u.revision AND r.next_attempt_at <= ?
-      ORDER BY r.next_attempt_at LIMIT 40
+      ORDER BY r.next_attempt_at LIMIT 16
     `).bind(time, time).all<User & RoomLink>(),
   ]);
   await Promise.allSettled([

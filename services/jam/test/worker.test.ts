@@ -25,7 +25,10 @@ function worker(persist?: string, clocked = false, profiles = false) {
   return new Miniflare(convertV4MiniflareOptions({
     name: 'musii-test', compatibilityDate: '2026-06-30',
     modules: [{ type: 'ESModule', path: 'worker.mjs', contents: bundles[clocked ? 1 : 0] }],
-    durableObjects: { ROOMS: { className: 'JamRoom', useSQLite: true } },
+    durableObjects: {
+      ROOMS: { className: 'JamRoom', useSQLite: true },
+      ...(profiles ? { PROFILE_COMPUTE: { className: 'ProfileCompute', useSQLite: true } } : {}),
+    },
     resourcePersistencePath: persist,
     ...(profiles ? {
       bindings: { MUSII_PROFILES: 'enabled' },

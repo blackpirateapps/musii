@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { RoomChat } from './chat';
+export { ProfileCompute } from './profile-compute';
 import { admissionName, cleanProfiles, profileApi, profilesEnabled, type ProfileBindings } from './profiles';
 import { type RoomReactions, isSongReaction, reactionCounts, reactionView } from './reactions';
 import {

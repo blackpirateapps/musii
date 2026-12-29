@@ -1,5 +1,6 @@
 import worker, { JamRoom as ProductionRoom } from '../src/worker';
 
+export { ProfileCompute } from '../src/worker';
 export default worker;
 
 // This entry point is only bundled by the tests. Controls are called through
