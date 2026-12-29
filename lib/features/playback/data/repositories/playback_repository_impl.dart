@@ -1419,6 +1419,7 @@ class MusiiAudioHandler extends BaseAudioHandler
       return;
     }
     final currentItem = _currentQueueItem;
+    _currentQueue = List.of(_currentQueue);
     final item = _currentQueue.removeAt(oldIndex);
     final insertAt = (oldIndex < newIndex) ? newIndex - 1 : newIndex;
     _currentQueue.insert(insertAt, item);
@@ -1438,6 +1439,13 @@ class MusiiAudioHandler extends BaseAudioHandler
       LogCategory.playback,
       'Queue reordered: $oldIndex -> $newIndex',
     );
+  }
+
+  void moveQueueItemNext(String queueItemId) {
+    if (_jam != null) return;
+    final nextIndex = _currentIndex + 1;
+    final oldIndex = _currentQueue.indexWhere((q) => q.id == queueItemId);
+    if (oldIndex > nextIndex) reorderQueue(oldIndex, nextIndex);
   }
 
   void moveQueueItem(String queueItemId, int destinationIndex) {
@@ -1874,6 +1882,10 @@ class PlaybackRepositoryImpl implements PlaybackRepository {
 
   @override
   Future<void> playNext(Track track) async => _audioHandler.playNext(track);
+
+  @override
+  Future<void> moveQueueItemNext(String queueItemId) async =>
+      _audioHandler.moveQueueItemNext(queueItemId);
 
   @override
   Future<void> playLast(Track track) async => _audioHandler.playLast(track);

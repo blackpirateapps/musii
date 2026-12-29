@@ -34,6 +34,7 @@ abstract class PlaybackRepository {
   Future<void> cycleRepeatMode();
 
   Future<void> playNext(Track track);
+  Future<void> moveQueueItemNext(String queueItemId);
   Future<void> playLast(Track track);
   Future<void> reorderQueue(int oldIndex, int newIndex);
   Future<void> moveQueueItem(String queueItemId, int destinationIndex);

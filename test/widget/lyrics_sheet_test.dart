@@ -87,6 +87,9 @@ class FakePlaybackRepository implements PlaybackRepository {
   Future<void> playNext(Track track) async {}
 
   @override
+  Future<void> moveQueueItemNext(String queueItemId) async {}
+
+  @override
   Future<void> playLast(Track track) async {}
 
   @override

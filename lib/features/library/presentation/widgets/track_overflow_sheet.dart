@@ -361,7 +361,13 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
                   label: 'Play Next',
                   onPressed: () {
                     final playback = ref.read(playbackRepositoryProvider);
-                    _run(() => playback.playNext(_track));
+                    if (_inQueue) {
+                      if (widget.queueItemId case final id?) {
+                        _run(() => playback.moveQueueItemNext(id));
+                      }
+                    } else {
+                      _run(() => playback.playNext(_track));
+                    }
                   },
                 ),
               ),

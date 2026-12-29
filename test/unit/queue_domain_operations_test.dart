@@ -270,6 +270,42 @@ void main() {
       );
     });
 
+    test('Queue Play Next moves only the chosen occurrence', () async {
+      await handler.loadAndPlayTrack(
+        trackB,
+        queueItems: const [
+          QueueItem(id: 'past', track: trackA),
+          QueueItem(id: 'current', track: trackB),
+          QueueItem(id: 'first-copy', track: trackC),
+          QueueItem(id: 'other', track: trackD),
+          QueueItem(id: 'second-copy', track: trackC),
+        ],
+        queueIndex: 1,
+      );
+
+      final original = handler.currentSnapshot;
+      handler.moveQueueItemNext('second-copy');
+      handler.moveQueueItemNext('second-copy');
+      handler.moveQueueItemNext('past');
+      handler.moveQueueItemNext('missing');
+
+      expect(handler.currentSnapshot.queueItems.map((item) => item.id), [
+        'past',
+        'current',
+        'second-copy',
+        'first-copy',
+        'other',
+      ]);
+      expect(handler.currentSnapshot.queueIndex, 1);
+      expect(original.queueItems.map((item) => item.id), [
+        'past',
+        'current',
+        'first-copy',
+        'other',
+        'second-copy',
+      ]);
+    });
+
     test(
       'Duplicate tracks in queue can be distinguished and removed individually',
       () async {

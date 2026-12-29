@@ -284,6 +284,33 @@ void main() {
     },
   );
 
+  testWidgets('Queue overflow moves the selected occurrence to Play Next', (
+    tester,
+  ) async {
+    when(() => mockPlayback.moveQueueItemNext('qc')).thenAnswer((_) async {});
+    await tester.pumpWidget(
+      buildTestWidget(
+        snapshot: const PlayerStateSnapshot(
+          currentTrack: trackA,
+          queueItems: [itemA, itemB, itemC],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('queue_item_qc')),
+        matching: find.byIcon(CupertinoIcons.ellipsis),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Play Next'));
+    await tester.pumpAndSettle();
+
+    verify(() => mockPlayback.moveQueueItemNext('qc')).called(1);
+    verifyNever(() => mockPlayback.playNext(any()));
+  });
+
   testWidgets('Swiping an up-next track left removes it from the queue', (
     tester,
   ) async {
