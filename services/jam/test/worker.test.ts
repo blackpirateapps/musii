@@ -179,6 +179,7 @@ test('sleep timers are shared, cancelable, and hand off a room when the host goe
   const leader = await attach(mf, host, await ticket(mf, host, false, true));
   const listener = await attach(mf, guest, await ticket(mf, guest, false, true));
   await setClock(mf, host, now + 1000);
+  await syncChat(listener, undefined, 0);
   const send = async (peer: typeof leader, action: string, commandId: string, data?: unknown) => {
     peer.send({ type: 'command', action, commandId, data });
     return peer.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === commandId);
@@ -233,6 +234,12 @@ test('sleep timers are shared, cancelable, and hand off a room when the host goe
   assert.deepEqual(handedOff.queue, []);
   assert.equal(handedOff.active?.entryId, host.snapshot.queue[0].entryId);
   assert.equal(handedOff.active?.playing, true);
+  assert.deepEqual(listener.messages.filter((event) => event.type === 'chat_activity').map(({ activity }) => activity.text), [
+    'Guest set a sleep timer', 'Guest canceled their sleep timer', 'Guest set a sleep timer',
+    'Host set a sleep timer · Guest will take over when the timer ends',
+    'Host left when their sleep timer ended · Guest is now host',
+    `Now playing “${fixtures[1].title}” · ${fixtures[1].artist}`,
+  ]);
   assert.equal((await post(mf, path + '/settings', { guestControls: true }, guest)).status, 200);
   assert.equal((await post(mf, path + '/socket-ticket', undefined, host)).status, 401);
 });
@@ -610,8 +617,8 @@ type ChatAck = Extract<ChatEvent, { type: 'chat_ack' }>;
 type ChatError = Extract<ChatEvent, { type: 'chat_error' }>;
 type ReplayComplete = Extract<ChatEvent, { complete: true }>;
 
-async function syncChat(peer: Peer, after?: number) {
-  peer.send({ type: 'chat_sync', after });
+async function syncChat(peer: Peer, after?: number, activityAfter?: number) {
+  peer.send({ type: 'chat_sync', after, activityAfter });
   return peer.until((event): event is ReplayComplete => event.type === 'chat_replay' && 'complete' in event);
 }
 
@@ -633,7 +640,10 @@ async function setClock(mf: Miniflare, session: Session, now: number, alarm = fa
   const stub = ns.get(ns.idFromName(session.roomId));
   const response = await stub.fetch('http://internal/test-clock?now=' + now + (alarm ? '&alarm=1' : ''));
   assert.equal(response.status, 200);
-  return await response.json() as { alarm: number | null; metadata?: { sequence: number; cleanupAt: number | null }; rows: number | null; songReactions?: unknown };
+  return await response.json() as {
+    alarm: number | null; metadata?: { sequence: number; cleanupAt: number | null }; rows: number | null;
+    activityRows: number | null; songReactions?: unknown;
+  };
 }
 
 async function heartbeat(peer: Peer, now: number) {
@@ -644,6 +654,83 @@ async function heartbeat(peer: Peer, now: number) {
 }
 
 const say = (peer: Peer, clientId: string, body: string) => peer.send({ type: 'chat_send', clientId, body });
+
+test('room activity follows confirmed changes and replays between chat messages in commit order', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Alex' })).json() as Session;
+  const base = Date.now() + 1000;
+  await setClock(mf, host, base);
+  const leader = await attach(mf, host, await ticket(mf, host, true, true, true));
+  assert.equal((await leader.until(snapshot)).chatActivity, true);
+  assert.equal((await syncChat(leader, undefined, 0)).activityHighWater, 0);
+  say(leader, 'before', 'Welcome');
+  await chatAck(leader, 'before', 1);
+
+  const guest = await (await post(mf, '/' + host.roomId + '/join', {
+    displayName: 'Maya', invite: new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite'),
+  })).json() as Session;
+  const legacy = await attach(mf, guest, await ticket(mf, guest, true, true));
+  assert.equal((await syncChat(legacy)).activityHighWater, undefined);
+  await post(mf, '/' + host.roomId + '/settings', { guestControls: true }, host);
+  await post(mf, '/' + host.roomId + '/settings', { guestControls: true }, host);
+
+  const command = async (peer: Peer, commandId: string, action: string, data?: unknown, expectedPlaybackRevision?: number) => {
+    peer.send({ type: 'command', commandId, action, data, expectedPlaybackRevision });
+    return peer.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === commandId);
+  };
+  const controls = await leader.until((msg): msg is Snapshot => snapshot(msg) && msg.guestControls === true);
+  assert.equal((await command(leader, 'turn', 'giveTurn', {
+    assignmentId: null, expectedTurnRevision: controls.songTurnRevision, targetId: guest.memberId,
+  })).accepted, true);
+  const assigned = await legacy.until((msg): msg is Snapshot => snapshot(msg) && msg.songTurn?.memberId === guest.memberId);
+  assert.equal((await command(legacy, 'pick', 'pickTurn', {
+    assignmentId: assigned.songTurn!.assignmentId, track: fixtures[0],
+  })).accepted, true);
+  assert.equal((await command(leader, 'start-batch', 'enqueueCollection', {
+    collectionId: host.roomId, tracks: [fixtures[1]], reportsCompletion: true,
+  })).addedTracks, 1);
+  const batch = { collectionId: host.roomId, tracks: [fixtures[2]] };
+  assert.equal((await command(leader, 'more-batch', 'appendCollection', batch)).addedTracks, 1);
+  leader.send({ type: 'command', commandId: 'more-batch', action: 'appendCollection', data: batch });
+  await command(leader, 'finish', 'finishCollection', { collectionId: host.roomId });
+  say(legacy, 'between', 'Good picks');
+  await chatAck(legacy, 'between', 2);
+  const first = await command(leader, 'skip-first', 'next', undefined, controls.playbackRevision);
+  assert.equal(first.accepted, true);
+  assert.equal((await command(leader, 'skip-final', 'next', undefined, first.playbackRevision)).accepted, true);
+  await setClock(mf, host, base + 1000, true);
+  const playing = await leader.until((msg): msg is Snapshot => snapshot(msg) && msg.currentTrack?.videoId === fixtures[1].videoId);
+  assert.equal((await command(legacy, 'sleep', 'setSleepTimer', { entryId: playing.currentTrack!.entryId })).accepted, true);
+  assert.equal((await command(legacy, 'cancel-sleep', 'cancelSleepTimer')).accepted, true);
+  assert.equal((await command(leader, 'clear', 'clearUpNext')).accepted, true);
+
+  const replacement = await attach(mf, guest, await ticket(mf, guest, true, true));
+  assert.equal(await (await post(mf, '/' + guest.roomId + '/leave', undefined, guest)).status, 200);
+  await heartbeat(leader, base + 1000);
+  const activities = leader.messages.filter((event) => event.type === 'chat_activity').map((event) => event.activity);
+  assert.deepEqual(activities.map(({ text }) => text), [
+    'Maya joined the Jam', 'Alex enabled guest playback controls', 'Alex gave Maya the Song Turn',
+    `Maya picked “${fixtures[0].title}” to play next`, 'Alex added 2 songs to Up Next',
+    `Alex skipped to “${fixtures[1].title}” · ${fixtures[1].artist}`, 'Maya set a sleep timer',
+    'Maya canceled their sleep timer', 'Alex cleared 1 song from Up Next', 'Maya left the Jam',
+  ]);
+  assert.deepEqual(legacy.messages.filter((event) => event.type === 'chat_activity'), []);
+  assert.deepEqual(replacement.messages.filter((event) => event.type === 'chat_activity'), []);
+
+  const returning = await attach(mf, host);
+  const catchUp = await syncChat(returning, 1, 4);
+  assert.equal(catchUp.highWater, 2);
+  assert.equal(catchUp.activityHighWater, 10);
+  assert.deepEqual(returning.messages.flatMap((event) => {
+    if (event.type !== 'chat_replay') return [];
+    if ('activities' in event) return event.activities.map((activity) => activity.text);
+    if ('messages' in event) return event.messages.map((message) => message.body);
+    return [];
+  }), [activities[4].text, 'Good picks', ...activities.slice(5).map((activity) => activity.text)]);
+  returning.send({ type: 'chat_send', clientId: 'bad-activity-reply', body: 'Reply', replyTo: 10 });
+  await chatError(returning, 'bad-activity-reply', 'CHAT_QUOTE_UNAVAILABLE');
+});
 
 test('chat is opt-in, room-scoped, independent of playback, and deduplicated across socket replacement', async (t) => {
   const mf = worker();
@@ -769,6 +856,7 @@ test('chat applies durable limits, strict replay expiry, bounded cleanup, and re
   const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] })).json() as Session;
   const base = Date.now() + 1000;
   await setClock(mf, host, base);
+  assert.equal((await post(mf, '/' + host.roomId + '/settings', { guestControls: true }, host)).status, 200);
   let peer = await attach(mf, host);
   await syncChat(peer);
   for (const [clientId, body] of [
@@ -787,7 +875,11 @@ test('chat applies durable limits, strict replay expiry, bounded cleanup, and re
   mf = worker(directory, true);
   await setClock(mf, host, base + 1);
   peer = await attach(mf, host);
-  assert.equal((await syncChat(peer, 0)).highWater, 5);
+  const restored = await syncChat(peer, 0, 0);
+  assert.equal(restored.highWater, 5);
+  assert.equal(restored.activityHighWater, 1);
+  assert.ok(peer.messages.some((event) => event.type === 'chat_replay' && 'activities' in event &&
+    event.activities[0].text === 'Host enabled guest playback controls'));
   assert.equal(replayed(peer).length, 5);
   assert.ok(peer.messages.filter((event) => event.type === 'chat_replay').length > 2);
   assert.ok(peer.messages.filter((event) => event.type === 'chat_replay')
@@ -816,10 +908,14 @@ test('chat applies durable limits, strict replay expiry, bounded cleanup, and re
   }
   await setClock(mf, host, expiry);
   peer = await attach(mf, host);
-  assert.equal((await syncChat(peer, 2)).expiredGap, true);
+  const expired = await syncChat(peer, 2, 0);
+  assert.equal(expired.expiredGap, true);
+  assert.equal(expired.activityHighWater, 1);
+  assert.ok(!peer.messages.some((event) => event.type === 'chat_replay' && 'activities' in event));
   assert.equal(replayed(peer).length, 295);
   assert.equal(replayed(peer)[0].sequence, 6);
   assert.equal((await setClock(mf, host, expiry)).rows, 300);
+  assert.equal((await setClock(mf, host, expiry)).activityRows, 1);
   say(peer, 'full', 'now there is space');
   await chatAck(peer, 'full', 301);
 
@@ -831,6 +927,7 @@ test('chat applies durable limits, strict replay expiry, bounded cleanup, and re
   assert.equal((await setClock(mf, host, cleanup - 1)).alarm, cleanup);
   const cleaned = await setClock(mf, host, cleanup, true);
   assert.equal(cleaned.rows, 281);
+  assert.equal(cleaned.activityRows, 0);
   assert.equal(cleaned.alarm, pending.pending!.effectiveAtServerMs);
   await setClock(mf, host, cleaned.alarm!, true);
   await peer.until((event): event is Snapshot => snapshot(event) && event.active?.playing === true && event.pending === null);
@@ -849,6 +946,7 @@ test('chat applies durable limits, strict replay expiry, bounded cleanup, and re
   assert.equal((await post(mf, '/' + host.roomId + '/leave', undefined, host)).status, 200);
   const ended = await setClock(mf, host, lastCleanup + 3000);
   assert.equal(ended.rows, null);
+  assert.equal(ended.activityRows, null);
   assert.equal(ended.metadata, undefined);
   assert.equal((await post(mf, '/' + host.roomId + '/socket-ticket', undefined, host)).status, 410);
 });
@@ -864,7 +962,7 @@ test('a guest returning after the membership grace period cannot replay chat', a
   })).json() as Session;
   const hostPeer = await attach(mf, host);
   const guestPeer = await attach(mf, guest);
-  await syncChat(hostPeer);
+  await syncChat(hostPeer, undefined, 0);
   await syncChat(guestPeer);
   const closed = new Promise<void>((resolve) => guestPeer.socket.addEventListener('close', () => resolve()));
   guestPeer.socket.close();
@@ -876,6 +974,9 @@ test('a guest returning after the membership grace period cannot replay chat', a
   say(hostPeer, 'only-host', 'Host remains connected');
   await chatAck(hostPeer, 'only-host', 1);
   await setClock(mf, host, base + 60_001, true);
+  const departure = await hostPeer.until((event): event is Extract<ChatEvent, { type: 'chat_activity' }> =>
+    event.type === 'chat_activity' && event.activity.text === 'Guest left the Jam');
+  assert.equal(departure.activity.sequence, 2);
   assert.equal((await post(mf, '/' + guest.roomId + '/socket-ticket', undefined, guest)).status, 401);
   assert.equal((await setClock(mf, host, base + 60_001)).rows, 1);
 });

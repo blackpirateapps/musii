@@ -1,7 +1,7 @@
-import { type ChatEvent, type ChatMessage, type ChatQuote, type Snapshot, chatBody, chatRetryMs } from '../src/protocol';
+import { type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote, type Snapshot, chatBody, chatRetryMs } from '../src/protocol';
 
 type ChatState = 'offline' | 'loading' | 'reconnecting' | 'ready' | 'unavailable';
-type ChatRequest = { type: 'chat_sync'; after?: number } | { type: 'chat_send'; clientId: string; body: string; replyTo?: number };
+type ChatRequest = { type: 'chat_sync'; after?: number; activityAfter?: number } | { type: 'chat_send'; clientId: string; body: string; replyTo?: number };
 type Pending = {
   clientId: string; body: string; firstAttempt: number; sending: boolean;
   error?: string; retryAt?: number; quote?: ChatQuote;
@@ -25,6 +25,10 @@ const labels: Record<string, string> = {
 
 const newChatId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16)).join('-');
 
+const activityIcons: Record<ChatActivity['kind'], string> = {
+  presence: '○', sleepTimer: '☾', settings: '⚙', songTurn: '⇄', track: '♪', queue: '≡',
+};
+
 function quotePreview(quote: ChatQuote, composing = false) {
   const preview = document.createElement(composing ? 'div' : 'blockquote');
   preview.className = 'chat-quote';
@@ -47,6 +51,7 @@ export class WebRoomChat {
   private state: ChatState = 'offline';
   private memberId?: string;
   private applied?: number;
+  private activityApplied = 0;
   private read = 0;
   private incoming = 0;
   private lastMessage?: ChatMessage;
@@ -126,7 +131,10 @@ export class WebRoomChat {
     this.supportsReplies = snapshot.chatReplies === true;
     this.replayCount = 0;
     if (this.state === 'loading') {
-      if (!this.send({ type: 'chat_sync', after: this.applied })) {
+      if (!this.send({
+        type: 'chat_sync', after: this.applied,
+        activityAfter: snapshot.chatActivity ? this.activityApplied : undefined,
+      })) {
         this.disconnect();
         return;
       }
@@ -150,6 +158,7 @@ export class WebRoomChat {
     this.state = 'offline';
     this.memberId = undefined;
     this.applied = this.lastMessage = this.lastError = undefined;
+    this.activityApplied = 0;
     this.read = this.incoming = this.replayCount = 0;
     this.expiredGap = false;
     this.inputError = this.draft.value = '';
@@ -171,9 +180,14 @@ export class WebRoomChat {
             if (this.add(message)) this.replayCount++;
           }
           if (follow) this.jump();
+        } else if ('activities' in event) {
+          const follow = this.nearBottom;
+          for (const activity of event.activities) this.addActivity(activity);
+          if (follow) this.jump();
         } else {
           clearTimeout(this.syncTimer);
           this.applied = Math.max(this.applied ?? 0, event.highWater);
+          this.activityApplied = Math.max(this.activityApplied, event.activityHighWater ?? 0);
           this.expiredGap = event.expiredGap;
           this.state = 'ready';
         }
@@ -189,6 +203,18 @@ export class WebRoomChat {
         this.add(event.message);
         if (follow) this.jump();
         break;
+      case 'chat_activity': {
+        if (this.state !== 'ready') return;
+        if (event.activity.sequence > this.activityApplied + 1) {
+          this.disconnect();
+          this.recover();
+          return;
+        }
+        const follow = this.nearBottom;
+        this.addActivity(event.activity);
+        if (follow) this.jump();
+        break;
+      }
       case 'chat_ack':
         if (this.pending?.clientId !== event.clientId) return;
         if (event.sequence > (this.applied ?? 0)) {
@@ -220,6 +246,21 @@ export class WebRoomChat {
     this.lastError = code;
     this.state = 'unavailable';
     this.render();
+  }
+
+  private addActivity(activity: ChatActivity) {
+    if (activity.sequence <= this.activityApplied) return;
+    const row = document.createElement('div');
+    row.className = 'chat-activity';
+    const icon = document.createElement('span');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = activityIcons[activity.kind] ?? '·';
+    const text = document.createElement('span');
+    text.textContent = activity.text;
+    row.append(icon, text);
+    this.messages.append(row);
+    this.lastMessage = undefined;
+    this.activityApplied = activity.sequence;
   }
 
   private add(message: ChatMessage): boolean {
@@ -399,7 +440,7 @@ export class WebRoomChat {
       : this.state === 'reconnecting' ? 'Reconnecting…'
       : this.state !== 'ready' ? 'Chat unavailable'
       : this.expiredGap ? 'Some earlier messages expired'
-      : this.lastMessage ? '' : 'No messages yet';
+      : this.messages.childElementCount ? '' : 'No messages yet';
     const statusElement = chatElement('chat-status');
     if (statusElement.textContent !== status) statusElement.textContent = status;
     chatElement('chat-sync-retry').hidden = !(this.state === 'unavailable' && this.lastError === 'CHAT_TEMPORARY');

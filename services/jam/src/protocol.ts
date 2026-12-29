@@ -71,6 +71,7 @@ export type Snapshot = {
   clearUpNext?: boolean;
   chat?: boolean;
   chatReplies?: true;
+  chatActivity?: true;
   songReactions?: true;
   songReactionState?: SongReactionState | null;
   songTurn?: SongTurn | null;
@@ -92,14 +93,14 @@ export type TurnData = {
 };
 export const isTurnAction = (action: unknown): action is TurnAction =>
   action === 'giveTurn' || action === 'endTurn' || action === 'passTurn' || action === 'pickTurn';
-export type CollectionData = { tracks: Track[]; largeQueue?: true; collectionId?: string };
+export type CollectionData = { tracks: Track[]; largeQueue?: true; collectionId?: string; reportsCompletion?: true };
 export const isCollectionAction = (action: unknown): action is 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'appendCollection' =>
   action === 'playCollection' || action === 'enqueueCollection' || action === 'enqueueNext' || action === 'appendCollection';
 export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
-  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'setSleepTimer' | 'cancelSleepTimer' | TurnAction;
+  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'finishCollection' | 'setSleepTimer' | 'cancelSleepTimer' | TurnAction;
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
-  data?: Track | CollectionData | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData;
+  data?: Track | CollectionData | { collectionId: string } | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData;
 };
 export type Ack = {
   type: 'command_ack'; commandId: string; accepted: boolean; code?: string;
@@ -114,14 +115,21 @@ export type ChatMessage = {
   sequence: number; senderId: string; senderName: string; body: string; clientId: string; acceptedAt: number;
   quote?: ChatQuote;
 };
+export type ActivityDraft = {
+  kind: 'presence' | 'sleepTimer' | 'settings' | 'songTurn' | 'track' | 'queue';
+  text: string;
+};
+export type ChatActivity = ActivityDraft & { sequence: number; acceptedAt: number };
 export type ChatErrorCode = 'CHAT_INVALID_ID' | 'CHAT_INVALID_BODY' | 'CHAT_ID_REUSED' | 'CHAT_INVALID_CURSOR'
   | 'CHAT_INVALID_QUOTE' | 'CHAT_QUOTE_UNAVAILABLE'
   | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_REQUEST_LIMIT' | 'CHAT_NOT_SYNCED'
   | 'CHAT_MEMBERSHIP' | 'CHAT_ROOM_ENDED' | 'CHAT_TEMPORARY';
 export type ChatEvent =
   | { type: 'chat_replay'; messages: ChatMessage[] }
-  | { type: 'chat_replay'; complete: true; highWater: number; expiredGap: boolean }
+  | { type: 'chat_replay'; activities: ChatActivity[] }
+  | { type: 'chat_replay'; complete: true; highWater: number; activityHighWater?: number; expiredGap: boolean }
   | { type: 'chat_message'; message: ChatMessage }
+  | { type: 'chat_activity'; activity: ChatActivity }
   | { type: 'chat_ack'; clientId: string; sequence: number }
   | { type: 'chat_error'; code: ChatErrorCode; clientId?: string; retryAt?: number; retryAfterMs?: number };
 export const songReactionIds = ['love', 'fire', 'emotional', 'vibing', 'appreciation', 'chill'] as const;
@@ -237,8 +245,11 @@ export function command(value: Record<string, unknown>, supportsLargeQueue = fal
   }
   if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
   if (action === 'clearUpNext') return { type: 'command', commandId, action };
+  if (action === 'finishCollection') {
+    return { type: 'command', commandId, action, data: { collectionId: turnId(object(value.data).collectionId) } };
+  }
   if (isCollectionAction(action)) {
-    const { tracks, collectionId } = object(value.data);
+    const { tracks, collectionId, reportsCompletion } = object(value.data);
     if (action === 'enqueueNext' && collectionId !== undefined) throw new RequestError('INVALID_COMMAND');
     if ((action === 'appendCollection' || collectionId !== undefined) && !supportsLargeQueue) {
       throw new RequestError('INVALID_COMMAND');
@@ -251,6 +262,7 @@ export function command(value: Record<string, unknown>, supportsLargeQueue = fal
         tracks: tracks.map(track),
         ...(supportsLargeQueue ? { largeQueue: true } : {}),
         ...(action === 'appendCollection' || collectionId !== undefined ? { collectionId: turnId(collectionId) } : {}),
+        ...(reportsCompletion === true && collectionId !== undefined ? { reportsCompletion: true } : {}),
       },
       ...(action === 'playCollection' ? { expectedPlaybackRevision: whole(expectedPlaybackRevision, 'INVALID_COMMAND') } : {}),
     };

@@ -247,12 +247,17 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   );
 
   Widget _message(int index) {
-    final message = chat.messageAt(index);
+    final entry = chat.messageAt(index);
+    if (entry is JamChatActivity) return _activity(entry);
+    final message = entry as JamChatMessage;
     final previous = index == 0 ? null : chat.messageAt(index - 1);
     final showTime =
         previous == null ||
         message.acceptedAt.difference(previous.acceptedAt).inMinutes >= 5;
-    final groupStart = showTime || previous.senderId != message.senderId;
+    final groupStart =
+        showTime ||
+        previous is! JamChatMessage ||
+        previous.senderId != message.senderId;
     final own = chat.isOwn(message);
     final time = showTime ? _localTime(message.acceptedAt) : '';
     final row = Padding(
@@ -310,6 +315,35 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
         _composerFocus.requestFocus();
       },
       child: row,
+    );
+  }
+
+  Widget _activity(JamChatActivity activity) {
+    final icon = switch (activity.kind) {
+      'presence' => CupertinoIcons.person_2,
+      'sleepTimer' => CupertinoIcons.moon,
+      'settings' => CupertinoIcons.gear,
+      'songTurn' => CupertinoIcons.arrow_right_arrow_left,
+      'track' => CupertinoIcons.music_note,
+      'queue' => CupertinoIcons.music_note_list,
+      _ => CupertinoIcons.info_circle,
+    };
+    return Padding(
+      key: ValueKey('activity-${activity.sequence}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 13, color: _secondary),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              activity.body,
+              style: const TextStyle(fontSize: 13, color: _secondary),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

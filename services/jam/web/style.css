@@ -51,6 +51,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-message { position: relative; }
 [data-chat-replies] .chat-message { touch-action: pan-y pinch-zoom; }
 .chat-meta { font-size: .85rem; color: #e0cdd4; overflow-wrap: anywhere; }
+.chat-activity { display: flex; justify-content: center; align-items: baseline; gap: .4rem; margin: .5rem 0; padding-inline: .75rem; font-size: .85rem; color: #e0cdd4; overflow-wrap: anywhere; }
 .chat-entry { display: flex; align-items: center; gap: .25rem; max-width: 100%; transform: translateX(var(--quote-offset, 0px)); }
 .own .chat-entry { flex-direction: row-reverse; }
 @media (prefers-reduced-motion: no-preference) {

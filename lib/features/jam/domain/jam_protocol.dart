@@ -91,6 +91,7 @@ enum JamAction {
   enqueueCollection,
   enqueueNext,
   appendCollection,
+  finishCollection,
   play,
   pause,
   seek,
@@ -128,6 +129,7 @@ enum JamAction {
       this != enqueueCollection &&
       this != enqueueNext &&
       this != appendCollection &&
+      this != finishCollection &&
       this != playNext &&
       this != removeEntry &&
       this != moveEntry &&
@@ -374,6 +376,7 @@ class JamSnapshot {
       supportsClearUpNext = data['clearUpNext'] == true,
       supportsChat = data['chat'] == true,
       supportsChatReplies = data['chatReplies'] == true,
+      supportsChatActivity = data['chatActivity'] == true,
       supportsReactions = data['songReactions'] == true,
       reactions = data['songReactions'] == true
           ? _optional(data['songReactionState'], JamReactionState.fromJson)
@@ -419,6 +422,7 @@ class JamSnapshot {
   final bool supportsClearUpNext;
   final bool supportsChat;
   final bool supportsChatReplies;
+  final bool supportsChatActivity;
   final bool supportsReactions;
   final JamReactionState? reactions;
   final bool supportsSleepTimer;
@@ -546,7 +550,8 @@ class JamClock {
 }
 
 String jamStatusMessage(String? code) => switch (code) {
-  'ROOM_ENDED' || 'HOST_LEFT' => 'The Jam ended.',
+  'ROOM_ENDED' => 'The Jam ended.',
+  'HOST_LEFT' => 'The host ended the Jam.',
   'SLEEP_JAM_ENDED' => 'The host’s sleep timer ended the Jam.',
   'SLEEP_TIMER_EXPIRED' => 'You left the Jam when your sleep timer ended.',
   'SLEEP_SONG_UNAVAILABLE' => 'Choose a duration or start a song first.',

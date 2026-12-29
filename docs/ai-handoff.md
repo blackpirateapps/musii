@@ -1,6 +1,6 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.31.0
+> **Document Version**: 1.32.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
 > **Last Verified**: 2026-12-29 on permanent Musii accounts
 > **App Identifier**: `com.blackpirateapps.musii`  
@@ -584,6 +584,10 @@ The Android Jam sheet uses a translucent panel over Now Playing. The participant
 Room chat is available to all valid members independently of guest playback permissions. The Android sheet and browser panel subscribe in the background after the snapshot advertises chat on `musii-jam.v1`. Their membership-scoped cursor, unread state, pending messages, and drafts stay in memory. The Android chat notifier updates the footer and chat sheet independently of the queue and player. The Worker orders sync and sends through the same Durable Object as playback. It adds a lazily initialized SQLite message table with 15-minute application replay and a room metadata sequence. The existing alarm also handles batched cleanup, and room teardown deletes chat rows and metadata. There are no new Cloudflare bindings or Wrangler migration tags. [Chat storage](../services/jam/src/chat.ts) · [Android chat state](../lib/features/jam/data/jam_chat.dart) · [Browser chat](../services/jam/web/chat.ts)
 
 Swipe right on a message to quote it. Android also supports a long press and a TalkBack Reply action. The browser provides a Reply button. The composer keeps the selected quote with its draft until the member sends or cancels it. On Android, an open keyboard stays open when the member selects, cancels, or sends a quote. The Worker advertises `chatReplies` and resolves `replyTo` against unexpired messages in the same room. It stores the original author and a bounded excerpt with the reply, so the quote remains readable during replay after the original expires. The first accepted reply adds the quote column to the existing chat table. A send retry keeps the original message ID and quote, and members can send without the quote if the original expires before acceptance.
+
+Room chat shows compact activity rows for joins and departures, sleep timers and host handoff, guest playback controls, Song Turn, confirmed track changes, and significant edits to Up Next. Returning to the same seat during the reconnect grace period stays quiet. The Worker records activity in the same transaction as the room change and publishes track activity after the room's existing coalescing window. Song Turn picks have one row even when they move a song in the queue. Android reports collection completion so a progressive import can announce its total; the room alarm also flushes interrupted or older imports after a quiet period.
+
+The Worker advertises `chatActivity`. Android and web opt in by including `activityAfter` in `chat_sync`. Activity has its own sequence and SQLite table, shares chat's 15-minute replay and teardown, and replays in commit order alongside participant messages. It leaves the participant message sequence, send quota, replies, unread indicators, and Now Playing previews independent. Older clients keep their existing chat stream. [Activity storage and replay](../services/jam/src/chat.ts) · [Room changes](../services/jam/src/reducer.ts)
 
 ### Live song reactions
 

@@ -636,6 +636,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             chat.connect(
               supported: room.supportsChat,
               supportsReplies: room.supportsChatReplies,
+              supportsActivity: room.supportsChatActivity,
             );
             _resync = true;
             _retryCommands();
@@ -701,7 +702,11 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           if (!_leaving) {
             unawaited(_finish(jamStatusMessage(json['reason'] as String?)));
           }
-        case 'chat_replay' || 'chat_message' || 'chat_ack' || 'chat_error':
+        case 'chat_replay' ||
+            'chat_message' ||
+            'chat_activity' ||
+            'chat_ack' ||
+            'chat_error':
           chat.receive(json);
         case 'song_reaction_state' || 'song_reaction_error':
           reactions.receive(json);
@@ -787,6 +792,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     final progressive =
         action != JamAction.enqueueNext &&
         room.collectionQueueLimit > jamMaxQueueEntries;
+    final roomId = activeRoomId;
     final collectionId = progressive ? jamId() : null;
     final limit = room.collectionQueueLimit + (play ? 1 : 0);
     final songs = List.of(tracks);
@@ -797,6 +803,19 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     bool isCurrent() =>
         _playbackRequests[action] == request &&
         (started || !play || selection == _trackSelection);
+
+    void finishImport() {
+      if (collectionId == null ||
+          !room.supportsChatActivity ||
+          activeRoomId != roomId) {
+        return;
+      }
+      _sendRoomMessage(
+        _playbackCommand(room, JamAction.finishCollection, {
+          'collectionId': collectionId,
+        }),
+      );
+    }
 
     Future<void> flush() async {
       final reply = await _sendCollectionBatch(
@@ -850,6 +869,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       failureMessage = 'Could not prepare the remaining songs for Jam.';
     }
     if (!isCurrent()) {
+      finishImport();
       _completePlaybackRequest(request);
       return;
     }
@@ -858,6 +878,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       await flush();
       if (reachedLimit) error ??= 'QUEUE_FULL';
     }
+    finishImport();
     if (!isCurrent()) return;
 
     if (error == 'COLLECTION_STOPPED') {
@@ -904,6 +925,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     final command = _playbackCommand(room, action, {
       'tracks': tracks,
       'collectionId': ?collectionId,
+      if (collectionId != null && room.supportsChatActivity)
+        'reportsCompletion': true,
     });
     if (room.collectionQueueLimit <= jamMaxQueueEntries) {
       while (tracks.isNotEmpty &&

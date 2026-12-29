@@ -33,7 +33,31 @@ class JamChatQuote {
   final String body;
 }
 
-class JamChatMessage {
+sealed class JamChatEntry {
+  const JamChatEntry();
+
+  DateTime get acceptedAt;
+  String get body;
+}
+
+class JamChatActivity extends JamChatEntry {
+  JamChatActivity.fromJson(JamJson data)
+    : sequence = data['sequence'] as int,
+      kind = data['kind'] as String,
+      body = data['text'] as String,
+      acceptedAt = DateTime.fromMillisecondsSinceEpoch(
+        data['acceptedAt'] as int,
+      );
+
+  final int sequence;
+  final String kind;
+  @override
+  final String body;
+  @override
+  final DateTime acceptedAt;
+}
+
+class JamChatMessage extends JamChatEntry {
   JamChatMessage.fromJson(JamJson data)
     : sequence = data['sequence'] as int,
       senderId = data['senderId'] as String,
@@ -50,9 +74,11 @@ class JamChatMessage {
   final int sequence;
   final String senderId;
   final String senderName;
+  @override
   final String body;
   final String clientId;
   final JamChatQuote? quote;
+  @override
   final DateTime acceptedAt;
 }
 
@@ -83,7 +109,7 @@ class JamChat extends ChangeNotifier {
   final VoidCallback _recover;
   final int Function() _serverTime;
   final _clock = Stopwatch()..start();
-  final _messages = <JamChatMessage>[];
+  final _entries = <JamChatEntry>[];
   Timer? _sendTimer;
   Timer? _syncTimer;
   Timer? _retryTimer;
@@ -93,6 +119,7 @@ class JamChat extends ChangeNotifier {
   JamChatQuote? _quote;
   bool _supportsReplies = false;
   int? _applied;
+  int _activityApplied = 0;
   int _lastRead = 0;
   int _syncedCount = 0;
   int _unreadCount = 0;
@@ -111,9 +138,10 @@ class JamChat extends ChangeNotifier {
   JamChatMessage? get latestMessage => _latestMessage;
   bool get expiredGap => _expiredGap;
   bool get canResync => _canResync;
-  int get messageCount => _messages.length;
-  JamChatMessage messageAt(int index) => _messages[index];
-  bool isOwn(JamChatMessage message) => message.senderId == _memberId;
+  int get messageCount => _entries.length;
+  JamChatEntry messageAt(int index) => _entries[index];
+  bool isOwn(JamChatEntry entry) =>
+      entry is JamChatMessage && entry.senderId == _memberId;
   JamChatMessage? get preview {
     final message = latestMessage;
     return _state == JamChatState.ready &&
@@ -176,7 +204,11 @@ class JamChat extends ChangeNotifier {
     notifyListeners();
   }
 
-  void connect({required bool supported, bool supportsReplies = false}) {
+  void connect({
+    required bool supported,
+    bool supportsReplies = false,
+    bool supportsActivity = false,
+  }) {
     _supportsReplies = supportsReplies;
     _state = supported ? JamChatState.loading : JamChatState.unavailable;
     _canResync = false;
@@ -184,6 +216,7 @@ class JamChat extends ChangeNotifier {
       if (!_send({
         'type': 'chat_sync',
         if (_applied != null) 'after': _applied,
+        if (supportsActivity) 'activityAfter': _activityApplied,
       })) {
         disconnect();
         return;
@@ -210,11 +243,12 @@ class JamChat extends ChangeNotifier {
     _cancelTimers();
     _memberId = null;
     _state = JamChatState.loading;
-    _messages.clear();
+    _entries.clear();
     _draft = '';
     _quote = null;
     _supportsReplies = false;
     _applied = null;
+    _activityApplied = 0;
     _lastRead = _syncedCount = _unreadCount = _dismissedPreview = 0;
     _latestMessage = null;
     _nextExpiry = null;
@@ -240,9 +274,17 @@ class JamChat extends ChangeNotifier {
           if (data['complete'] == true) {
             _syncTimer?.cancel();
             _applied = math.max(_applied ?? 0, data['highWater'] as int);
+            _activityApplied = math.max(
+              _activityApplied,
+              data['activityHighWater'] as int? ?? 0,
+            );
             _expiredGap = data['expiredGap'] == true;
             _state = JamChatState.ready;
             _publishOverview();
+          } else if (data['activities'] case final List activities) {
+            for (final activity in activities.cast<JamJson>()) {
+              _addActivity(JamChatActivity.fromJson(activity));
+            }
           } else {
             final page = (data['messages'] as List)
                 .cast<JamJson>()
@@ -260,6 +302,16 @@ class JamChat extends ChangeNotifier {
           }
           _add(message);
           _publishOverview();
+        case 'chat_activity' when _state == JamChatState.ready:
+          final activity = JamChatActivity.fromJson(
+            data['activity'] as JamJson,
+          );
+          if (activity.sequence > _activityApplied + 1) {
+            _recover();
+            return;
+          }
+          _addActivity(activity);
+          _syncedCount = _entries.length;
         case 'chat_ack'
             when _pending != null && data['clientId'] == _pending!._id:
           if ((data['sequence'] as int) > (_applied ?? 0)) {
@@ -302,14 +354,20 @@ class JamChat extends ChangeNotifier {
     final own = isOwn(message);
     if (own && _pending?._id == message.clientId) _clearPending();
     if (message.sequence <= (_applied ?? 0)) return;
-    _messages.add(message);
+    _entries.add(message);
     _applied = message.sequence;
+  }
+
+  void _addActivity(JamChatActivity activity) {
+    if (activity.sequence <= _activityApplied) return;
+    _entries.add(activity);
+    _activityApplied = activity.sequence;
   }
 
   void _publishOverview() {
     // Replay can span several frames. Keep the last complete preview visible
     // until catch-up finishes.
-    _syncedCount = _messages.length;
+    _syncedCount = _entries.length;
     _refreshOverview();
   }
 
@@ -319,8 +377,10 @@ class JamChat extends ChangeNotifier {
     final cutoff = _serverTime() - _retentionMs;
     JamChatMessage? oldestUnread;
     for (var index = _syncedCount - 1; index >= 0; index--) {
-      final message = _messages[index];
-      if (message.acceptedAt.millisecondsSinceEpoch <= cutoff) break;
+      final entry = _entries[index];
+      if (entry.acceptedAt.millisecondsSinceEpoch <= cutoff) break;
+      if (entry is! JamChatMessage) continue;
+      final message = entry;
       _latestMessage ??= message;
       if (message.sequence <= _lastRead) break;
       if (!isOwn(message)) {

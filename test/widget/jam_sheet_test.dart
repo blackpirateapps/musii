@@ -305,9 +305,22 @@ void main() {
       );
       Finder preview(String body) =>
           find.bySemanticsLabel('Open room chat. Sudip says $body');
+      void activity(int sequence, String text) => room.chat.receive({
+        'type': 'chat_activity',
+        'activity': {
+          'sequence': sequence,
+          'kind': 'presence',
+          'text': text,
+          'acceptedAt': DateTime.now().millisecondsSinceEpoch,
+        },
+      });
 
+      activity(1, 'Maya joined the Jam');
+      await tester.pumpAndSettle();
       expect(dismiss, findsNothing);
+      expect(room.chat.unread, isFalse);
       room.receiveChat(1, 'The first message');
+      activity(2, 'Maya left the Jam');
       await tester.pumpAndSettle();
       expect(preview('The first message'), findsOneWidget);
       expect(
@@ -326,6 +339,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Room chat'), findsOneWidget);
       expect(_chatMessage('A new message').hitTestable(), findsOneWidget);
+      expect(find.text('Maya left the Jam').hitTestable(), findsOneWidget);
       expect(room.chat.unread, isFalse);
       Navigator.of(tester.element(find.text('Room chat'))).pop();
       await tester.pumpAndSettle();

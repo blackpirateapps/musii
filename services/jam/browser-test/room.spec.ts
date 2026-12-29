@@ -335,6 +335,8 @@ test('room chat works on a phone-width guest and replays after a real socket dro
     await expect(page.locator('#chat-unread')).toBeHidden();
 
     await join(guest, invite, 'Host');
+    await expect(page.locator('.chat-activity span:last-child')).toHaveText('Host joined the Jam');
+    await expect(page.locator('#chat-unread')).toBeHidden();
     await action(guest, 'Chat, unread messages').click();
     await expect(guest.locator('#chat-messages')).toContainText('Welcome to the room');
     await expect(guest.locator('#chat-unread')).toBeHidden();
@@ -351,6 +353,7 @@ test('room chat works on a phone-width guest and replays after a real socket dro
     await expect(guest.locator('#chat-status')).toHaveText('Reconnecting…');
     await expect(action(guest, 'Send')).toBeDisabled();
     await guest.getByRole('button', { name: 'Close chat' }).click();
+    await page.getByLabel('Let guests control playback').check();
     await send(page, 'Missed while offline');
     await expect(guest.locator('#chat-messages')).not.toContainText('Missed while offline');
     await action(guest, 'Reconnect').click();
@@ -359,6 +362,10 @@ test('room chat works on a phone-width guest and replays after a real socket dro
     await expect(guest.locator('#chat-messages .chat-bubble')).toHaveText([
       'Welcome to the room', '<b>Hello</b> 🎵', 'Missed while offline',
     ]);
+    await expect(guest.locator('.chat-activity span:last-child')).toHaveText([
+      'Host joined the Jam', 'Host enabled guest playback controls',
+    ]);
+    await expect(guest.locator('.chat-activity button')).toHaveCount(0);
     await expect(draft).toHaveValue('still drafting');
     await expect(guest.locator('#chat-unread')).toBeHidden();
     await expect(guest.locator('#diagnostics')).toContainText('"lastAppliedSequence": 3');

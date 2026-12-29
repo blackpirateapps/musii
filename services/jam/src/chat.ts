@@ -1,12 +1,15 @@
 import {
-  type ChatEvent, type ChatMessage, type ChatQuote, chatCleanupDelayMs, chatMemberLimit, chatRateWindowMs, chatRetentionMs,
+  type ActivityDraft, type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote,
+  chatCleanupDelayMs, chatMemberLimit, chatRateWindowMs, chatRetentionMs,
   chatRoomLimit, encoder, maxMessageBytes,
 } from './protocol';
 import type { Member } from './reducer';
 
 const metadataKey = 'chat';
+const activityKey = 'chatActivity';
 type ChatMetadata = { sequence: number; cleanupAt: number | null; quotes?: true };
 type ChatRow = Omit<ChatMessage, 'quote'> & { quote?: string | null };
+type ActivityRow = ChatActivity & { messageSequence: number };
 type SendResult =
   | { message: ChatMessage; duplicate: boolean }
   | { error: 'CHAT_ID_REUSED' | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_QUOTE_UNAVAILABLE'; retryAt?: number };
@@ -22,26 +25,61 @@ export class RoomChat {
 
   private get sql() { return this.storage.sql; }
   private get metadata() { return this.storage.kv.get<ChatMetadata>(metadataKey); }
-  get deadline() { return this.metadata?.cleanupAt ?? Infinity; }
+  private get activityMetadata() { return this.storage.kv.get<ChatMetadata>(activityKey); }
+  get deadline() {
+    return Math.min(this.metadata?.cleanupAt ?? Infinity, this.activityMetadata?.cleanupAt ?? Infinity);
+  }
 
   clear() {
     this.sql.exec('DROP TABLE IF EXISTS chat_messages');
+    this.sql.exec('DROP TABLE IF EXISTS chat_activity');
     this.storage.kv.delete(metadataKey);
+    this.storage.kv.delete(activityKey);
   }
 
   clean(now: number) {
-    const metadata = this.metadata;
+    this.cleanTable('chat_messages', metadataKey, this.metadata, now);
+    this.cleanTable('chat_activity', activityKey, this.activityMetadata, now);
+  }
+
+  private cleanTable(table: 'chat_messages' | 'chat_activity', key: string, metadata: ChatMetadata | undefined, now: number) {
     if (!metadata?.cleanupAt || metadata.cleanupAt > now) return;
-    this.sql.exec('DELETE FROM chat_messages WHERE expiresAt <= ?', now);
+    this.sql.exec(`DELETE FROM ${table} WHERE expiresAt <= ?`, now);
     const { expiry } = this.sql.exec<{ expiry: number | null }>(
-      'SELECT min(expiresAt) AS expiry FROM chat_messages',
+      `SELECT min(expiresAt) AS expiry FROM ${table}`,
     ).one();
-    this.storage.kv.put(metadataKey, {
+    this.storage.kv.put(key, {
       ...metadata, cleanupAt: expiry === null ? null : expiry + chatCleanupDelayMs,
     });
   }
 
-  replay(now: number, after: number | undefined, deliver: (event: ChatEvent) => void) {
+  // Called inside the room transaction. Each row follows the last chat message
+  // accepted before it, without consuming a message sequence or quota slot.
+  addActivities(drafts: ActivityDraft[], now: number): ChatActivity[] {
+    if (!drafts.length) return [];
+    const metadata = this.activityMetadata;
+    if (!metadata) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS chat_activity (
+        sequence INTEGER PRIMARY KEY, messageSequence INTEGER NOT NULL,
+        kind TEXT NOT NULL, text TEXT NOT NULL, acceptedAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL
+      )`);
+    }
+    const messageSequence = this.metadata?.sequence ?? 0;
+    const expiresAt = now + chatRetentionMs;
+    let sequence = metadata?.sequence ?? 0;
+    const activities = drafts.map((draft) => {
+      const activity = { ...draft, sequence: ++sequence, acceptedAt: now };
+      this.sql.exec('INSERT INTO chat_activity VALUES (?, ?, ?, ?, ?, ?)',
+        sequence, messageSequence, activity.kind, activity.text, now, expiresAt);
+      return activity;
+    });
+    this.storage.kv.put(activityKey, {
+      sequence, cleanupAt: Math.min(metadata?.cleanupAt ?? Infinity, expiresAt + chatCleanupDelayMs),
+    });
+    return activities;
+  }
+
+  replay(now: number, after: number | undefined, activityAfter: number | undefined, deliver: (event: ChatEvent) => void) {
     const metadata = this.metadata;
     const highWater = metadata?.sequence ?? 0;
     const cursor = after ?? 0;
@@ -50,26 +88,54 @@ export class RoomChat {
        FROM chat_messages WHERE sequence > ? AND sequence <= ? AND expiresAt > ? ORDER BY sequence`,
       cursor, highWater, now,
     ) : [];
+    const activityHighWater = activityAfter === undefined ? undefined : this.activityMetadata?.sequence ?? 0;
+    const activityRows = activityAfter !== undefined && activityHighWater !== undefined && activityAfter < activityHighWater
+      ? this.sql.exec<ActivityRow>(
+        `SELECT sequence, messageSequence, kind, text, acceptedAt FROM chat_activity
+         WHERE sequence > ? AND sequence <= ? AND expiresAt > ? ORDER BY sequence`,
+        activityAfter, activityHighWater, now,
+      ) : [];
+    const activities = activityRows[Symbol.iterator]();
+    let nextActivity = activities.next();
     let expiredGap = false;
     let previous = cursor;
     let page: ChatMessage[] = [];
-    let bytes = encoder.encode(JSON.stringify({ type: 'chat_replay', messages: [] })).length;
-    const envelopeBytes = bytes;
+    let activityPage: ChatActivity[] = [];
+    const envelopeBytes = encoder.encode(JSON.stringify({ type: 'chat_replay', activities: [] })).length;
+    let bytes = envelopeBytes;
+    const flush = () => {
+      if (page.length) deliver({ type: 'chat_replay', messages: page });
+      if (activityPage.length) deliver({ type: 'chat_replay', activities: activityPage });
+      page = [];
+      activityPage = [];
+      bytes = envelopeBytes;
+    };
+    const sendActivitiesBefore = (messageSequence: number) => {
+      while (!nextActivity.done && nextActivity.value.messageSequence < messageSequence) {
+        const { messageSequence: _, ...activity } = nextActivity.value;
+        const cost = encoder.encode(JSON.stringify(activity)).length + 1;
+        if (page.length || bytes + cost > maxMessageBytes) flush();
+        activityPage.push(activity);
+        bytes += cost;
+        nextActivity = activities.next();
+      }
+    };
     for (const row of rows) {
+      sendActivitiesBefore(row.sequence);
       const message = fromRow(row);
       if (after !== undefined && row.sequence !== previous + 1) expiredGap = true;
       previous = row.sequence;
       const cost = encoder.encode(JSON.stringify(message)).length + 1;
-      if (bytes + cost > maxMessageBytes) {
-        deliver({ type: 'chat_replay', messages: page });
-        page = [];
-        bytes = envelopeBytes;
-      }
+      if (activityPage.length || bytes + cost > maxMessageBytes) flush();
       page.push(message);
       bytes += cost;
     }
-    if (page.length) deliver({ type: 'chat_replay', messages: page });
-    deliver({ type: 'chat_replay', complete: true, highWater, expiredGap: expiredGap || (after !== undefined && previous < highWater) });
+    sendActivitiesBefore(Infinity);
+    flush();
+    deliver({
+      type: 'chat_replay', complete: true, highWater, activityHighWater,
+      expiredGap: expiredGap || (after !== undefined && previous < highWater),
+    });
   }
 
   async accept(sender: Member, clientId: string, body: string, now: number, roomDeadline: number,
@@ -116,8 +182,8 @@ export class RoomChat {
     };
     const expiresAt = now + chatRetentionMs;
     const cleanupAt = Math.min(metadata?.cleanupAt ?? Infinity, expiresAt + chatCleanupDelayMs);
-    const nextAlarm = Math.min(roomDeadline, cleanupAt);
-    const previousAlarm = Math.min(roomDeadline, metadata?.cleanupAt ?? Infinity);
+    const previousAlarm = Math.min(roomDeadline, this.deadline);
+    const nextAlarm = Math.min(previousAlarm, cleanupAt);
     // Arm an earlier deadline before committing rows. An interrupted insert can leave a harmless early alarm.
     if (nextAlarm < previousAlarm) await this.storage.setAlarm(nextAlarm);
     this.storage.transactionSync(() => {

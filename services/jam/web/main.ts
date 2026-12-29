@@ -456,6 +456,7 @@ function receive(message: ServerMessage) {
     case 'chat_ack':
     case 'chat_error':
     case 'chat_message':
+    case 'chat_activity':
     case 'chat_replay':
       chat.receive(message);
       break;

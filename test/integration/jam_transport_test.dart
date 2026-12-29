@@ -113,6 +113,7 @@ void main() {
         'collectionPlayback': true,
         'enqueueNext': true,
         'collectionQueueLimit': 200,
+        'chatActivity': true,
         'queue': [],
         'members': [
           {
@@ -125,6 +126,7 @@ void main() {
       };
       final commands = <JamJson>[];
       final firstCommand = Completer<JamJson>();
+      var finished = Completer<JamJson>();
       server.listen((request) async {
         switch (request.uri.path.split('/').last) {
           case 'join':
@@ -152,6 +154,10 @@ void main() {
             socket.listen((event) {
               final command = jsonDecode(event as String) as JamJson;
               if (command['type'] != 'command') return;
+              if (command['action'] == 'finishCollection') {
+                finished.complete(command['data'] as JamJson);
+                return;
+              }
               commands.add(command);
               if (!firstCommand.isCompleted) firstCommand.complete(command);
               socket.add(
@@ -219,11 +225,15 @@ void main() {
         const Duration(seconds: 3),
       );
       expect(starter['action'], 'playCollection');
+      expect(starter['data']['reportsCompletion'], isTrue);
       expect(starter['data']['tracks'], [JamEntry.trackPayload(songs.first)]);
       expect(commands, hasLength(1));
       expect(jam.catalogFeedback?.pending, isTrue);
       durationGate.complete();
       await playing.timeout(const Duration(seconds: 5));
+      expect(await finished.future.timeout(const Duration(seconds: 3)), {
+        'collectionId': starter['data']['collectionId'],
+      });
       expect(commands.skip(1).map((item) => item['action']).toSet(), {
         'appendCollection',
       });
@@ -241,8 +251,12 @@ void main() {
       expect(jam.skippedCollectionSongs, isNull);
 
       commands.clear();
+      finished = Completer<JamJson>();
       final queued = songs.take(30).toList();
       await jam.enqueueCollection(queued).timeout(const Duration(seconds: 5));
+      expect(await finished.future.timeout(const Duration(seconds: 3)), {
+        'collectionId': commands.first['data']['collectionId'],
+      });
       expect(commands.first['action'], 'enqueueCollection');
       expect(commands.first.containsKey('expectedPlaybackRevision'), isFalse);
       expect(commands.skip(1).map((item) => item['action']).toSet(), {

@@ -5,7 +5,7 @@ import { admissionName, cleanProfiles, profileApi, profilesEnabled, type Profile
 import { type RoomReactions, isSongReaction, reactionCounts, reactionView } from './reactions';
 import {
   type Ack, type ServerMessage, type RoomProfile, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ChatErrorCode, chatBody, chatClientId, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ActivityDraft, type ChatActivity, type ChatErrorCode, type ChatEvent, chatBody, chatClientId, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
@@ -29,7 +29,7 @@ const releaseAppLinks = {
 
 type SocketAttachment = {
   memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean;
-  musiiProfiles?: boolean; profileVersion?: number;
+  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -181,14 +181,18 @@ export class JamRoom extends DurableObject<Env> {
     return result;
   }
 
-  private async commit(state: State, now?: number) {
+  private async commit(state: State, now?: number, activities: ActivityDraft[] = []) {
     if (!isTerminal(state) && state.currentTrack && !state.reactionRoundId) {
       state.reactionRoundId = id();
     }
     // Store the next alarm and its source state in the same storage transaction.
-    await this.ctx.storage.transaction(async (tx) => {
+    const committed = await this.ctx.storage.transaction(async (tx) => {
+      let entries: ChatActivity[] = [];
       if (isTerminal(state)) this.chat.clear();
-      else if (now !== undefined) this.chat.clean(now);
+      else if (now !== undefined) {
+        this.chat.clean(now);
+        entries = this.chat.addActivities(activities, now);
+      }
       const reactions = this.ctx.storage.kv.get<RoomReactions>('songReactions');
       if (reactions) {
         if (isTerminal(state) || reactions.roundId !== state.reactionRoundId) {
@@ -202,10 +206,29 @@ export class JamRoom extends DurableObject<Env> {
       }
       await tx.put('room', state);
       await tx.setAlarm(Math.min(deadline(state), this.chat.deadline));
+      return entries;
     });
     for (const memberId of this.reactionUse.keys()) {
       if (isTerminal(state) || !state.members.some((item) => item.memberId === memberId)) {
         this.reactionUse.delete(memberId);
+      }
+    }
+    if (!isTerminal(state) && committed.length) {
+      this.broadcastChat(state, committed.map((activity) => ({ type: 'chat_activity', activity })));
+    }
+  }
+
+  private broadcastChat(room: Room, events: ChatEvent[]) {
+    const activeSockets = new Map(room.members.map((item) => [item.memberId, item.socketId]));
+    for (const socket of this.ctx.getWebSockets()) {
+      const current = socket.deserializeAttachment() as SocketAttachment;
+      if (!current.chat || activeSockets.get(current.memberId) !== current.socketId) continue;
+      for (const event of events) {
+        if (event.type === 'chat_activity' && !current.chatActivity) continue;
+        if (!send(socket, event)) {
+          close(socket, 'CHAT_DELIVERY_INTERRUPTED');
+          break;
+        }
       }
     }
   }
@@ -271,8 +294,9 @@ export class JamRoom extends DurableObject<Env> {
     }
     const previousRevision = stored.revision;
     const sleepDepartures = new Set<string>();
-    const next = advance(stored, now, sleepDepartures);
-    await this.commit(next, now);
+    const activities: ActivityDraft[] = [];
+    const next = advance(stored, now, sleepDepartures, activities);
+    await this.commit(next, now, activities);
     if (isTerminal(next) || next.revision !== previousRevision) this.publish(next, undefined, sleepDepartures);
     return next;
   }
@@ -380,7 +404,7 @@ export class JamRoom extends DurableObject<Env> {
     room.members.push(guest);
     room.revision++;
     room.activityAt = now;
-    await this.commit(room);
+    await this.commit(room, now, [{ kind: 'presence', text: `${guest.displayName} joined the Jam` }]);
     this.publish(room);
     return json({ roomId: room.roomId, memberId: guest.memberId, credential, snapshot: snapshot(room, guest.memberId) });
   }
@@ -497,11 +521,13 @@ export class JamRoom extends DurableObject<Env> {
           const { guestControls } = await body(request);
           if (typeof guestControls !== 'boolean') throw new RequestError('INVALID_REQUEST');
           if (guestControls !== (state.guestControls ?? false)) {
+            const endedTurn = !guestControls && state.songTurn;
             setSongTurn(state, null);
             state.guestControls = guestControls;
             state.revision++;
             state.activityAt = now;
-            await this.commit(state);
+            const text = `${sender.displayName} ${guestControls ? 'enabled' : 'turned off'} guest playback controls`;
+            await this.commit(state, now, [{ kind: 'settings', text: endedTurn ? `${text} and ended the Song Turn` : text }]);
           }
           this.publish(state);
           return json({ guestControls, revision: state.revision });
@@ -511,7 +537,8 @@ export class JamRoom extends DurableObject<Env> {
           const { memberId } = await body(request);
           const removed = state.members.find((item) => item.memberId === memberId && item.role === 'guest');
           if (!removed) throw new RequestError('GUEST_NOT_FOUND', 404);
-          removeMembers(state, [removed]);
+          const activities: ActivityDraft[] = [];
+          removeMembers(state, [removed], activities);
           // Existing links may have been shared with the removed guest.
           state.invite = null;
           for (const item of state.members) {
@@ -520,7 +547,8 @@ export class JamRoom extends DurableObject<Env> {
             bumpInviteVersion(state, item);
           }
           state.activityAt = now;
-          await this.commit(state);
+          activities.push({ kind: 'presence', text: `${sender.displayName} removed ${removed.displayName} from the Jam` });
+          await this.commit(state, now, activities);
           this.publish(state, removed.memberId);
           return json({ removed: true });
         }
@@ -545,9 +573,11 @@ export class JamRoom extends DurableObject<Env> {
             await this.commit(terminal);
             this.publish(terminal);
           } else {
-            removeMembers(state, [sender]);
+            const activities: ActivityDraft[] = [];
+            removeMembers(state, [sender], activities);
             state.activityAt = now;
-            await this.commit(state);
+            activities.push({ kind: 'presence', text: `${sender.displayName} left the Jam` });
+            await this.commit(state, now, activities);
             this.publish(state);
           }
           return json({ left: true });
@@ -577,16 +607,18 @@ export class JamRoom extends DurableObject<Env> {
     };
     try {
       if (data.type === 'chat_sync') {
-        const after = data.after;
-        if (after !== undefined && (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0)) {
+        const { after, activityAfter } = data;
+        const validCursor = (value: unknown): value is number | undefined => value === undefined ||
+          (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+        if (!validCursor(after) || !validCursor(activityAfter)) {
           return await invalid('CHAT_INVALID_CURSOR');
         }
         if (attachment.chat) return;
         // The ordered path keeps acceptance and broadcasts behind the entire replay.
         let delivered = true;
-        this.chat.replay(now, after, (event) => { delivered = delivered && send(socket, event); });
+        this.chat.replay(now, after, activityAfter, (event) => { delivered = delivered && send(socket, event); });
         if (!delivered) return close(socket, 'CHAT_REPLAY_INTERRUPTED');
-        socket.serializeAttachment({ ...attachment, chat: true });
+        socket.serializeAttachment({ ...attachment, chat: true, chatActivity: activityAfter !== undefined });
         return;
       }
       if (!attachment.chat) return await invalid('CHAT_NOT_SYNCED');
@@ -605,16 +637,7 @@ export class JamRoom extends DurableObject<Env> {
         reject(result.error, result.retryAt);
         return;
       }
-      if (!result.duplicate) {
-        const activeSockets = new Map(state.members.map((item) => [item.memberId, item.socketId]));
-        for (const peer of this.ctx.getWebSockets()) {
-          const current = peer.deserializeAttachment() as SocketAttachment;
-          if (current.chat && activeSockets.get(current.memberId) === current.socketId &&
-              !send(peer, { type: 'chat_message', message: result.message })) {
-            close(peer, 'CHAT_DELIVERY_INTERRUPTED');
-          }
-        }
-      }
+      if (!result.duplicate) this.broadcastChat(state, [{ type: 'chat_message', message: result.message }]);
       send(socket, { type: 'chat_ack', clientId, sequence: result.message.sequence });
     } catch {
       reject('CHAT_TEMPORARY');
@@ -775,6 +798,7 @@ export class JamRoom extends DurableObject<Env> {
       }
       if (data.type !== 'command' || typeof data.commandId !== 'string' || !/^[\w-]{1,64}$/.test(data.commandId)) return;
       const oldRevision = state.revision;
+      const activities: ActivityDraft[] = [];
       let ack: Ack;
       let allowed = false;
       try {
@@ -787,7 +811,7 @@ export class JamRoom extends DurableObject<Env> {
         // Keep collection retries idempotent without storing whole track lists in the room record.
         const payload = isCollectionAction(parsed.action)
           ? 'sha256:' + await digest(JSON.stringify(parsed)) : undefined;
-        ack = commandOutcome(state, sender, parsed, now, payload);
+        ack = commandOutcome(state, sender, parsed, now, payload, activities);
       } catch (error) {
         if (!(error instanceof RequestError)) throw error;
         ack = {
@@ -795,7 +819,7 @@ export class JamRoom extends DurableObject<Env> {
           revision: state.revision, playbackRevision: state.playbackRevision,
         };
       }
-      if (allowed) await this.commit(state);
+      if (allowed) await this.commit(state, activities.length ? now : undefined, activities);
       if (oldRevision !== state.revision) this.publish(state);
       send(socket, ack);
       if (ack.code === 'STALE_PLAYBACK' || ack.code === 'STALE_QUEUE' || ack.code === 'HOST_ONLY' ||

@@ -49,6 +49,8 @@ Chat accepts trimmed plain text with normalized line endings, up to 500 Unicode 
 
 Chat shares the room’s existing Free allowances and alarm. Each accepted message inserts one row and updates the sequence and cleanup metadata. Lookups, replay, and cleanup count toward SQLite usage, and alarm scheduling can add writes. The cap bounds the size of each room’s queries and storage. Watch row reads, writes, and alarm usage in the Cloudflare dashboard. [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
+Android and web can opt in to room activity with `activityAfter` on `chat_sync` when the Worker advertises `chatActivity`. The room records confirmed activity alongside its state, and chat replays it in order with messages for the same 15-minute window. Activity has a separate sequence and storage table, uses the shared cleanup alarm, and has no effect on message quotas, unread indicators, or previews.
+
 ## Verify Android App Links
 
 Use the certificate on the **exact APK** installed for testing. Debug fallback builds can be signed by a different key from the release APK.
