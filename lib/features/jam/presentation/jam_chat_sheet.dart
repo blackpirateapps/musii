@@ -1,8 +1,13 @@
 part of 'jam_sheet.dart';
 
-Future<void> _showRoomChat(BuildContext context, JamController jam) {
+Future<void> showJamChat(
+  BuildContext context,
+  JamController jam, {
+  String? activeRoomId,
+}) async {
+  if (activeRoomId != null && jam.activeRoomId != activeRoomId) return;
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
-  return showGeneralDialog<void>(
+  await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: CupertinoLocalizations.of(context).modalBarrierDismissLabel,
@@ -18,7 +23,7 @@ Future<void> _showRoomChat(BuildContext context, JamController jam) {
           child: child,
         ),
     pageBuilder: (context, animation, secondaryAnimation) =>
-        _RoomChatSheet(jam: jam),
+        _RoomChatSheet(jam: jam, activeRoomId: activeRoomId),
   );
 }
 
@@ -33,9 +38,10 @@ class _ChatDot extends StatelessWidget {
 }
 
 class _RoomChatSheet extends StatefulWidget {
-  const _RoomChatSheet({required this.jam});
+  const _RoomChatSheet({required this.jam, this.activeRoomId});
 
   final JamController jam;
+  final String? activeRoomId;
 
   @override
   State<_RoomChatSheet> createState() => _RoomChatSheetState();
@@ -58,6 +64,10 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   bool _readScheduled = false;
 
   JamChat get chat => widget.jam.chat;
+  bool get _inRoom =>
+      chat.active &&
+      (widget.activeRoomId == null ||
+          widget.jam.activeRoomId == widget.activeRoomId);
 
   @override
   void initState() {
@@ -86,7 +96,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   }
 
   void _chatChanged() {
-    if (!chat.active) {
+    if (!_inRoom) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && ModalRoute.of(context)?.isCurrent == true) {
           Navigator.of(context).pop();
@@ -125,7 +135,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final follow = _jumpScheduled;
       _readScheduled = _jumpScheduled = false;
-      if (!mounted) return;
+      if (!mounted || !_inRoom) return;
       if (follow &&
           chat.pending != null &&
           _scroll.hasClients &&
@@ -273,7 +283,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 if (groupStart)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: _Avatar(
+                    child: JamMemberAvatar(
                       jam: widget.jam,
                       memberId: message.senderId,
                       name: message.senderName,
@@ -566,9 +576,8 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 child: _JamSurface(
                   child: ListenableBuilder(
                     listenable: _updates,
-                    builder: (context, _) => chat.active
-                        ? _content(height)
-                        : const SizedBox.shrink(),
+                    builder: (context, _) =>
+                        _inRoom ? _content(height) : const SizedBox.shrink(),
                   ),
                 ),
               );

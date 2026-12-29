@@ -165,7 +165,7 @@ class JamEntry {
   factory JamEntry.fromJson(JamJson data) => JamEntry(
     id: data['entryId'] as String,
     videoId: data['videoId'] as String,
-    title: data['title'] as String,
+    title: (data['title'] as String?) ?? 'Unknown title',
     durationMs: data['durationMs'] as int,
     artist: data['artist'] as String?,
     addedBy: _credit(data['addedBy']),
@@ -460,6 +460,17 @@ class JamSnapshot {
   JamEntry? entry(String id) {
     if (current?.id == id) return current;
     return queue.where((entry) => entry.id == id).firstOrNull;
+  }
+
+  /// The Worker plays the queue head unless a different entry is scheduled.
+  /// A scheduled entry can already be playing before the next snapshot removes
+  /// it from the queue.
+  JamEntry? nextEntry(JamAnchor? effective) {
+    if (pending case final scheduled?
+        when scheduled.playing && scheduled.entryId != effective?.entryId) {
+      if (entry(scheduled.entryId) case final next?) return next;
+    }
+    return queue.where((entry) => entry.id != effective?.entryId).firstOrNull;
   }
 }
 

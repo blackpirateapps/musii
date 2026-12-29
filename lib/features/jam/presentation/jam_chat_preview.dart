@@ -65,7 +65,7 @@ class _JamChatPreviewState extends ConsumerState<JamChatPreview> {
                   child: _ChatPreviewPill(
                     jam: widget.jam,
                     message: message,
-                    onOpen: () => unawaited(_showRoomChat(context, widget.jam)),
+                    onOpen: () => unawaited(showJamChat(context, widget.jam)),
                     onDismiss: () => unawaited(_dismiss(message)),
                   ),
                 ),
@@ -137,7 +137,7 @@ class _ChatPreviewPill extends StatelessWidget {
                   children: [
                     DefaultTextStyle(
                       style: _bodyStyle,
-                      child: _Avatar(
+                      child: JamMemberAvatar(
                         jam: jam,
                         memberId: message.senderId,
                         name: message.senderName,

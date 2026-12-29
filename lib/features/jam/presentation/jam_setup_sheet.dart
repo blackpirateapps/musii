@@ -5,11 +5,13 @@ class _JamSheet extends StatefulWidget {
     required this.controller,
     required this.create,
     this.invite,
+    this.activeRoomId,
   });
 
   final JamController controller;
   final bool create;
   final JamInvite? invite;
+  final String? activeRoomId;
 
   @override
   State<_JamSheet> createState() => _JamSheetState();
@@ -534,6 +536,16 @@ class _JamSheetState extends State<_JamSheet> {
               child: ListenableBuilder(
                 listenable: jam,
                 builder: (context, _) {
+                  if (widget.activeRoomId != null &&
+                      jam.activeRoomId != widget.activeRoomId) {
+                    final route = ModalRoute.of(context);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && route?.isCurrent == true) {
+                        route!.navigator!.pop();
+                      }
+                    });
+                    return const SizedBox.shrink();
+                  }
                   final joined = jam.joined;
                   final available = math.max(
                     0.0,

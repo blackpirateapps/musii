@@ -61,7 +61,9 @@ Future<void> showJamSheet(
   bool create = false,
   JamInvite? invite,
   bool fromNowPlaying = false,
+  String? activeRoomId,
 }) async {
+  if (activeRoomId != null && controller.activeRoomId != activeRoomId) return;
   if (_openJamSheets[controller] case final open?) {
     if (invite == null) return;
     await open;
@@ -71,6 +73,7 @@ Future<void> showJamSheet(
       controller,
       invite: invite,
       fromNowPlaying: fromNowPlaying,
+      activeRoomId: activeRoomId,
     );
   }
   final showSheet = fromNowPlaying
@@ -80,8 +83,12 @@ Future<void> showJamSheet(
     context: context,
     barrierColor: const Color(0x4D000000),
     semanticsDismissible: true,
-    builder: (_) =>
-        _JamSheet(controller: controller, create: create, invite: invite),
+    builder: (_) => _JamSheet(
+      controller: controller,
+      create: create,
+      invite: invite,
+      activeRoomId: activeRoomId,
+    ),
   );
   _openJamSheets[controller] = sheet;
   try {
@@ -267,7 +274,12 @@ class _ParticipantsCard extends StatelessWidget {
           Stack(
             clipBehavior: Clip.none,
             children: [
-              _Avatar(jam: jam, memberId: member.id, name: name, color: color),
+              JamMemberAvatar(
+                jam: jam,
+                memberId: member.id,
+                name: name,
+                color: color,
+              ),
               if (reactions case final reactions?)
                 Positioned(
                   right: -3,
@@ -424,8 +436,9 @@ class _ParticipantsCard extends StatelessWidget {
   }
 }
 
-class _Avatar extends StatelessWidget {
-  const _Avatar({
+class JamMemberAvatar extends StatelessWidget {
+  const JamMemberAvatar({
+    super.key,
     required this.jam,
     required this.memberId,
     required this.name,

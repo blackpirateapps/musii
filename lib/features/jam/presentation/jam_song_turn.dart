@@ -362,7 +362,7 @@ mixin _JamSongTurnFlow on State<_JamRoom>, WidgetsBindingObserver {
                       key: ValueKey(member.id),
                       title: jam.profiles.value[member.id]?.name ?? member.name,
                       subtitle: member.host ? 'Host' : 'Guest',
-                      leading: _Avatar(
+                      leading: JamMemberAvatar(
                         jam: jam,
                         memberId: member.id,
                         name: member.name,

@@ -9,6 +9,8 @@ import '../domain/jam_protocol.dart';
 enum JamChatState { loading, ready, reconnecting, unavailable }
 
 const _retryWindowMs = 60000;
+// The Worker only serves messages for 15 minutes after acceptance.
+const _retentionMs = 15 * 60 * 1000;
 const _bodyCodePoints = 500;
 const _bodyBytes = 2048;
 final _invalidControls = RegExp(
@@ -68,12 +70,18 @@ class JamChatPending {
 }
 
 class JamChat extends ChangeNotifier {
-  JamChat({required bool Function(JamJson) send, required VoidCallback recover})
-    : _send = send,
-      _recover = recover;
+  JamChat({
+    required bool Function(JamJson) send,
+    required VoidCallback recover,
+    int Function()? serverTime,
+  }) : _send = send,
+       _recover = recover,
+       _serverTime =
+           serverTime ?? (() => DateTime.now().millisecondsSinceEpoch);
 
   final bool Function(JamJson) _send;
   final VoidCallback _recover;
+  final int Function() _serverTime;
   final _clock = Stopwatch()..start();
   final _messages = <JamChatMessage>[];
   Timer? _sendTimer;
@@ -86,7 +94,10 @@ class JamChat extends ChangeNotifier {
   bool _supportsReplies = false;
   int? _applied;
   int _lastRead = 0;
-  int _lastIncoming = 0;
+  int _syncedCount = 0;
+  int _unreadCount = 0;
+  JamChatMessage? _latestMessage;
+  int? _nextExpiry;
   int _dismissedPreview = 0;
   bool _expiredGap = false;
   bool _canResync = false;
@@ -95,14 +106,16 @@ class JamChat extends ChangeNotifier {
 
   JamChatState get state => _state;
   bool get active => _memberId != null;
-  bool get unread => _lastIncoming > _lastRead;
+  bool get unread => unreadCount > 0;
+  int get unreadCount => _unreadCount;
+  JamChatMessage? get latestMessage => _latestMessage;
   bool get expiredGap => _expiredGap;
   bool get canResync => _canResync;
   int get messageCount => _messages.length;
   JamChatMessage messageAt(int index) => _messages[index];
   bool isOwn(JamChatMessage message) => message.senderId == _memberId;
   JamChatMessage? get preview {
-    final message = _messages.lastOrNull;
+    final message = latestMessage;
     return _state == JamChatState.ready &&
             message != null &&
             message.sequence == _applied &&
@@ -202,7 +215,9 @@ class JamChat extends ChangeNotifier {
     _quote = null;
     _supportsReplies = false;
     _applied = null;
-    _lastRead = _lastIncoming = _dismissedPreview = 0;
+    _lastRead = _syncedCount = _unreadCount = _dismissedPreview = 0;
+    _latestMessage = null;
+    _nextExpiry = null;
     _pending = null;
     _inputError = null;
     _expiredGap = _canResync = false;
@@ -227,6 +242,7 @@ class JamChat extends ChangeNotifier {
             _applied = math.max(_applied ?? 0, data['highWater'] as int);
             _expiredGap = data['expiredGap'] == true;
             _state = JamChatState.ready;
+            _publishOverview();
           } else {
             final page = (data['messages'] as List)
                 .cast<JamJson>()
@@ -243,6 +259,7 @@ class JamChat extends ChangeNotifier {
             return;
           }
           _add(message);
+          _publishOverview();
         case 'chat_ack'
             when _pending != null && data['clientId'] == _pending!._id:
           if ((data['sequence'] as int) > (_applied ?? 0)) {
@@ -287,13 +304,48 @@ class JamChat extends ChangeNotifier {
     if (message.sequence <= (_applied ?? 0)) return;
     _messages.add(message);
     _applied = message.sequence;
-    if (!own) _lastIncoming = message.sequence;
+  }
+
+  void _publishOverview() {
+    // Replay can span several frames. Keep the last complete preview visible
+    // until catch-up finishes.
+    _syncedCount = _messages.length;
+    _refreshOverview();
+  }
+
+  void _refreshOverview() {
+    _latestMessage = null;
+    _unreadCount = 0;
+    final cutoff = _serverTime() - _retentionMs;
+    JamChatMessage? oldestUnread;
+    for (var index = _syncedCount - 1; index >= 0; index--) {
+      final message = _messages[index];
+      if (message.acceptedAt.millisecondsSinceEpoch <= cutoff) break;
+      _latestMessage ??= message;
+      if (message.sequence <= _lastRead) break;
+      if (!isOwn(message)) {
+        _unreadCount++;
+        oldestUnread = message;
+      }
+    }
+    final expiring = oldestUnread ?? _latestMessage;
+    _nextExpiry = expiring == null
+        ? null
+        : expiring.acceptedAt.millisecondsSinceEpoch + _retentionMs;
+  }
+
+  void refreshExpiry() {
+    if (_nextExpiry case final expiry? when _serverTime() >= expiry) {
+      _refreshOverview();
+      notifyListeners();
+    }
   }
 
   void markRead() {
     if (_state != JamChatState.ready || _lastRead == _applied) return;
     final wasUnread = unread;
     _lastRead = _applied ?? 0;
+    _refreshOverview();
     if (wasUnread) notifyListeners();
   }
 

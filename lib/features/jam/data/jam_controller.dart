@@ -89,6 +89,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   late final chat = JamChat(
     send: _sendRoomMessage,
     recover: () => _disconnected(_attempt),
+    serverTime: () => _serverNow ?? DateTime.now().millisecondsSinceEpoch,
   );
   late final reactions = JamReactions(send: _sendRoomMessage);
   final SecureCredentialStore _storage;
@@ -136,6 +137,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   bool _sleepStopped = false;
   bool _ready = false;
   String? _entry;
+  String? _effectiveAnchorId;
   String? _applied;
   String? _appliedPositionSync;
   String? _failedEntry;
@@ -167,6 +169,22 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       !locallySuspended &&
       !_leaving;
   JamSnapshot? get snapshot => _snapshot;
+  String? get activeRoomId => _finishing ? null : roomId;
+  String? get localPlaybackEntryId => _entry;
+
+  JamAnchor? get playbackAnchor {
+    final room = _snapshot;
+    if (room == null) return null;
+    final now = _serverNow;
+    if (now != null) return room.anchorAt(now);
+    // A new socket probes the clock again. Keep an already effective
+    // transition visible until the room clock becomes available.
+    final pending = room.pending;
+    return pending != null && pending.id == _effectiveAnchorId
+        ? pending
+        : room.active;
+  }
+
   String? get memberId => _membership?.memberId;
   JamSongTurn? get myTurn {
     final turn = _snapshot?.songTurn;
@@ -441,6 +459,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _clock.reset(room?.clockEpoch);
     _connection = JamConnection.connecting;
     chat.start(membership.memberId);
+    _changed();
     try {
       _soloTrack = _audio.currentSnapshot.currentTrack;
       final continued = await _audio.beginJam(
@@ -527,6 +546,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   void onNetworkOrVisibilityChange() {
     account?.networkChanged();
     if (!joined || _leaving) return;
+    chat.refreshExpiry();
     if (_socket != null) {
       _resync = true;
       _probe();
@@ -1562,11 +1582,13 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _localStop = false;
     _sleepStopped = false;
     _entry = _applied = _appliedPositionSync = _failedEntry = null;
+    _effectiveAnchorId = null;
     _ready = _resync = false;
     _followingEntry = null;
     _connecting = false;
     _connection = JamConnection.offline;
     _playerMessage = _guestDiagnostic = _reportedDurationEntry = null;
+    _changed();
     try {
       await _audio.endJam(this);
     } catch (_) {
@@ -1643,6 +1665,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     // The Worker owns departure. Stop following locally at our deadline,
     // including when the server's departure event is delayed by reconnecting.
     final anchor = room.anchorAt(now);
+    if (anchor?.id != _effectiveAnchorId) {
+      _effectiveAnchorId = anchor?.id;
+      _changed();
+    }
     final sleep = mySleepTimer;
     final sleepAt = sleep?.endsAtMs;
     final due =
@@ -1829,6 +1855,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   }
 
   void _tick() {
+    chat.refreshExpiry();
     if ((_socket?.readyState == WebSocket.open) && _now - _lastPong > 45_000) {
       _disconnected(_attempt);
     } else if (_now - _lastProbe >= 20_000) {

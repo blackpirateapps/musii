@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,9 +24,12 @@ import 'package:musii/features/library/presentation/pages/home_page.dart';
 import 'package:musii/features/library/presentation/providers/home_feed_provider.dart';
 import 'package:musii/features/settings/data/repositories/settings_repository_impl.dart';
 import 'package:musii/features/library/presentation/widgets/home_artwork_card.dart';
+import 'package:musii/features/library/presentation/widgets/home_jam_card.dart';
 import 'package:musii/features/library/presentation/widgets/home_collection_page.dart';
 import 'package:musii/features/library/presentation/widgets/home_sections.dart';
 import 'package:musii/features/library/presentation/widgets/song_row.dart';
+import 'package:musii/features/musii_profile/domain/musii_profile.dart';
+import 'package:musii/features/musii_profile/presentation/musii_avatar.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
@@ -133,6 +137,7 @@ void main() {
     registerFallbackValue(Duration.zero);
     registerFallbackValue(const YouTubeMusicAccount('Fixture Account'));
     registerFallbackValue(const JamInvite('fixture', 'fixture'));
+    registerFallbackValue(JamAction.play);
   });
 
   setUp(() {
@@ -180,6 +185,8 @@ void main() {
     SettingsRepository? settings,
     List<RecentPlayback> history = _history,
     JamController? jam,
+    double textScale = 1,
+    bool reduceMotion = false,
   }) async {
     if (settings == null) {
       final preferences = _Settings();
@@ -190,6 +197,13 @@ void main() {
     final theme = brightness == Brightness.dark
         ? AppTheme.darkTheme
         : AppTheme.lightTheme;
+    Widget scaled(BuildContext context, Widget? child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        disableAnimations: reduceMotion,
+      ),
+      child: child!,
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -224,8 +238,16 @@ void main() {
           inlineLyricsEnabledProvider.overrideWith(_NoLyrics.new),
         ],
         child: shell
-            ? CupertinoApp.router(routerConfig: appRouter, theme: theme)
-            : CupertinoApp(theme: theme, home: const HomePage()),
+            ? CupertinoApp.router(
+                routerConfig: appRouter,
+                theme: theme,
+                builder: scaled,
+              )
+            : CupertinoApp(
+                theme: theme,
+                home: const HomePage(),
+                builder: scaled,
+              ),
       ),
     );
     await tester.pumpAndSettle();
@@ -625,6 +647,7 @@ void main() {
     addTearDown(updates.dispose);
     var busy = false;
     var joined = false;
+    const room = 'abcdefghijklmnopqrstuv';
     var connection = JamConnection.offline;
     String? message = 'The previous Jam ended.';
     when(() => jam.addListener(any())).thenAnswer(
@@ -638,6 +661,8 @@ void main() {
     );
     when(() => jam.busy).thenAnswer((_) => busy);
     when(() => jam.joined).thenAnswer((_) => joined);
+    when(() => jam.roomId).thenAnswer((_) => joined ? room : null);
+    when(() => jam.activeRoomId).thenAnswer((_) => jam.roomId);
     when(() => jam.message).thenAnswer((_) => message);
     when(() => jam.connection).thenAnswer((_) => connection);
     when(() => jam.controlsPlayback).thenReturn(false);
@@ -648,6 +673,10 @@ void main() {
     final chat = JamChat(send: (_) => true, recover: () {});
     addTearDown(chat.dispose);
     when(() => jam.chat).thenReturn(chat);
+    final profiles =
+        ValueNotifier<Map<String, ({String name, MusiiProfile? profile})>>({});
+    addTearDown(profiles.dispose);
+    when(() => jam.profiles).thenReturn(profiles);
     when(() => jam.host).thenReturn(false);
     when(() => jam.previousName()).thenAnswer((_) async => 'Listener');
     final transport = _HomeJamTransport();
@@ -667,7 +696,6 @@ void main() {
       updates.value++;
       return created.future;
     });
-    const room = 'abcdefghijklmnopqrstuv';
     final secret = List.filled(43, 'A').join();
     when(() => jam.join('Listener', any())).thenAnswer((_) async {
       joined = true;
@@ -731,7 +759,7 @@ void main() {
     );
     await tester.tap(create);
     await tester.pumpAndSettle();
-    expect(find.text('Up next'), findsOneWidget);
+    expect(find.text('Up next'), findsWidgets);
     await tester.tap(find.bySemanticsLabel('Done'));
     await tester.pumpAndSettle();
     joined = false;
@@ -775,7 +803,7 @@ void main() {
     expect(find.text('Reconnecting to Jam…'), findsOneWidget);
     await tester.tap(find.text('Open Jam'));
     await tester.pumpAndSettle();
-    expect(find.text('Up next'), findsOneWidget);
+    expect(find.text('Up next'), findsWidgets);
     await tester.tap(find.bySemanticsLabel('Done'));
     await tester.pumpAndSettle();
     joined = false;
@@ -786,6 +814,385 @@ void main() {
     expect(find.text('Join a Jam'), findsOneWidget);
     verifyNever(jam.leave);
   });
+
+  for (final (width, scale, brightness) in [
+    (393.0, 1.0, Brightness.light),
+    (320.0, 2.2, Brightness.dark),
+  ]) {
+    testWidgets('Active Jam follows room activity at width $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 1000);
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      final jam = _HomeJam();
+      var chatTime = DateTime.now().millisecondsSinceEpoch;
+      final chat = JamChat(
+        send: (_) => true,
+        recover: () {},
+        serverTime: () => chatTime,
+      );
+      final updates = ValueNotifier(0);
+      final profiles =
+          ValueNotifier<Map<String, ({String name, MusiiProfile? profile})>>(
+            {},
+          );
+      final player = StreamController<PlayerStateSnapshot>();
+      addTearDown(chat.dispose);
+      addTearDown(updates.dispose);
+      addTearDown(profiles.dispose);
+      addTearDown(player.close);
+      String? roomId = 'room-one';
+      String? localEntryId;
+      JamSnapshot? snapshot;
+      var serverNow = 0;
+      var isHost = true;
+      var connection = JamConnection.connecting;
+
+      when(() => jam.addListener(any())).thenAnswer(
+        (call) => updates.addListener(
+          call.positionalArguments.single as VoidCallback,
+        ),
+      );
+      when(() => jam.removeListener(any())).thenAnswer(
+        (call) => updates.removeListener(
+          call.positionalArguments.single as VoidCallback,
+        ),
+      );
+      when(() => jam.roomId).thenAnswer((_) => roomId);
+      when(() => jam.activeRoomId).thenAnswer((_) => roomId);
+      when(() => jam.joined).thenAnswer((_) => roomId != null);
+      when(() => jam.busy).thenReturn(false);
+      when(() => jam.host).thenAnswer((_) => isHost);
+      when(() => jam.connection).thenAnswer((_) => connection);
+      when(() => jam.snapshot).thenAnswer((_) => snapshot);
+      when(() => jam.playbackAnchor)
+          .thenAnswer((_) => snapshot?.anchorAt(serverNow));
+      when(() => jam.localPlaybackEntryId).thenAnswer((_) => localEntryId);
+      when(() => jam.chat).thenReturn(chat);
+      when(() => jam.profiles).thenReturn(profiles);
+      when(() => jam.controlsPlayback).thenReturn(false);
+      when(() => jam.guestControls).thenReturn(false);
+      when(() => jam.locallySuspended).thenReturn(false);
+      when(() => jam.seatFree).thenReturn(false);
+      when(() => jam.playbackPending(any())).thenReturn(false);
+      when(() => jam.previousName()).thenAnswer((_) async => 'Listener');
+
+      JamJson song(String id, String title, {String? video, String? artist}) =>
+          {
+            'entryId': id,
+            'videoId': video ?? 'recording01',
+            'title': title,
+            'artist': artist,
+            'durationMs': 235000,
+          };
+      JamJson anchor(
+        JamJson song, {
+        bool playing = true,
+        int effectiveAt = 0,
+      }) => {
+        'transitionId': '${song['entryId']}-$effectiveAt-$playing',
+        'entryId': song['entryId'],
+        'videoId': song['videoId'],
+        'positionMs': 0,
+        'effectiveAtServerMs': effectiveAt,
+        'durationMs': song['durationMs'],
+        'playing': playing,
+      };
+      void publish({
+        JamJson? current,
+        JamJson? active,
+        JamJson? pending,
+        List<JamJson> queue = const [],
+        int members = 1,
+      }) {
+        snapshot = JamSnapshot.fromJson({
+          'clockEpoch': roomId,
+          'revision': updates.value + 1,
+          'playbackRevision': updates.value + 1,
+          'currentTrack': current,
+          'active': active,
+          'pending': pending,
+          'queue': queue,
+          'members': [
+            for (var index = 0; index < members; index++)
+              {
+                'memberId': index == 0 ? 'self' : 'guest-$index',
+                'displayName': index == 0 ? 'Listener' : 'Guest $index',
+                'role': isHost == (index == 0) ? 'host' : 'guest',
+                'connected': true,
+              },
+          ],
+        });
+        updates.value++;
+      }
+
+      void ready({int highWater = 0}) {
+        chat.receive({
+          'type': 'chat_replay',
+          'complete': true,
+          'highWater': highWater,
+        });
+      }
+
+      void receive(int sequence, String body, {bool own = false}) {
+        chat.receive({
+          'type': 'chat_message',
+          'message': {
+            'senderId': own ? 'self' : 'guest-1',
+            'senderName': own ? 'Listener' : 'Alex',
+            'sequence': sequence,
+            'clientId': 'chat-$sequence',
+            'acceptedAt': chatTime,
+            'body': body,
+          },
+        });
+      }
+
+      Finder cardText(String label) => find.descendant(
+        of: find.byType(HomeJamCard),
+        matching: find.text(label),
+      );
+      Finder chatButton() => find.bySemanticsLabel(RegExp(r'^Open Jam chat\.'));
+
+      chat.start('self');
+      await mount(
+        tester,
+        jam: jam,
+        shell: scale == 1,
+        driveConnected: false,
+        history: [],
+        playerUpdates: player.stream,
+        brightness: brightness,
+        textScale: scale,
+        reduceMotion: scale != 1,
+      );
+      expect(cardText('Connecting to Jam…'), findsOneWidget);
+      expect(cardText('Loading song…'), findsNWidgets(2));
+      expect(cardText('Loading chat…'), findsOneWidget);
+
+      connection = JamConnection.connected;
+      chat.connect(supported: true);
+      ready();
+      publish();
+      await tester.pump();
+      expect(cardText('Hosting · 1 listening'), findsOneWidget);
+      expect(cardText('Nothing playing'), findsOneWidget);
+      expect(cardText('No songs queued'), findsOneWidget);
+      expect(cardText('No messages yet'), findsOneWidget);
+      expect(tester.getSize(chatButton()).height, greaterThanOrEqualTo(44));
+
+      final longTitle = '🎵 ${List.filled(24, 'صوت موسيقى').join(' ')}';
+      final longArtist = List.filled(24, 'A very long artist').join(', ');
+      final current = song(
+        'current',
+        longTitle,
+        video: _playing.youtubeVideoId,
+        artist: longArtist,
+      );
+      final next = song('next', 'Next song');
+      final scheduled = song('scheduled', 'Scheduled song');
+      localEntryId = 'current';
+      publish(
+        current: current,
+        active: anchor(current),
+        queue: [next, scheduled],
+      );
+      player.add(
+        const PlayerStateSnapshot(currentTrack: _playing, isPlaying: true),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(cardText('Next song'), findsOneWidget);
+      expect(find.bySemanticsLabel('Playing on this device'), findsOneWidget);
+      if (scale == 1) expect(find.byType(MiniPlayer), findsOneWidget);
+      final playingLabel = find.bySemanticsLabel('Playing on this device');
+      expect(
+        find.ancestor(
+          of: playingLabel,
+          matching: find.descendant(
+            of: find.byType(HomeJamCard),
+            matching: find.byType(Transform),
+          ),
+        ),
+        scale == 1 ? findsOneWidget : findsNothing,
+      );
+      for (final text in [longTitle, longArtist]) {
+        expect(
+          tester
+              .renderObject<RenderParagraph>(cardText(text))
+              .didExceedMaxLines,
+          isTrue,
+        );
+      }
+
+      player.add(
+        const PlayerStateSnapshot(
+          currentTrack: _playing,
+          isPlaying: true,
+          isBuffering: true,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(cardText('Buffering…'), findsOneWidget);
+      expect(find.bySemanticsLabel('Playing on this device'), findsNothing);
+
+      player.add(
+        const PlayerStateSnapshot(currentTrack: _playing, isPlaying: true),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.bySemanticsLabel('Playing on this device'), findsOneWidget);
+
+      publish(
+        current: current,
+        active: anchor(current, playing: false),
+        queue: [scheduled, next],
+      );
+      player.add(const PlayerStateSnapshot(currentTrack: _playing));
+      await tester.pump();
+      expect(cardText('Paused'), findsOneWidget);
+      expect(cardText(longTitle), findsOneWidget);
+      expect(cardText('Scheduled song'), findsOneWidget);
+
+      final transition = anchor(scheduled, effectiveAt: 100);
+      publish(
+        current: current,
+        active: anchor(current),
+        pending: transition,
+        queue: [next, scheduled],
+        members: 3,
+      );
+      await tester.pump();
+      expect(cardText('Scheduled song'), findsOneWidget);
+      expect(cardText('Next song'), findsNothing);
+      serverNow = 100;
+      updates.value++;
+      await tester.pump();
+      expect(cardText('Scheduled song'), findsOneWidget);
+      expect(cardText('Next song'), findsOneWidget);
+      expect(cardText(longTitle), findsNothing);
+
+      isHost = false;
+      publish(current: scheduled, active: transition, members: 2);
+      await tester.pump();
+      final initialHeight = tester.getSize(find.byType(HomeJamCard)).height;
+      profiles.value = {
+        'guest-1': (name: List.filled(28, 'Alex').join(' '), profile: null),
+      };
+      final longMessage = List.filled(30, 'هذا مقطع رائع 🎶').join(' ');
+      final originalMessage = 'مرحبا\n\t$longMessage';
+      for (var sequence = 1; sequence <= 100; sequence++) {
+        receive(
+          sequence,
+          sequence == 100 ? originalMessage : 'Message $sequence',
+        );
+      }
+      await tester.pump();
+      expect(cardText('Joined · 2 listening'), findsOneWidget);
+      expect(cardText('99+'), findsOneWidget);
+      expect(chat.unreadCount, 100);
+      final preview = cardText('مرحبا $longMessage');
+      expect(preview, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(preview).didExceedMaxLines,
+        isTrue,
+      );
+      expect(tester.widget<Text>(preview).maxLines, 1);
+      expect(tester.widget<Text>(preview).textDirection, TextDirection.rtl);
+      expect(
+        tester.getSize(find.byType(HomeJamCard)).height,
+        closeTo(initialHeight, 1),
+      );
+      final avatar = tester.widget<MusiiAvatar>(
+        find.descendant(of: chatButton(), matching: find.byType(MusiiAvatar)),
+      );
+      expect(avatar.displayName, startsWith('Alex Alex'));
+      expect(avatar.image, isNull);
+      expect(cardText('A'), findsOneWidget);
+      final name = cardText('${avatar.displayName}:');
+      expect(
+        tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
+        isTrue,
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      connection = JamConnection.reconnecting;
+      chat.disconnect();
+      updates.value++;
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(cardText('Reconnecting to Jam…'), findsOneWidget);
+      expect(cardText('Scheduled song'), findsOneWidget);
+      expect(preview, findsOneWidget);
+      expect(cardText('99+'), findsOneWidget);
+
+      connection = JamConnection.connected;
+      chat.connect(supported: true);
+      ready(highWater: 100);
+      profiles.value = {'guest-1': (name: 'Maya', profile: null)};
+      updates.value++;
+      await tester.pumpAndSettle();
+      expect(cardText('Maya:'), findsOneWidget);
+      expect(cardText('Reconnecting to Jam…'), findsNothing);
+      expect(preview, findsOneWidget);
+
+      await tester.tap(chatButton());
+      await tester.tap(chatButton(), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.text('Room chat'), findsOneWidget);
+      expect(find.text(originalMessage), findsOneWidget);
+      expect(chat.unreadCount, 0);
+      await tester.tap(find.bySemanticsLabel('Close chat'));
+      await tester.pumpAndSettle();
+      expect(find.text('Room chat'), findsNothing);
+      expect(cardText('99+'), findsNothing);
+      receive(101, 'My message', own: true);
+      await tester.pump();
+      expect(cardText('My message'), findsOneWidget);
+      expect(chat.unreadCount, 0);
+
+      chatTime += const Duration(minutes: 15).inMilliseconds;
+      chat.refreshExpiry();
+      await tester.pump();
+      expect(cardText('No messages yet'), findsOneWidget);
+      expect(chat.messageAt(99).body, originalMessage);
+
+      chat.reset();
+      roomId = 'room-two';
+      chat.start('self');
+      chat.connect(supported: true);
+      ready();
+      publish();
+      await tester.pumpAndSettle();
+      expect(cardText('My message'), findsNothing);
+      expect(cardText('Scheduled song'), findsNothing);
+      expect(cardText('No messages yet'), findsOneWidget);
+      await tester.tap(cardText('Open Jam'));
+      await tester.tap(cardText('Open Jam'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Done'), findsOneWidget);
+
+      chat.reset();
+      roomId = null;
+      snapshot = null;
+      connection = JamConnection.offline;
+      updates.value++;
+      await tester.pumpAndSettle();
+      expect(cardText('Start a Jam'), findsOneWidget);
+      expect(cardText('Join a Jam'), findsOneWidget);
+      expect(find.bySemanticsLabel('Done'), findsNothing);
+      semantics.dispose();
+      expect(tester.takeException(), isNull);
+      verifyNever(() => jam.create(any()));
+      verifyNever(() => jam.join(any(), any()));
+    });
+  }
 
   testWidgets(
     'Jam setup retains drafts and validates pasted and incoming links',

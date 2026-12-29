@@ -176,7 +176,7 @@ class _Room {
         'senderName': 'Sudip',
         'body': body,
         'clientId': sent?['clientId'] ?? 'message-$sequence',
-        'acceptedAt': 1700000000000 + sequence,
+        'acceptedAt': DateTime.now().millisecondsSinceEpoch,
         'quote': ?quote,
       },
     });

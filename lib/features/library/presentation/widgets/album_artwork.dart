@@ -63,7 +63,7 @@ class AlbumArtwork extends StatelessWidget {
     final color2 = HSVColor.fromAHSV(1.0, hue2, 0.70, 0.30).toColor();
 
     final initials = (title != null && title!.trim().isNotEmpty)
-        ? title!.trim()[0].toUpperCase()
+        ? title!.trim().characters.first.toUpperCase()
         : '♫';
 
     return LayoutBuilder(

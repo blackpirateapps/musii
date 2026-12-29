@@ -66,7 +66,7 @@ class _JamRoomState extends State<_JamRoom>
   }
 
   Future<void> _openChat() async {
-    await _showRoomChat(context, jam);
+    await showJamChat(context, jam);
     if (mounted && jam.chat.active) _chatFocus.requestFocus();
   }
 

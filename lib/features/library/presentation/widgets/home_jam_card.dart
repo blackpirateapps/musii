@@ -4,9 +4,10 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/app_constants.dart';
-import '../../../jam/domain/jam_protocol.dart';
+import '../../../jam/data/jam_controller.dart';
 import '../../../jam/presentation/jam_providers.dart';
 import '../../../jam/presentation/jam_sheet.dart';
+import 'home_active_jam_card.dart';
 import 'home_surfaces.dart';
 
 class HomeJamCard extends ConsumerWidget {
@@ -15,6 +16,29 @@ class HomeJamCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final jam = ref.watch(jamControllerProvider);
+    if (jam == null) return const _JamPromotion();
+    return ListenableBuilder(
+      listenable: jam,
+      builder: (context, _) => switch (jam.activeRoomId) {
+        final roomId? => ActiveHomeJamCard(
+          key: ValueKey(roomId),
+          jam: jam,
+          roomId: roomId,
+        ),
+        null => _JamPromotion(jam: jam),
+      },
+    );
+  }
+}
+
+class _JamPromotion extends StatelessWidget {
+  const _JamPromotion({this.jam});
+
+  final JamController? jam;
+
+  @override
+  Widget build(BuildContext context) {
+    final jam = this.jam;
     final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     final accent = dark ? const Color(0xFFFF568A) : homeActionColor(context);
 
@@ -97,106 +121,7 @@ class HomeJamCard extends ConsumerWidget {
                             ),
                           )
                         else
-                          ListenableBuilder(
-                            listenable: jam,
-                            builder: (context, _) {
-                              final status = jam.joined
-                                  ? switch (jam.connection) {
-                                      JamConnection.connected =>
-                                        jam.host
-                                            ? 'You’re hosting a Jam'
-                                            : 'You’re in a Jam',
-                                      JamConnection.connecting =>
-                                        'Connecting to Jam…',
-                                      JamConnection.reconnecting =>
-                                        'Reconnecting to Jam…',
-                                      JamConnection.offline =>
-                                        'Jam connection is offline',
-                                    }
-                                  : jam.busy
-                                  ? 'Connecting to Jam…'
-                                  : jam.message;
-                              void open({bool create = false}) =>
-                                  showJamSheet(context, jam, create: create);
-
-                              final buttons = [
-                                if (jam.joined)
-                                  _JamButton(
-                                    title: 'Open Jam',
-                                    onPressed: open,
-                                    primary: true,
-                                  )
-                                else ...[
-                                  _JamButton(
-                                    title: 'Start a Jam',
-                                    onPressed: jam.busy
-                                        ? null
-                                        : () => open(create: true),
-                                    primary: true,
-                                  ),
-                                  _JamButton(
-                                    title: 'Join a Jam',
-                                    onPressed: jam.busy ? null : open,
-                                  ),
-                                ],
-                              ];
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (status != null) ...[
-                                    Semantics(
-                                      liveRegion: true,
-                                      child: Wrap(
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        spacing: AppSpacing.xs,
-                                        children: [
-                                          if (jam.busy && !jam.joined)
-                                            const CupertinoActivityIndicator(
-                                              radius: 7,
-                                            ),
-                                          Text(
-                                            status,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: homeSecondaryColor(
-                                                context,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(height: AppSpacing.xs),
-                                  ],
-                                  if (wide)
-                                    Wrap(
-                                      spacing: AppSpacing.xs,
-                                      runSpacing: AppSpacing.xs,
-                                      children: buttons,
-                                    )
-                                  else
-                                    Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        for (
-                                          var i = 0;
-                                          i < buttons.length;
-                                          i++
-                                        ) ...[
-                                          if (i > 0)
-                                            const SizedBox(
-                                              height: AppSpacing.xs,
-                                            ),
-                                          buttons[i],
-                                        ],
-                                      ],
-                                    ),
-                                ],
-                              );
-                            },
-                          ),
+                          _PromotionActions(jam: jam, wide: wide),
                       ],
                     ),
                   ),
@@ -206,6 +131,71 @@ class HomeJamCard extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _PromotionActions extends StatelessWidget {
+  const _PromotionActions({required this.jam, required this.wide});
+
+  final JamController jam;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = jam.busy ? 'Connecting to Jam…' : jam.message;
+    final buttons = [
+      _JamButton(
+        title: 'Start a Jam',
+        onPressed: jam.busy
+            ? null
+            : () => showJamSheet(context, jam, create: true),
+        primary: true,
+      ),
+      _JamButton(
+        title: 'Join a Jam',
+        onPressed: jam.busy ? null : () => showJamSheet(context, jam),
+      ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (status != null) ...[
+          Semantics(
+            liveRegion: true,
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
+              children: [
+                if (jam.busy) const CupertinoActivityIndicator(radius: 7),
+                Text(
+                  status,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: homeSecondaryColor(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+        ],
+        if (wide)
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: buttons,
+          )
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              buttons.first,
+              const SizedBox(height: AppSpacing.xs),
+              buttons.last,
+            ],
+          ),
+      ],
     );
   }
 }

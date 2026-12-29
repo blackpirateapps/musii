@@ -765,6 +765,8 @@ void main() {
       expect(jam.chat.messageCount, 2);
       expect(jam.chat.isOwn(jam.chat.messageAt(0)), isTrue);
       expect(jam.chat.unread, isTrue);
+      expect(jam.chat.unreadCount, 1);
+      expect(jam.chat.latestMessage?.body, 'While you were offline');
       expect(jam.myTurn, isNull);
       expect(jam.snapshot?.queue.single.credits, ['Added by Guest']);
       expect(await pick.timeout(const Duration(seconds: 8)), isNull);
@@ -1006,6 +1008,7 @@ void main() {
       expect(await jam.leave(), isTrue);
       expect(jam.chat.messageCount, 0);
       expect(jam.chat.unread, isFalse);
+      expect(jam.chat.latestMessage, isNull);
       expect(await store.read('musii.jam.membership.v1'), isNull);
       verify(() => audio.endJam(jam)).called(1);
     },
