@@ -399,6 +399,14 @@ void main() {
       final assignmentId = jamId();
       const initialVideo = 'dQw4w9WgXcQ';
       const initialEntry = 'host-song';
+      const selection = Track(
+        id: 'youtube_djV11Xbc914',
+        sourceId: 'source_youtube_music',
+        youtubeVideoId: 'djV11Xbc914',
+        durationMs: 0,
+        title: 'Take On Me',
+        normalizedTitle: 'take on me',
+      );
       final membership = <String, dynamic>{
         'roomId': roomId,
         'memberId': guest,
@@ -412,6 +420,7 @@ void main() {
         'playbackRevision': 0,
         'chat': true,
         'chatTyping': true,
+        'chatSongs': true,
         'songReactions': true,
         'songReactionState': {
           'roundId': 'initial-round',
@@ -421,6 +430,7 @@ void main() {
           'selected': null,
         },
         'collectionPlayback': true,
+        'enqueueNext': true,
         'songTurn': null,
         'active': {
           'transitionId': 'host-start',
@@ -493,6 +503,7 @@ void main() {
               'musiiProfiles': true,
               'chatTyping': true,
               'chatImages': true,
+              'chatSongs': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),
@@ -557,6 +568,11 @@ void main() {
                               'senderId': host,
                               'senderName': 'Host',
                               'body': 'While you were offline',
+                              'kind': 'song',
+                              'song': JamEntry.trackPayload(
+                                selection,
+                                durationMs: 228000,
+                              ),
                               'clientId': 'peer',
                               'acceptedAt': time,
                             },
@@ -665,14 +681,6 @@ void main() {
       final store = InMemoryCredentialStore();
       final audio = _Audio();
       final catalog = _Catalog();
-      const selection = Track(
-        id: 'youtube_djV11Xbc914',
-        sourceId: 'source_youtube_music',
-        youtubeVideoId: 'djV11Xbc914',
-        durationMs: 0,
-        title: 'Take On Me',
-        normalizedTitle: 'take on me',
-      );
       when(() => catalog.resolveTrackDurationMs('djV11Xbc914'))
           .thenAnswer((_) async => 228000);
       when(() => catalog.resolveTrackDurationsMs(any()))
@@ -903,6 +911,17 @@ void main() {
       expect(jam.chat.unread, isTrue);
       expect(jam.chat.unreadCount, 1);
       expect(jam.chat.latestMessage?.body, 'While you were offline');
+      final shared = jam.chat.latestMessage!.song!;
+      expect(shared.youtubeVideoId, selection.youtubeVideoId);
+      expect(await jam.playChatSong(shared, next: true), isNull);
+      expect(received.last['action'], 'enqueueNext');
+      expect(received.last['data'], {
+        'tracks': [JamEntry.trackPayload(shared)],
+      });
+      expect(await jam.playChatSong(shared, next: false), isNull);
+      expect(received.last['action'], 'playTrack');
+      expect(received.last['data'], JamEntry.trackPayload(shared));
+      expect(received.last['expectedPlaybackRevision'], 0);
       expect(jam.myTurn, isNull);
       expect(jam.snapshot?.queue.single.credits, ['Added by Guest']);
       expect(await pick.timeout(const Duration(seconds: 8)), isNull);

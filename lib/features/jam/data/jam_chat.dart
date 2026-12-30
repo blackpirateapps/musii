@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../library/domain/entities/music_entities.dart';
 import '../domain/jam_protocol.dart';
 import 'jam_media.dart';
 
@@ -83,6 +84,9 @@ class JamChatMessage extends JamChatEntry {
       image = data['kind'] == 'image'
           ? JamChatImage.fromJson(data['media'] as JamJson)
           : null,
+      song = data['kind'] == 'song'
+          ? JamEntry.trackFromPayload(data['song'] as JamJson)
+          : null,
       quote = data['quote'] == null
           ? null
           : JamChatQuote.fromJson(data['quote'] as JamJson),
@@ -97,7 +101,12 @@ class JamChatMessage extends JamChatEntry {
   final String body;
   final String clientId;
   final JamChatImage? image;
-  String get previewBody => image != null && body.isEmpty ? '📷 Photo' : body;
+  final Track? song;
+  String get previewBody {
+    if (song case final shared?) return '♫ ${shared.title}';
+    return image != null && body.isEmpty ? '📷 Photo' : body;
+  }
+
   int get expiresAt =>
       image?.expiresAt ?? acceptedAt.millisecondsSinceEpoch + _retentionMs;
   final JamChatQuote? quote;
@@ -106,10 +115,12 @@ class JamChatMessage extends JamChatEntry {
 }
 
 class JamChatPending {
-  JamChatPending(this.body, this._firstAttempt, {this.quote}) : _id = jamId();
+  JamChatPending(this.body, this._firstAttempt, {this.quote, this.song})
+    : _id = jamId();
 
   final String body;
   final JamChatQuote? quote;
+  final JamJson? song;
   final String _id;
   int _firstAttempt;
   int? _retryAt;
@@ -153,6 +164,7 @@ class JamChat extends ChangeNotifier {
   JamChatQuote? _quote;
   bool _supportsReplies = false;
   bool _supportsTyping = false;
+  bool _supportsSongs = false;
   int? _applied;
   int _activityApplied = 0;
   int _lastRead = 0;
@@ -210,11 +222,13 @@ class JamChat extends ChangeNotifier {
   bool get canQuote => _supportsReplies && _state == JamChatState.ready;
   JamChatPending? get pending => _pending;
   int get _now => _clock.elapsedMilliseconds;
-  bool get canSend =>
+  bool get supportsSongs => _supportsSongs;
+  bool get _canCompose =>
       _state == JamChatState.ready &&
       _pending == null &&
-      (_quote == null || _supportsReplies) &&
-      _draft.trim().isNotEmpty;
+      (_quote == null || _supportsReplies);
+  bool get canSend => _canCompose && _draft.trim().isNotEmpty;
+  bool get canShareSong => _canCompose && _supportsSongs;
   bool get showRetry {
     final pending = _pending;
     return pending != null &&
@@ -227,16 +241,19 @@ class JamChat extends ChangeNotifier {
   bool get canRetry =>
       showRetry &&
       _state == JamChatState.ready &&
+      (_pending?.song == null || _supportsSongs) &&
       (_pending?.quote == null || _supportsReplies) &&
       _now >= (_pending!._retryAt ?? 0);
   bool get canSendWithoutQuote =>
       _state == JamChatState.ready &&
+      (_pending?.song == null || _supportsSongs) &&
       _pending?._error == 'CHAT_QUOTE_UNAVAILABLE';
   String? get feedback => _pending?._sending == true
       ? 'Sending…'
       : switch (_pending?._error) {
           'CHAT_INVALID_BODY' => 'Use up to 500 characters of plain text.',
           'CHAT_INVALID_ID' => 'This message could not be sent.',
+          'CHAT_INVALID_SONG' => 'This song could not be shared.',
           'CHAT_ID_REUSED' => 'This message ID is already in use.',
           'CHAT_INVALID_QUOTE' => 'This message could not be quoted.',
           'CHAT_QUOTE_UNAVAILABLE' => 'The quoted message has expired.',
@@ -262,10 +279,12 @@ class JamChat extends ChangeNotifier {
     bool supportsActivity = false,
     bool supportsTyping = false,
     bool supportsImages = false,
+    bool supportsSongs = false,
   }) {
     _resetTyping();
     _supportsReplies = supportsReplies;
     _supportsTyping = supportsTyping;
+    _supportsSongs = supported && supportsSongs;
     _media?.connect(supported: supported && supportsImages, ready: false);
     if (!supportsImages) _pruneImages(all: true);
     _state = supported ? JamChatState.loading : JamChatState.unavailable;
@@ -319,6 +338,7 @@ class JamChat extends ChangeNotifier {
     _quote = null;
     _supportsReplies = false;
     _supportsTyping = false;
+    _supportsSongs = false;
     _applied = null;
     _activityApplied = 0;
     _lastRead = _syncedCount = _unreadCount = _dismissedPreview = 0;
@@ -636,7 +656,7 @@ class JamChat extends ChangeNotifier {
     _quote = JamChatQuote(
       message.sequence,
       message.senderName,
-      message.image != null ? 'Photo' : message.body,
+      message.song?.title ?? (message.image != null ? 'Photo' : message.body),
       photoExpiresAt: message.image?.expiresAt,
     );
     notifyListeners();
@@ -679,13 +699,22 @@ class JamChat extends ChangeNotifier {
     return true;
   }
 
+  bool submitSong(JamJson song) {
+    if (!canShareSong) return false;
+    stopTyping();
+    _pending = JamChatPending('', _now, quote: _quote, song: song);
+    _quote = null;
+    _sendPending(_pending!);
+    return true;
+  }
+
   void retry() {
     if (canRetry) _sendPending(_pending!);
   }
 
   void sendWithoutQuote() {
     if (!canSendWithoutQuote) return;
-    _pending = JamChatPending(_pending!.body, _now);
+    _pending = JamChatPending(_pending!.body, _now, song: _pending!.song);
     _sendPending(_pending!);
   }
 
@@ -698,6 +727,7 @@ class JamChat extends ChangeNotifier {
       'type': 'chat_send',
       'clientId': pending._id,
       'body': pending.body,
+      'song': ?pending.song,
       if (pending.quote case final quote?) 'replyTo': quote.sequence,
     });
     if (pending._sending) {

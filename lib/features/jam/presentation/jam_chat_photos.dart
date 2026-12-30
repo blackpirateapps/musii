@@ -1,13 +1,15 @@
 part of 'jam_sheet.dart';
 
-enum _PhotoSource { library, camera }
+enum _ChatAttachment { library, camera, song }
 
-Future<_PhotoSource?> _photoMenu(
+Future<_ChatAttachment?> _attachmentMenu(
   BuildContext context,
-  GlobalKey anchor,
-  bool camera,
-  bool light,
-) {
+  GlobalKey anchor, {
+  required bool photos,
+  required bool camera,
+  required bool songs,
+  required bool light,
+}) {
   final trigger = anchor.currentContext?.findRenderObject() as RenderBox?;
   if (trigger == null || !trigger.hasSize) return Future.value();
   final position = trigger.localToGlobal(Offset.zero);
@@ -15,7 +17,7 @@ Future<_PhotoSource?> _photoMenu(
   final width = math.min(206.0, media.size.width - 24);
   final maxHeight = math.max(54.0, position.dy - media.padding.top - 10);
   final label = CupertinoLocalizations.of(context).modalBarrierDismissLabel;
-  return showGeneralDialog<_PhotoSource>(
+  return showGeneralDialog<_ChatAttachment>(
     context: context,
     barrierDismissible: true,
     barrierLabel: label,
@@ -40,17 +42,25 @@ Future<_PhotoSource?> _photoMenu(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _PhotoSourceButton(
-                      icon: CupertinoIcons.photo,
-                      label: 'Photo Library',
-                      source: _PhotoSource.library,
-                      light: light,
-                    ),
+                    if (songs)
+                      _AttachmentOption(
+                        icon: CupertinoIcons.music_note,
+                        label: 'Share a song',
+                        source: _ChatAttachment.song,
+                        light: light,
+                      ),
+                    if (photos)
+                      _AttachmentOption(
+                        icon: CupertinoIcons.photo,
+                        label: 'Photo Library',
+                        source: _ChatAttachment.library,
+                        light: light,
+                      ),
                     if (camera)
-                      _PhotoSourceButton(
+                      _AttachmentOption(
                         icon: CupertinoIcons.camera,
                         label: 'Camera',
-                        source: _PhotoSource.camera,
+                        source: _ChatAttachment.camera,
                         light: light,
                       ),
                   ],
@@ -64,8 +74,8 @@ Future<_PhotoSource?> _photoMenu(
   );
 }
 
-class _PhotoSourceButton extends StatelessWidget {
-  const _PhotoSourceButton({
+class _AttachmentOption extends StatelessWidget {
+  const _AttachmentOption({
     required this.icon,
     required this.label,
     required this.source,
@@ -74,7 +84,7 @@ class _PhotoSourceButton extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final _PhotoSource source;
+  final _ChatAttachment source;
   final bool light;
 
   @override

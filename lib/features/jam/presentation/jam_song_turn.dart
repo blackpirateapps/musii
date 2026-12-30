@@ -411,7 +411,7 @@ mixin _JamSongTurnFlow on State<_JamRoom>, WidgetsBindingObserver {
         semanticsDismissible: true,
         builder: (_) => ListenableBuilder(
           listenable: jam,
-          builder: (_, _) => _SongTurnPicker(
+          builder: (_, _) => _JamSongPicker(
             online: _online,
             pick: (track) async {
               final revision = jam.snapshot?.songTurnRevision;
@@ -626,16 +626,22 @@ class _TurnOption extends StatelessWidget {
   );
 }
 
-class _SongTurnPicker extends ConsumerStatefulWidget {
-  const _SongTurnPicker({required this.online, required this.pick});
+class _JamSongPicker extends ConsumerStatefulWidget {
+  const _JamSongPicker({
+    required this.online,
+    required this.pick,
+    this.sharing = false,
+  });
+
   final bool online;
   final Future<String?> Function(Track) pick;
+  final bool sharing;
 
   @override
-  ConsumerState<_SongTurnPicker> createState() => _SongTurnPickerState();
+  ConsumerState<_JamSongPicker> createState() => _JamSongPickerState();
 }
 
-class _SongTurnPickerState extends ConsumerState<_SongTurnPicker> {
+class _JamSongPickerState extends ConsumerState<_JamSongPicker> {
   final _searchFocus = FocusNode();
   Timer? _debounce;
   String _input = '';
@@ -772,7 +778,7 @@ class _SongTurnPickerState extends ConsumerState<_SongTurnPicker> {
 
   @override
   Widget build(BuildContext context) => _TurnPanel(
-    title: 'Choose a song',
+    title: widget.sharing ? 'Share a song' : 'Choose a song',
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -785,7 +791,9 @@ class _SongTurnPickerState extends ConsumerState<_SongTurnPicker> {
         const SizedBox(height: 8),
         if ((_error ??
                 (_pendingTrack != null
-                    ? 'Waiting for the room to confirm your pick…'
+                    ? (widget.sharing
+                          ? 'Preparing song…'
+                          : 'Waiting for the room to confirm your pick…')
                     : null))
             case final message?)
           Semantics(

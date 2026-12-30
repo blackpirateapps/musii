@@ -12,7 +12,7 @@ type SleepTimer = SleepTimerData & { endsAtServerMs?: number; finishingEntryId?:
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
   socketId: string | null; deadline: number;
-  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean; musiiProfiles?: boolean; chatTyping?: boolean; chatImages?: boolean }[];
+  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean; musiiProfiles?: boolean; chatTyping?: boolean; chatImages?: boolean; chatSongs?: boolean }[];
   songTurn?: boolean;
   profileClaim?: string;
   accountId?: string;

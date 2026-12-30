@@ -434,7 +434,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     ) {
       await Future.wait(
         upcoming.skip(start).take(batchSize).map((item) async {
-          final payload = await _collectionTrackPayload(item.track, deadline);
+          final payload = await _resolveTrackPayload(item.track, deadline);
           if (payload != null) prepared[item.id] = payload;
         }),
       );
@@ -676,6 +676,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               supportsActivity: room.supportsChatActivity,
               supportsTyping: room.supportsChatTyping,
               supportsImages: room.supportsChatImages,
+              supportsSongs: room.supportsChatSongs,
             );
             _resync = true;
             _retryCommands();
@@ -1076,7 +1077,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
   }
 
-  Future<JamJson?> _collectionTrackPayload(Track track, int deadline) async {
+  Future<JamJson?> _resolveTrackPayload(Track track, int deadline) async {
     final payload = JamEntry.trackPayload(track);
     final remainingMs = deadline - _now;
     if (payload != null ||
@@ -1095,6 +1096,22 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
   }
 
+  Future<JamJson?> prepareChatSong(Track track) =>
+      _resolveTrackPayload(track, _now + 8000);
+
+  Future<String?> playChatSong(Track track, {required bool next}) async {
+    final song = JamEntry.trackPayload(track);
+    if (song == null) return 'INVALID_TRACK';
+    return next
+        ? roomCommand(
+            JamAction.enqueueNext,
+            data: {
+              'tracks': [song],
+            },
+          )
+        : roomCommand(JamAction.playTrack, data: song);
+  }
+
   /// Wait for the Worker to confirm an interactive action. After a connection
   /// loss the sheet uses the new snapshot before a user can submit again.
   Future<String?> roomCommand(JamAction action, {JamJson? data}) async {
@@ -1107,7 +1124,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     } else if (!controlsPlayback) {
       return 'HOST_ONLY';
     }
-    if (action == JamAction.clearUpNext && !room.supportsClearUpNext) {
+    if ((action == JamAction.clearUpNext && !room.supportsClearUpNext) ||
+        (action == JamAction.enqueueNext && !room.supportsEnqueueNext)) {
       return 'INVALID_COMMAND';
     }
     if (_sheetCommands.isNotEmpty || _duplicatePlay(action)) {
@@ -1119,6 +1137,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       }
     }
     if (action == JamAction.next ||
+        action == JamAction.playTrack ||
         action == JamAction.playNow ||
         action == JamAction.previous) {
       _supersedeTrackSelection();

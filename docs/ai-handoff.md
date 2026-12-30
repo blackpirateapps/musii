@@ -605,6 +605,12 @@ Targeted verification covered eight Flutter tests, six Worker tests, and three C
 
 Production photo sharing was enabled on December 30, 2026. The `musii` Worker binds `musii-jam-media-production`, a private Standard R2 bucket with a one-day backup expiration rule on `jam-media/`. A temporary production room verified capability negotiation with legacy and updated clients, text chat, media authorization, reservation retry and cancellation, and access revocation on room exit. Binary-image verification uses isolated test storage. [Production setup and rollback](../services/jam/README.md#enable-and-deploy-photo-sharing)
 
+### Songs in Room chat
+
+On Android, **+ → Share a song** opens the Song Turn picker with recent songs and paginated YouTube Music search. Sharing sends the selected song as a chat message and preserves the composer draft. The card shows artwork and track details. **Play Next** puts the song at the front of Up next. **Play Now** selects it for shared playback. Both buttons follow the room’s existing playback permissions. Tapping the rest of the card opens the standard track overflow sheet. [Room chat](../lib/features/jam/presentation/jam_chat_sheet.dart) · [Shared picker](../lib/features/jam/presentation/jam_song_turn.dart)
+
+Clients opt in on their socket ticket with `chatSongs: true`. The Worker validates the track metadata and stores it with the existing chat sequence, replay window, quotas, quotes, and send retries. Existing rooms add the optional song column on their first shared song. The browser and older Android clients see a text message with the song title. [Socket protocol](../services/jam/src/protocol.ts) · [Chat persistence](../services/jam/src/chat.ts)
+
 ### Live song reactions
 
 Every connected Jam participant can select one of six system emojis below the playback controls. Tapping the selection again removes it. Flutter uses a dedicated `JamReactions` notifier for optimistic counts and selection, with a separate stream for the temporary avatar badges and feedback line. The browser updates its reaction buttons and affected avatar badges directly. Android uses a light selection haptic. Both clients reserve space for feedback, support reduced motion, and expose labels, counts, and selection to assistive technology. Badges and feedback expire after approximately three seconds and appear only for live changes. [Flutter state](../lib/features/jam/data/jam_reactions.dart) · [Flutter UI](../lib/features/jam/presentation/jam_song_reactions.dart) · [Browser UI](../services/jam/web/reactions.ts)

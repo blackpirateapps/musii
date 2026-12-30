@@ -14,6 +14,7 @@ import 'package:musii/core/error/failures.dart';
 import 'package:musii/features/authentication/domain/entities/auth_user.dart';
 import 'package:musii/features/jam/data/jam_chat.dart';
 import 'package:musii/features/jam/data/jam_controller.dart';
+import 'package:musii/features/jam/data/jam_media.dart';
 import 'package:musii/features/jam/data/jam_transport.dart';
 import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/jam/presentation/jam_providers.dart';
@@ -830,6 +831,13 @@ void main() {
 
       final jam = _HomeJam();
       var chatTime = DateTime.now().millisecondsSinceEpoch;
+      final photos = JamMedia(
+        transport: _HomeJamTransport(),
+        access: () => null,
+        serverTime: () => chatTime,
+        recover: () {},
+        revoked: () {},
+      );
       final chat = JamChat(
         send: (_) => true,
         recover: () {},
@@ -842,6 +850,7 @@ void main() {
           );
       final player = StreamController<PlayerStateSnapshot>();
       addTearDown(chat.dispose);
+      addTearDown(photos.dispose);
       addTearDown(updates.dispose);
       addTearDown(profiles.dispose);
       addTearDown(player.close);
@@ -873,6 +882,7 @@ void main() {
           .thenAnswer((_) => snapshot?.anchorAt(serverNow));
       when(() => jam.localPlaybackEntryId).thenAnswer((_) => localEntryId);
       when(() => jam.chat).thenReturn(chat);
+      when(() => jam.photos).thenReturn(photos);
       when(() => jam.profiles).thenReturn(profiles);
       when(() => jam.controlsPlayback).thenReturn(false);
       when(() => jam.guestControls).thenReturn(false);

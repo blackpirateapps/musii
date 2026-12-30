@@ -77,6 +77,7 @@ export type Snapshot = {
   chatActivity?: true;
   chatTyping?: true;
   chatImages?: true;
+  chatSongs?: true;
   songReactions?: true;
   songReactionState?: SongReactionState | null;
   songTurn?: SongTurn | null;
@@ -125,14 +126,18 @@ export type ChatQuote = { sequence: number; senderName: string; body: string; ph
 export type ChatMessage = {
   sequence: number; senderId: string; senderName: string; body: string; clientId: string; acceptedAt: number;
   quote?: ChatQuote;
-} & ({ kind?: 'text'; media?: never } | { kind: 'image'; media: ChatImage });
+} & (
+  { kind?: 'text'; media?: never; song?: never } |
+  { kind: 'image'; media: ChatImage; song?: never } |
+  { kind: 'song'; song: Track; media?: never }
+);
 export type ActivityDraft = {
   kind: 'presence' | 'sleepTimer' | 'settings' | 'songTurn' | 'track' | 'queue';
   text: string;
 };
 export type ChatActivity = ActivityDraft & { sequence: number; acceptedAt: number };
 export type ChatErrorCode = 'CHAT_INVALID_ID' | 'CHAT_INVALID_BODY' | 'CHAT_ID_REUSED' | 'CHAT_INVALID_CURSOR'
-  | 'CHAT_INVALID_QUOTE' | 'CHAT_QUOTE_UNAVAILABLE'
+  | 'CHAT_INVALID_QUOTE' | 'CHAT_QUOTE_UNAVAILABLE' | 'CHAT_INVALID_SONG'
   | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_REQUEST_LIMIT' | 'CHAT_NOT_SYNCED'
   | 'CHAT_MEMBERSHIP' | 'CHAT_ROOM_ENDED' | 'CHAT_TEMPORARY';
 export type ChatEvent =

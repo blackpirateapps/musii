@@ -1734,6 +1734,75 @@ async function joinMediaRoom(mf: Miniflare, host: Session) {
   return await response.json() as Session;
 }
 
+test('shared chat songs replay, deduplicate and use existing room playback permissions', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {
+    displayName: 'Host', initialTrack: fixtures[0], initialQueue: [fixtures[1]],
+  })).json() as Session;
+  const guest = await joinMediaRoom(mf, host);
+  const connectSongs = async (session: Session) => {
+    const response = await post(mf, '/' + session.roomId + '/socket-ticket', { chatSongs: true }, session);
+    assert.equal(response.status, 200);
+    return attach(mf, session, (await response.json() as { ticket: string }).ticket);
+  };
+  const legacy = await attach(mf, host);
+  const author = await connectSongs(guest);
+  assert.equal((await legacy.until(snapshot)).chatSongs, undefined);
+  assert.equal((await author.until(snapshot)).chatSongs, true);
+  await Promise.all([syncChat(legacy), syncChat(author)]);
+  say(legacy, 'before-song', 'Pick something');
+  await chatAck(legacy, 'before-song', 1);
+  const song = fixtures[2];
+  const shared = { type: 'chat_send', clientId: 'shared-song', body: '', song, replyTo: 1 };
+  author.send({ ...shared, clientId: 'invalid-song', song: { ...song, videoId: 'bad' } });
+  await chatError(author, 'invalid-song', 'CHAT_INVALID_SONG');
+  author.send(shared);
+  await chatAck(author, shared.clientId, 2);
+  const songEvent = (event: ServerMessage): event is Extract<ChatEvent, { type: 'chat_message' }> =>
+    event.type === 'chat_message' && event.message.clientId === shared.clientId;
+  const received = (await author.until(songEvent)).message;
+  assert.equal(received.kind, 'song');
+  assert.deepEqual(received.song, song);
+  assert.equal(received.quote?.body, 'Pick something');
+  const projected = (await legacy.until(songEvent)).message;
+  assert.equal(projected.sequence, received.sequence);
+  assert.equal(projected.song, undefined);
+  assert.equal(projected.body, '♫ ' + song.title);
+
+  const returning = await connectSongs(guest);
+  await syncChat(returning);
+  assert.deepEqual(replayed(returning)[1], received);
+  returning.send(shared);
+  await chatAck(returning, shared.clientId, 2);
+  returning.send({ ...shared, song: fixtures[1] });
+  await chatError(returning, shared.clientId, 'CHAT_ID_REUSED');
+  returning.send({ type: 'chat_send', clientId: 'quote-song', body: 'Good pick', replyTo: 2 });
+  await chatAck(returning, 'quote-song', 3);
+  const reply = await legacy.until((event): event is Extract<ChatEvent, { type: 'chat_message' }> =>
+    event.type === 'chat_message' && event.message.clientId === 'quote-song');
+  assert.equal(reply.message.quote?.body, song.title);
+
+  const leader = await connectSongs(host);
+  const initial = await leader.until(snapshot);
+  const enqueue = { type: 'command', action: 'enqueueNext', data: { tracks: [song] } };
+  const commandAck = (peer: Peer, id: string) =>
+    peer.until((event): event is Ack => event.type === 'command_ack' && event.commandId === id);
+  returning.send({ ...enqueue, commandId: 'guest-next' });
+  assert.equal((await commandAck(returning, 'guest-next')).code, 'HOST_ONLY');
+  leader.send({ ...enqueue, commandId: 'play-next' });
+  assert.equal((await commandAck(leader, 'play-next')).accepted, true);
+  const queued = await leader.until((event): event is Snapshot => snapshot(event) && event.queue.length === 2);
+  assert.deepEqual(queued.queue.map(({ videoId }) => videoId), [song.videoId, fixtures[1].videoId]);
+  assert.equal(queued.currentTrack?.entryId, initial.currentTrack?.entryId);
+  leader.send({
+    type: 'command', commandId: 'play-now', action: 'playTrack',
+    expectedPlaybackRevision: queued.playbackRevision, data: song,
+  });
+  assert.equal((await commandAck(leader, 'play-now')).accepted, true);
+  await leader.until((event): event is Snapshot => snapshot(event) && event.currentTrack?.videoId === song.videoId);
+});
+
 test('temporary photos negotiate legacy projection, preserve chat order and expire exactly with R2 retry', async (t) => {
   const mf = worker(undefined, true, false, {});
   t.after(() => mf.dispose());

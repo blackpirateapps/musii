@@ -5,7 +5,8 @@ Future<void> showJamChat(
   JamController jam, {
   String? activeRoomId,
 }) async {
-  if (activeRoomId != null && jam.activeRoomId != activeRoomId) return;
+  final roomId = activeRoomId ?? jam.activeRoomId;
+  if (roomId == null || jam.activeRoomId != roomId) return;
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
   final photoLight = CupertinoTheme.brightnessOf(context) == Brightness.light;
   final photoAccent = CupertinoDynamicColor.resolve(
@@ -29,7 +30,7 @@ Future<void> showJamChat(
         ),
     pageBuilder: (context, animation, secondaryAnimation) => _RoomChatSheet(
       jam: jam,
-      activeRoomId: activeRoomId,
+      activeRoomId: roomId,
       photoAccent: photoAccent,
       photoLight: photoLight,
     ),
@@ -46,31 +47,33 @@ class _ChatDot extends StatelessWidget {
   );
 }
 
-class _RoomChatSheet extends StatefulWidget {
+class _RoomChatSheet extends ConsumerStatefulWidget {
   const _RoomChatSheet({
     required this.jam,
-    this.activeRoomId,
+    required this.activeRoomId,
     required this.photoAccent,
     required this.photoLight,
   });
 
   final JamController jam;
-  final String? activeRoomId;
+  final String activeRoomId;
   final Color photoAccent;
   final bool photoLight;
 
   @override
-  State<_RoomChatSheet> createState() => _RoomChatSheetState();
+  ConsumerState<_RoomChatSheet> createState() => _RoomChatSheetState();
 }
 
-class _RoomChatSheetState extends State<_RoomChatSheet>
+class _RoomChatSheetState extends ConsumerState<_RoomChatSheet>
     with WidgetsBindingObserver {
   static const _center = ValueKey('jam-chat-history-center');
   final _scroll = ScrollController(keepScrollOffset: false);
   final _composerFocus = FocusNode();
-  final _photoAnchor = GlobalKey();
-  bool _selectingPhoto = false;
-  String? _photoNotice;
+  final _attachmentAnchor = GlobalKey();
+  bool _selectingAttachment = false;
+  bool _playingSharedSong = false;
+  String? _actionNotice;
+  CupertinoModalPopupRoute<void>? _songPicker;
   late final _draft = TextEditingController(text: chat.draft);
   late final _updates = Listenable.merge([widget.jam, chat]);
   late int _anchorOrder;
@@ -85,9 +88,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
 
   JamChat get chat => widget.jam.chat;
   bool get _inRoom =>
-      chat.active &&
-      (widget.activeRoomId == null ||
-          widget.jam.activeRoomId == widget.activeRoomId);
+      chat.active && widget.jam.activeRoomId == widget.activeRoomId;
 
   @override
   void initState() {
@@ -125,6 +126,9 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     if (!_inRoom) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        if (_songPicker case final picker? when picker.isActive) {
+          picker.navigator?.removeRoute(picker);
+        }
         final route = ModalRoute.of(context);
         if (route?.isCurrent == true) {
           Navigator.of(context).pop();
@@ -198,36 +202,55 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     }
   }
 
-  Future<void> _attachPhoto() async {
+  Future<void> _attach() async {
     final media = widget.jam.photos;
     final owner = media.access;
-    if (_selectingPhoto || !media.canAttach || owner == null) return;
+    final photos = media.canAttach && owner != null;
+    final songs = chat.canShareSong;
+    if (_selectingAttachment || (!photos && !songs)) return;
     setState(() {
-      _selectingPhoto = true;
-      _photoNotice = null;
+      _selectingAttachment = true;
+      _actionNotice = null;
     });
-    final messages = chat;
     try {
-      final camera = await jamCameraAvailable();
-      if (!mounted || !_inRoom || media.access != owner) return;
-      final source = await _photoMenu(
+      final camera = photos && await jamCameraAvailable();
+      if (!mounted || !_inRoom) return;
+      final source = await _attachmentMenu(
         context,
-        _photoAnchor,
-        camera,
-        widget.photoLight,
+        _attachmentAnchor,
+        photos: photos,
+        camera: camera,
+        songs: songs,
+        light: widget.photoLight,
       );
-      if (source == null || !mounted || !_inRoom || media.access != owner) {
-        return;
+      if (source == null || !mounted || !_inRoom) return;
+      if (source == _ChatAttachment.song) {
+        await _shareSong();
+      } else if (owner != null && media.access == owner && media.canAttach) {
+        await _attachPhoto(source, owner);
       }
-      final quote = messages.quote;
-      setState(() => _photoNotice = 'Preparing photo…');
-      final photo = await pickJamPhoto(camera: source == _PhotoSource.camera);
+    } finally {
+      if (mounted) setState(() => _selectingAttachment = false);
+    }
+  }
+
+  Future<void> _attachPhoto(
+    _ChatAttachment source,
+    JamMediaAccess owner,
+  ) async {
+    final media = widget.jam.photos;
+    final quote = chat.quote;
+    try {
+      setState(() => _actionNotice = 'Preparing photo…');
+      final photo = await pickJamPhoto(
+        camera: source == _ChatAttachment.camera,
+      );
       if (!mounted || !_inRoom || media.access != owner) return;
-      setState(() => _photoNotice = null);
+      setState(() => _actionNotice = null);
       if (photo == null) return;
       await _showPhotoPreview(
         context: context,
-        chat: messages,
+        chat: chat,
         media: media,
         owner: owner,
         photo: photo,
@@ -239,14 +262,54 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     } on PlatformException catch (error) {
       if (mounted) {
         setState(
-          () => _photoNotice = error.message ?? 'Could not open this photo.',
+          () => _actionNotice = error.message ?? 'Could not open this photo.',
         );
       }
     } on Exception {
-      if (mounted) setState(() => _photoNotice = 'Could not open this photo.');
-    } finally {
-      if (mounted) setState(() => _selectingPhoto = false);
+      if (mounted) setState(() => _actionNotice = 'Could not open this photo.');
     }
+  }
+
+  Future<void> _shareSong() async {
+    if (!chat.canShareSong) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    late final CupertinoModalPopupRoute<void> route;
+    route = CupertinoModalPopupRoute<void>(
+      semanticsDismissible: true,
+      builder: (_) => ListenableBuilder(
+        listenable: _updates,
+        builder: (_, _) => _JamSongPicker(
+          sharing: true,
+          online: _inRoom && chat.canShareSong,
+          pick: (track) async {
+            final song = await widget.jam.prepareChatSong(track);
+            if (!mounted || !_inRoom || !route.isCurrent) return 'ROOM_ENDED';
+            if (song == null) return 'INVALID_TRACK';
+            if (!chat.submitSong(song)) return 'RECONNECTING';
+            navigator.pop();
+            _jump();
+            return null;
+          },
+        ),
+      ),
+    );
+    _songPicker = route;
+    await navigator.push(route);
+    _songPicker = null;
+  }
+
+  Future<void> _playSharedSong(Track song, {required bool next}) async {
+    if (!_inRoom || _playingSharedSong) return;
+    setState(() {
+      _playingSharedSong = true;
+      _actionNotice = null;
+    });
+    final error = await widget.jam.playChatSong(song, next: next);
+    if (!mounted) return;
+    setState(() {
+      _playingSharedSong = false;
+      if (error != null) _actionNotice = jamStatusMessage(error);
+    });
   }
 
   Widget _header(int count) => GestureDetector(
@@ -380,22 +443,28 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 else
                   const SizedBox(width: 34),
               Flexible(
-                child: message.image == null
-                    ? _bubble(message.body, own: own, quote: message.quote)
-                    : _photoBubble(
-                        caption: message.body,
-                        own: own,
-                        quote: message.quote,
-                        thumb: _ChatPhotoThumb(
-                          key: ValueKey(message.image!.id),
-                          jam: widget.jam,
-                          message: message,
-                        ),
-                        detail: _PhotoCountdown(
-                          media: widget.jam.photos,
-                          expiry: message.image!.expiresAt,
-                        ),
-                      ),
+                child: switch ((message.song, message.image)) {
+                  (final song?, _) => _songCard(
+                    song,
+                    message.body,
+                    quote: message.quote,
+                  ),
+                  (_, final image?) => _photoBubble(
+                    caption: message.body,
+                    own: own,
+                    quote: message.quote,
+                    thumb: _ChatPhotoThumb(
+                      key: ValueKey(image.id),
+                      jam: widget.jam,
+                      message: message,
+                    ),
+                    detail: _PhotoCountdown(
+                      media: widget.jam.photos,
+                      expiry: image.expiresAt,
+                    ),
+                  ),
+                  _ => _bubble(message.body, own: own, quote: message.quote),
+                },
               ),
               if (!own) const SizedBox(width: 15),
             ],
@@ -489,7 +558,15 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
       children: [
         Opacity(
           opacity: .72,
-          child: _bubble(pending.body, own: true, quote: pending.quote),
+          child: switch (pending.song) {
+            final song? => _songCard(
+              JamEntry.trackFromPayload(song),
+              pending.body,
+              quote: pending.quote,
+              confirmed: false,
+            ),
+            null => _bubble(pending.body, own: true, quote: pending.quote),
+          },
         ),
         if (chat.feedback case final message?) _status(message),
         if (!pending.sending)
@@ -515,6 +592,31 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
       ],
     ),
   );
+
+  Widget _songCard(
+    Track song,
+    String caption, {
+    JamChatQuote? quote,
+    bool confirmed = true,
+  }) {
+    final jam = widget.jam;
+    final enabled =
+        confirmed && _inRoom && jam.controlsPlayback && !_playingSharedSong;
+    return _ChatSongCard(
+      song: song,
+      caption: caption,
+      quote: quote == null
+          ? null
+          : _QuotePreview(quote: quote, media: jam.photos),
+      onMenu: confirmed
+          ? () => showTrackActionSheet(context: context, track: song, ref: ref)
+          : null,
+      onPlayNext: enabled && jam.snapshot?.supportsEnqueueNext == true
+          ? () => _playSharedSong(song, next: true)
+          : null,
+      onPlayNow: enabled ? () => _playSharedSong(song, next: false) : null,
+    );
+  }
 
   Widget _photoBubble({
     required String caption,
@@ -751,7 +853,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
               },
             ),
           if (status != null ||
-              _photoNotice != null ||
+              _actionNotice != null ||
               (chat.pending == null && chat.feedback != null))
             ConstrainedBox(
               constraints: BoxConstraints(
@@ -761,7 +863,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 child: Column(
                   children: [
                     if (status != null) _status(status),
-                    if (_photoNotice case final notice?) _status(notice),
+                    if (_actionNotice case final notice?) _status(notice),
                     if (chat.canResync)
                       CupertinoButton(
                         onPressed: chat.reconnect,
@@ -800,17 +902,22 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
             children: [
               ListenableBuilder(
                 listenable: widget.jam.photos,
-                builder: (context, _) => widget.jam.photos.supported
+                builder: (context, _) =>
+                    widget.jam.photos.supported || chat.supportsSongs
                     ? Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: KeyedSubtree(
-                          key: _photoAnchor,
+                          key: _attachmentAnchor,
                           child: _PhotoCircle(
-                            label: 'Attach photo',
+                            label: chat.supportsSongs
+                                ? 'Add attachment'
+                                : 'Attach photo',
                             icon: CupertinoIcons.add,
                             onPressed:
-                                !_selectingPhoto && widget.jam.photos.canAttach
-                                ? _attachPhoto
+                                !_selectingAttachment &&
+                                    (widget.jam.photos.canAttach ||
+                                        chat.canShareSong)
+                                ? _attach
                                 : null,
                           ),
                         ),
@@ -907,6 +1014,152 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
       ),
     );
   }
+}
+
+class _ChatSongCard extends StatelessWidget {
+  const _ChatSongCard({
+    required this.song,
+    required this.caption,
+    required this.quote,
+    required this.onMenu,
+    required this.onPlayNext,
+    required this.onPlayNow,
+  });
+
+  final Track song;
+  final String caption;
+  final Widget? quote;
+  final VoidCallback? onMenu;
+  final VoidCallback? onPlayNext;
+  final VoidCallback? onPlayNow;
+
+  Widget _button(
+    String label,
+    IconData icon,
+    VoidCallback? action, {
+    bool primary = false,
+  }) => CupertinoButton(
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    onPressed: action,
+    minimumSize: const Size(0, 44),
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 34),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+      decoration: BoxDecoration(
+        color: primary && action != null ? const Color(0xFF832649) : null,
+        border: Border.all(color: _queueDivider),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          ExcludeSemantics(
+            child: Icon(
+              icon,
+              size: 16,
+              color: action == null ? _secondary : _foreground,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: action == null ? _secondary : _foreground,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 330),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onMenu,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xFF362A2E),
+          border: Border.all(color: _queueDivider),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(9, 9, 9, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ?quote,
+              Row(
+                children: [
+                  ExcludeSemantics(
+                    child: AlbumArtwork(
+                      artworkUrl: song.artworkUrl,
+                      title: song.title,
+                      artist: song.artistName,
+                      size: 64,
+                      borderRadius: 8,
+                      showPlaceholderWhileLoading: true,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          song.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: _actionStyle,
+                        ),
+                        if (song.artistName case final artist?)
+                          Text(
+                            artist,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: _secondary,
+                              fontSize: 13,
+                            ),
+                          ),
+                        if (caption.isNotEmpty) Text(caption),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: _button(
+                      'Play Next',
+                      CupertinoIcons.music_note_list,
+                      onPlayNext,
+                    ),
+                  ),
+                  Expanded(
+                    child: _button(
+                      'Play Now',
+                      CupertinoIcons.play,
+                      onPlayNow,
+                      primary: true,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _ChatTypingIndicator extends StatefulWidget {

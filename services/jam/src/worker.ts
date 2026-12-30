@@ -8,7 +8,7 @@ import { admissionName, cleanProfiles, profileApi, profilesEnabled, type Profile
 import { type RoomReactions, isSongReaction, reactionCounts, reactionView } from './reactions';
 import {
   type Ack, type ServerMessage, type RoomProfile, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ActivityDraft, type ChatActivity, type ChatErrorCode, type ChatEvent, chatBody, chatClientId, chatRetentionMs, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ActivityDraft, type ChatActivity, type ChatErrorCode, type ChatEvent, type Track, chatBody, chatClientId, chatRetentionMs, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
@@ -32,7 +32,7 @@ const releaseAppLinks = {
 
 type SocketAttachment = {
   memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean;
-  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean; chatTyping?: boolean; chatImages?: boolean;
+  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean; chatTyping?: boolean; chatImages?: boolean; chatSongs?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -239,12 +239,19 @@ export class JamRoom extends DurableObject<Env> {
           if (current.chatTyping && current.memberId !== event.memberId) send(socket, event);
           continue;
         }
-        if (!send(socket, projectChat(event, current.chatImages === true && imagesEnabled(this.env)))) {
+        if (!send(socket, projectChat(event, this.chatCapabilities(current)))) {
           close(socket, 'CHAT_DELIVERY_INTERRUPTED');
           break;
         }
       }
     }
+  }
+
+  private chatCapabilities(attachment: SocketAttachment) {
+    return {
+      images: attachment.chatImages === true && imagesEnabled(this.env),
+      songs: attachment.chatSongs === true,
+    };
   }
 
   private publish(state: State, removedId?: string, sleepDepartures?: ReadonlySet<string>) {
@@ -289,6 +296,7 @@ export class JamRoom extends DurableObject<Env> {
     const view = snapshot(room, member.memberId, member.songTurn, attachment.sleepTimer, attachment.largeQueue, reactions);
     if (attachment.chatTyping) view.chatTyping = true;
     if (attachment.chatImages && imagesEnabled(this.env)) view.chatImages = true;
+    if (attachment.chatSongs) view.chatSongs = true;
     return view;
   }
 
@@ -403,7 +411,7 @@ export class JamRoom extends DurableObject<Env> {
         if (row.status !== 'uploaded') throw new RequestError('MEDIA_NOT_UPLOADED', 409);
         const image = { id: mediaId, mime: row.mime, width: row.width, height: row.height, size: row.size, expiresAt: now + chatRetentionMs };
         const result = await this.chat.accept(sender, row.client, caption, now, Math.min(deadline(room), this.media.deadline),
-          replyTo, image, (message) => this.media.accept(image, message.sequence));
+          { replyTo, attachment: { media: image }, onInsert: (message) => this.media.accept(image, message.sequence) });
         if ('error' in result) throw new RequestError(result.error, result.retryAt ? 429 : 409);
         if (!result.duplicate) this.broadcastChat(room, [{ type: 'chat_message', message: result.message }]);
         return json({ sequence: result.message.sequence });
@@ -650,6 +658,7 @@ export class JamRoom extends DurableObject<Env> {
       largeQueue: authorization.largeQueue === true, songReactions: authorization.songReactions === true,
       musiiProfiles: authorization.musiiProfiles === true, chatTyping: authorization.chatTyping === true,
       chatImages: authorization.chatImages === true,
+      chatSongs: authorization.chatSongs === true,
     } satisfies SocketAttachment);
     this.publish(room);
     if (replacingSocket) this.broadcastChat(room, [{ type: 'chat_typing', memberId: found.memberId, active: false }]);
@@ -774,6 +783,7 @@ export class JamRoom extends DurableObject<Env> {
             musiiProfiles: capabilities.musiiProfiles === true && profilesEnabled(this.env),
             chatTyping: capabilities.chatTyping === true,
             chatImages: capabilities.chatImages === true && imagesEnabled(this.env),
+            chatSongs: capabilities.chatSongs === true,
           });
           await this.commit(state);
           return json({ ticket });
@@ -827,20 +837,29 @@ export class JamRoom extends DurableObject<Env> {
         if (attachment.chat) return;
         // The ordered path keeps acceptance and broadcasts behind the entire replay.
         let delivered = true;
-        this.chat.replay(now, after, activityAfter, attachment.chatImages === true && imagesEnabled(this.env), (event) => { delivered = delivered && send(socket, event); });
+        this.chat.replay(now, after, activityAfter, this.chatCapabilities(attachment), (event) => {
+          delivered = delivered && send(socket, event);
+        });
         if (!delivered) return close(socket, 'CHAT_REPLAY_INTERRUPTED');
         socket.serializeAttachment({ ...attachment, chat: true, chatActivity: activityAfter !== undefined });
         return;
       }
       if (!attachment.chat) return await invalid('CHAT_NOT_SYNCED');
       if (!clientId) return await invalid('CHAT_INVALID_ID');
+      let song: Track | undefined;
+      if (data.song !== undefined) {
+        if (!attachment.chatSongs) return await invalid('CHAT_INVALID_SONG');
+        try { song = track(data.song); } catch { return await invalid('CHAT_INVALID_SONG'); }
+      }
       let body: string;
-      try { body = chatBody(data.body); } catch { return await invalid('CHAT_INVALID_BODY'); }
+      try { body = chatBody(data.body, song !== undefined); } catch { return await invalid('CHAT_INVALID_BODY'); }
       const { replyTo } = data;
       if (replyTo !== undefined && (typeof replyTo !== 'number' || !Number.isSafeInteger(replyTo) || replyTo < 1)) {
         return await invalid('CHAT_INVALID_QUOTE');
       }
-      const result = await this.chat.accept(sender, clientId, body, now, deadline(state), replyTo);
+      const result = await this.chat.accept(sender, clientId, body, now, deadline(state), {
+        replyTo, attachment: song ? { song } : undefined,
+      });
       if ('error' in result) {
         if (result.error === 'CHAT_ID_REUSED' || result.error === 'CHAT_QUOTE_UNAVAILABLE') {
           return await invalid(result.error);

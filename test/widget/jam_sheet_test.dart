@@ -21,6 +21,7 @@ import 'package:musii/features/jam/presentation/jam_providers.dart';
 import 'package:musii/features/jam/presentation/jam_sheet.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
+import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
@@ -94,6 +95,7 @@ class _Room {
     bool chatReplies = false,
     bool chatTyping = false,
     bool chatImages = false,
+    bool chatSongs = false,
   }) {
     chat.start('member-0');
     chat.connect(
@@ -101,6 +103,7 @@ class _Room {
       supportsReplies: chatReplies,
       supportsTyping: chatTyping,
       supportsImages: chatImages,
+      supportsSongs: chatSongs,
     );
     chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
     when(() => jam.chat).thenReturn(chat);
@@ -117,6 +120,7 @@ class _Room {
       ),
     );
     when(() => jam.joined).thenReturn(true);
+    when(() => jam.activeRoomId).thenReturn('test-room');
     when(() => jam.host).thenAnswer((_) => host);
     when(() => jam.memberId).thenAnswer((_) => host ? 'member-0' : 'member-1');
     when(() => jam.sleepTimerNow).thenReturn(10_000);
@@ -142,6 +146,7 @@ class _Room {
         if (supportsReactions) 'songReactionState': reactionState,
         'canGoPrevious': canGoPrevious,
         'clearUpNext': supportsClearUpNext,
+        'enqueueNext': true,
         'guestControls': guestControls,
         if (supportsSongTurn) 'songTurn': songTurn,
         'sleepTimers': sleepTimers,
@@ -250,7 +255,13 @@ class _Room {
 
   void changed() => _updates.value++;
 
-  void receiveChat(int sequence, String body, {JamJson? sent, JamJson? quote}) {
+  void receiveChat(
+    int sequence,
+    String body, {
+    JamJson? sent,
+    JamJson? quote,
+    JamJson? song,
+  }) {
     chat.receive({
       'type': 'chat_message',
       'message': {
@@ -261,6 +272,7 @@ class _Room {
         'clientId': sent?['clientId'] ?? 'message-$sequence',
         'acceptedAt': DateTime.now().millisecondsSinceEpoch,
         'quote': ?quote,
+        if (song != null) ...{'kind': 'song', 'song': song},
       },
     });
   }
@@ -407,6 +419,75 @@ Future<void> _openJam(
 }
 
 void main() {
+  testWidgets('chat shares a song, keeps the draft, and opens track actions', (
+    tester,
+  ) async {
+    final database = AppDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    const picker = MethodChannel('musii/jam_photos');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (_) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    final song = JamEntry.trackPayload(
+      JamEntry.fromJson(_song('history', 'My recent song')).toTrack(),
+    )!;
+    final room = _Room(chatImages: true, chatSongs: true)..host = false;
+    when(() => room.jam.prepareChatSong(any())).thenAnswer((_) async => song);
+    when(() => room.jam.playChatSong(any(), next: true))
+        .thenAnswer((_) async => null);
+    when(() => room.jam.playChatSong(any(), next: false))
+        .thenAnswer((_) async => null);
+    await _openJam(tester, room, database: database);
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    final draft = find.byWidgetPredicate(
+      (w) => w is CupertinoTextField && w.placeholder == 'Message the room…',
+    );
+    await tester.enterText(draft, 'Still drafting');
+    await tester.tap(find.bySemanticsLabel('Add attachment'));
+    await tester.pumpAndSettle();
+    expect(find.text('Photo Library'), findsOneWidget);
+    await tester.tap(find.text('Share a song'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CupertinoSearchTextField), findsOneWidget);
+    await tester.tap(find.text('My recent song'));
+    await tester.pumpAndSettle();
+    final sent = room.chatFrames.last;
+    expect(sent['type'], 'chat_send');
+    expect(sent['song'], song);
+    expect(
+      tester.widget<CupertinoTextField>(draft).controller!.text,
+      'Still drafting',
+    );
+    room.receiveChat(1, '', sent: sent, song: song);
+    await tester.pumpAndSettle();
+    final next = find.text('Play Next');
+    final now = find.text('Play Now');
+    expect(_button(tester, next).onPressed, isNull);
+    expect(_button(tester, now).onPressed, isNull);
+
+    room.guestControls = true;
+    room.changed();
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    await tester.tap(now);
+    await tester.pumpAndSettle();
+    verify(
+      () => room.jam.playChatSong(JamEntry.trackFromPayload(song), next: true),
+    ).called(1);
+    verify(
+      () => room.jam.playChatSong(JamEntry.trackFromPayload(song), next: false),
+    ).called(1);
+    expect(find.byType(TrackOverflowSheet), findsNothing);
+
+    await tester.tap(find.text('My recent song'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TrackOverflowSheet), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('temporary photo controls are hidden without Worker support', (
     tester,
   ) async {

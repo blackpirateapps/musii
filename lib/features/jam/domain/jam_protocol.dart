@@ -219,6 +219,21 @@ class JamEntry {
     durationMs: durationMs,
   );
 
+  static Track trackFromPayload(JamJson data) {
+    final videoId = data['videoId'] as String;
+    final title = data['title'] as String;
+    return Track(
+      id: 'youtube_$videoId',
+      sourceId: 'source_youtube_music',
+      youtubeVideoId: videoId,
+      title: title,
+      artistName: data['artist'] as String?,
+      normalizedTitle: title.toLowerCase(),
+      durationMs: data['durationMs'] as int,
+      artworkUrl: 'https://i.ytimg.com/vi/$videoId/mqdefault.jpg',
+    );
+  }
+
   static JamJson? trackPayload(Track? track, {int? durationMs}) {
     final videoId = track?.youtubeVideoId;
     final duration = durationMs ?? track?.durationMs ?? 0;
@@ -381,6 +396,7 @@ class JamSnapshot {
       supportsChatActivity = data['chatActivity'] == true,
       supportsChatTyping = data['chatTyping'] == true,
       supportsChatImages = data['chatImages'] == true,
+      supportsChatSongs = data['chatSongs'] == true,
       supportsReactions = data['songReactions'] == true,
       reactions = data['songReactions'] == true
           ? _optional(data['songReactionState'], JamReactionState.fromJson)
@@ -429,6 +445,7 @@ class JamSnapshot {
   final bool supportsChatActivity;
   final bool supportsChatTyping;
   final bool supportsChatImages;
+  final bool supportsChatSongs;
   final bool supportsReactions;
   final JamReactionState? reactions;
   final bool supportsSleepTimer;
