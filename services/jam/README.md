@@ -51,6 +51,59 @@ Chat shares the room’s existing Free allowances and alarm. Each accepted messa
 
 Android and web can opt in to room activity with `activityAfter` on `chat_sync` when the Worker advertises `chatActivity`. The room records confirmed activity alongside its state, and chat replays it in order with messages for the same 15-minute window. Activity has a separate sequence and storage table, uses the shared cleanup alarm, and has no effect on message quotas, unread indicators, or previews.
 
+## Temporary room photos
+
+**Attach photo** opens the platform photo library or camera. Participants can preview one still image and add a caption before sending. The caption uses the same normalization and limits as regular chat. Photos retain their chat position, sender, and reply context. Tap a photo to view it full screen. The viewer supports zoom and closes when the photo expires or membership ends. Browser camera capture and HEIC/HEIF decoding depend on the device and browser. Android uses the system Photo Picker, the device camera, and native image decoding.
+
+The Worker accepts JPEG, PNG, and WebP stills up to 2,000,000 bytes and 1,600 pixels on the longest side. Clients downsample and re-encode locally. The Worker checks the byte count and container structure, strips metadata, and checks a bounded decode before writing. Room guests can send photos with playback controls disabled. HTTPS and per-request room membership checks protect access to the private object. Recipients can retain copies through screenshots or other external methods.
+
+### Protocol and storage
+
+Android and web request `chatImages: true` on the existing `musii-jam.v1` socket ticket. The compatible snapshot advertises the capability when both the binding and feature flag are present. Text frames retain their existing shape. An image message adds `kind: "image"` and a `media` record with its ID, MIME type, dimensions, size, and expiry. Older clients receive **📷 Photo — update Musii to view** with the original sequence, ID, sender, and acceptance time. Replies carry the sender and a compact **Photo** label with the original expiry, without a media ID.
+
+The HTTP routes below are relative to `/api/v1/rooms/{roomId}`. Each request uses the existing bearer credential and supplies the socket snapshot’s `clockEpoch` as `X-Jam-Instance`. This epoch identifies the room instance throughout host handoff. New rooms receive a fresh epoch.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /media` | Reserve by stable `clientId` and encoded `bytes`. Reusing the ID resumes a valid reservation or returns its accepted sequence. |
+| `PUT /media/{id}` | Upload the binary image with its MIME type. |
+| `POST /media/{id}/finalize` | Commit with optional `caption` and `replyTo` after the bytes are available. Returns the accepted sequence. |
+| `GET /media/{id}` | Read an accepted, unexpired photo. Responses use `Cache-Control: private, no-store`. |
+| `DELETE /media/{id}` or `DELETE /media` with `clientId` | Release a known pending reservation. The reservation deadline covers an interrupted request whose outcome is still unknown. |
+
+SQLite stores reservations in `jam_media`, rate slots in `jam_media_rate`, and short-lived cancellation markers in `jam_media_cancelled`. The existing chat table gains a nullable `media` column on its first image. These changes initialize lazily and retain active chat history and the current Durable Object migration tags. R2 holds image bytes under `jam-media/{clockEpoch}/{mediaId}`. A conditional write protects retries after an uncertain R2 result. The final SQLite transaction records the accepted upload and chat message before broadcasting.
+
+Reservations last five minutes. Published media expires 15 minutes after server acceptance. Replay and HTTP access enforce the timestamp independently of the alarm. The shared room alarm removes expired chat rows and claims up to eight R2 deletions per pass. Failed deletions start retrying after five seconds and back off up to one hour. Teardown revokes all media and retains the cleanup journal until its objects are deleted. A departing member’s pending uploads are revoked, while the remaining room can still read their accepted photos. Host handoff retains the same media. Android and web keep received bytes in memory and clear expired images and departing-room state.
+
+### Enable and deploy photo sharing
+
+The local config binds `musii-jam-media-local` with `JAM_CHAT_IMAGES=enabled` and uses Wrangler’s local emulator. For a persistent test Worker, use a separate Standard R2 bucket and separate Wrangler configuration. Automated tests use isolated local storage.
+
+Production configuration leaves the feature disabled pending maintainer setup. For an authorized rollout, create a private **R2 Standard** bucket and set a one-day expiration rule for the `jam-media/` prefix. Keep the public development URL and custom domains disabled for this bucket. From `services/jam`, use the production account for this step. [R2 bindings](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/) · [R2 object lifecycle rules](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
+
+```sh
+npx wrangler r2 bucket create musii-jam-media-production --storage-class Standard
+npx wrangler r2 bucket lifecycle add musii-jam-media-production jam-media-backstop jam-media/ --expire-days 1
+npx wrangler r2 bucket lifecycle list musii-jam-media-production
+```
+
+Add `{ "binding": "JAM_MEDIA_BUCKET", "bucket_name": "musii-jam-media-production" }` to the existing production `r2_buckets` array and set `JAM_CHAT_IMAGES` to `enabled` in `vars`. Bind the matching isolated bucket in each test environment where photos are enabled. Deploy the Worker and bundled browser first. Verify text chat with a previous APK before distributing the updated APK. Monitor storage size, R2 Class A/B operations, Worker CPU and errors on uploads, and Durable Object alarm retries. A `Jam media cleanup will retry` warning records the batch size for a failed R2 delete. The lifecycle rule backs up application cleanup and can run on a longer schedule. [Wrangler R2 commands](https://developers.cloudflare.com/workers/wrangler/commands/r2/)
+
+| Optional environment variable | Default |
+| --- | --- |
+| `JAM_MEDIA_PER_MINUTE` | 5 new reservations per member per rolling minute |
+| `JAM_MEDIA_ROOM_LIMIT` | 20 active or reserved attachments per room |
+| `JAM_MEDIA_ROOM_BYTES` | 40,000,000 bytes reserved or active per room |
+| `JAM_MEDIA_MEMBER_PENDING` | 2 pending reservations per member |
+
+For rollback, set `JAM_CHAT_IMAGES=disabled` and keep the bucket binding on the cleanup-capable Worker while it drains the journal. Keep the lifecycle rule through a rollback to an earlier Worker so objects abandoned by that rollback still expire.
+
+### Photo smoke tests
+
+1. Open two sessions on the same local Worker. Start playback and open chat in both. Leave an unsent text draft, select a photo, add a caption, and send. Confirm the draft remains, the other participant receives the photo in order, and playback continues. Reply to the photo, then open it, zoom, pan, and dismiss.
+2. Interrupt an upload and retry with the same photo. Cancel another upload. Check that each accepted photo appears once. Keep one photo open at expiry and verify the viewer closes. Remove a guest while viewing, and end a separate room with a pending upload.
+3. On Android, repeat using the Photo Picker and camera, including a rotation-tagged photo, a transparent image, an HEIC image supported by that device, and camera cancellation. Check TalkBack, light and dark settings, large text, and the keyboard in landscape. Use the browser for the other seat and repeat with a previous APK.
+
 ## Verify Android App Links
 
 Use the certificate on the **exact APK** installed for testing. Debug fallback builds can be signed by a different key from the release APK.

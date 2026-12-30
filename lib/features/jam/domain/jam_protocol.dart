@@ -8,6 +8,8 @@ import '../../library/domain/entities/music_entities.dart';
 
 const jamProtocol = 'musii-jam.v1';
 const jamMessageBytes = 8192;
+const jamImageMaxBytes = 2000000;
+const jamImageMaxSide = 1600;
 const jamSnapshotBytes = 256 * 1024;
 const jamMaxMembers = 5;
 const jamMaxQueueEntries = 50;
@@ -378,6 +380,7 @@ class JamSnapshot {
       supportsChatReplies = data['chatReplies'] == true,
       supportsChatActivity = data['chatActivity'] == true,
       supportsChatTyping = data['chatTyping'] == true,
+      supportsChatImages = data['chatImages'] == true,
       supportsReactions = data['songReactions'] == true,
       reactions = data['songReactions'] == true
           ? _optional(data['songReactionState'], JamReactionState.fromJson)
@@ -425,6 +428,7 @@ class JamSnapshot {
   final bool supportsChatReplies;
   final bool supportsChatActivity;
   final bool supportsChatTyping;
+  final bool supportsChatImages;
   final bool supportsReactions;
   final JamReactionState? reactions;
   final bool supportsSleepTimer;

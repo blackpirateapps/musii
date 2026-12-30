@@ -21,6 +21,10 @@ class MainActivity : AudioServiceActivity() {
             flutterEngine.plugins.add(AppUpdatePlugin())
         }
 
+        if (!flutterEngine.plugins.has(JamPhotoPlugin::class.java)) {
+            flutterEngine.plugins.add(JamPhotoPlugin())
+        }
+
         pendingSongLink = songLink(intent)
         songLinksChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "musii/song_links")
         songLinksChannel?.setMethodCallHandler { call, result ->

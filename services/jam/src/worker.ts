@@ -1,18 +1,21 @@
 import { DurableObject } from 'cloudflare:workers';
-import { RoomChat } from './chat';
+import { RoomChat, projectChat } from './chat';
+import { readBounded } from './avatar';
+import { imagesEnabled, mediaKey, reservationBytes, reservationMs, RoomMedia, type MediaBindings } from './media';
+import { validateUpload } from './image-upload';
 export { ProfileCompute } from './profile-compute';
 import { admissionName, cleanProfiles, profileApi, profilesEnabled, type ProfileBindings } from './profiles';
 import { type RoomReactions, isSongReaction, reactionCounts, reactionView } from './reactions';
 import {
   type Ack, type ServerMessage, type RoomProfile, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ActivityDraft, type ChatActivity, type ChatErrorCode, type ChatEvent, chatBody, chatClientId, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ActivityDraft, type ChatActivity, type ChatErrorCode, type ChatEvent, chatBody, chatClientId, chatRetentionMs, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
 } from './protocol';
 import {
   type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
   attributedEntry, bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, playbackView, removeMembers, setSongTurn, snapshot, takeRateSlot,
 } from './reducer';
 
-interface Env extends ProfileBindings {
+interface Env extends ProfileBindings, MediaBindings {
   ROOMS: DurableObjectNamespace<JamRoom>;
   CREATE_LIMIT: RateLimit;
   JOIN_LIMIT: RateLimit;
@@ -29,7 +32,7 @@ const releaseAppLinks = {
 
 type SocketAttachment = {
   memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean;
-  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean; chatTyping?: boolean;
+  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean; chatTyping?: boolean; chatImages?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -135,13 +138,17 @@ export default {
 
       if (url.pathname.startsWith('/api/v1/profiles/')) return await profileApi(request, env, ctx);
       const create = request.method === 'POST' && url.pathname === '/api/v1/rooms';
-      const match = /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|rotate-invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
+      const media = /^\/api\/v1\/rooms\/([\w-]+)\/media(?:\/([\w-]{22})(?:\/(finalize))?)?$/.exec(url.pathname);
+      const match = media ?? /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|rotate-invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
+      if (media && !imagesEnabled(env)) throw new RequestError('MEDIA_UNAVAILABLE', 404);
       if (!create && (!match || !roomPattern.test(match[1]))) throw new RequestError('NOT_FOUND', 404);
-      if (!create && request.method !== (match![2] === 'ws' ? 'GET' : 'POST')) {
+      const methods = media ? !media[2] ? ['POST', 'DELETE'] : media[3] ? ['POST'] : ['PUT', 'GET', 'DELETE']
+        : [match?.[2] === 'ws' ? 'GET' : 'POST'];
+      if (!create && !methods.includes(request.method)) {
         throw new RequestError('METHOD_NOT_ALLOWED', 405);
       }
       const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
-      const limiter = create ? env.CREATE_LIMIT : match![2] === 'join' ? env.JOIN_LIMIT : undefined;
+      const limiter = create ? env.CREATE_LIMIT : !media && match![2] === 'join' ? env.JOIN_LIMIT : undefined;
       if (limiter && !(await limiter.limit({ key: ip })).success) throw new RequestError('RATE_LIMITED', 429);
       const roomId = create ? id() : match![1];
       if (create) url.pathname += '/' + roomId + '/create';
@@ -171,6 +178,7 @@ export default {
 export class JamRoom extends DurableObject<Env> {
   private serial = Promise.resolve();
   private chat = new RoomChat(this.ctx.storage);
+  private media = new RoomMedia(this.ctx.storage, this.env);
   private reactionUse = new Map<string, number[]>();
   private typingUse = new Map<string, number[]>();
 
@@ -205,8 +213,9 @@ export class JamRoom extends DurableObject<Env> {
           }
         }
       }
+      this.media.prepareRoom(state, now ?? this.now());
       await tx.put('room', state);
-      await tx.setAlarm(Math.min(deadline(state), this.chat.deadline));
+      await tx.setAlarm(Math.min(deadline(state), this.chat.deadline, this.media.deadline));
       return entries;
     });
     for (const usage of [this.reactionUse, this.typingUse]) {
@@ -230,7 +239,7 @@ export class JamRoom extends DurableObject<Env> {
           if (current.chatTyping && current.memberId !== event.memberId) send(socket, event);
           continue;
         }
-        if (!send(socket, event)) {
+        if (!send(socket, projectChat(event, current.chatImages === true && imagesEnabled(this.env)))) {
           close(socket, 'CHAT_DELIVERY_INTERRUPTED');
           break;
         }
@@ -279,6 +288,7 @@ export class JamRoom extends DurableObject<Env> {
     const reactions = attachment.songReactions ? this.ctx.storage.kv.get<RoomReactions>('songReactions') ?? null : undefined;
     const view = snapshot(room, member.memberId, member.songTurn, attachment.sleepTimer, attachment.largeQueue, reactions);
     if (attachment.chatTyping) view.chatTyping = true;
+    if (attachment.chatImages && imagesEnabled(this.env)) view.chatImages = true;
     return view;
   }
 
@@ -289,14 +299,20 @@ export class JamRoom extends DurableObject<Env> {
       if (this.chat.deadline <= now || alarm) {
         await this.ctx.storage.transaction(async (tx) => {
           this.chat.clean(now);
-          await tx.setAlarm(Math.min(deadline(stored), this.chat.deadline));
+          await tx.setAlarm(Math.min(deadline(stored), this.chat.deadline, this.media.deadline));
         });
       }
       return stored;
     }
     if (isTerminal(stored)) {
-      await this.ctx.storage.deleteAll();
-      await this.ctx.storage.deleteAlarm();
+      if (this.media.deadline === Infinity) {
+        await this.ctx.storage.deleteAll();
+        await this.ctx.storage.deleteAlarm();
+      } else {
+        // Retain the cleanup journal independently of the terminal marker.
+        await this.ctx.storage.delete('room');
+        await this.ctx.storage.setAlarm(this.media.deadline);
+      }
       return;
     }
     const previousRevision = stored.revision;
@@ -308,8 +324,189 @@ export class JamRoom extends DurableObject<Env> {
     return next;
   }
 
-  alarm(): Promise<void> {
-    return this.ordered(async () => { await this.reconcile(this.now(), true); });
+  private async scheduleMedia() {
+    const state = this.ctx.storage.kv.get<State>('room');
+    const next = Math.min(state ? deadline(state) : Infinity, this.chat.deadline, this.media.deadline);
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next);
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  protected async deleteMedia(keys: string[]) {
+    const bucket = this.env.JAM_MEDIA_BUCKET;
+    if (!bucket) throw new Error('Media binding unavailable');
+    await bucket.delete(keys);
+  }
+
+  async alarm(): Promise<void> {
+    const rows = await this.ordered(async () => {
+      await this.reconcile(this.now(), true);
+      const claimed = this.media.claimCleanup(this.now());
+      await this.scheduleMedia();
+      return claimed;
+    });
+    if (!rows.length) return;
+    try {
+      await this.deleteMedia(rows.map(mediaKey));
+    } catch {
+      // The claim already persisted the retry deadline.
+      console.warn('Jam media cleanup will retry', { count: rows.length });
+      return;
+    }
+    await this.ordered(async () => {
+      this.media.deleted(rows);
+      await this.scheduleMedia();
+    });
+  }
+
+  private async mediaMember(request: Request) {
+    const room = await this.reconcile(this.now());
+    if (!room || isTerminal(room)) throw new RequestError('ROOM_ENDED', 410);
+    const { sender } = await this.authenticate(request, room);
+    if (request.headers.get('X-Jam-Instance') !== room.clockEpoch) throw new RequestError('MEDIA_NOT_FOUND', 404);
+    return { room, sender, now: this.now() };
+  }
+
+  private async mediaRequest(request: Request, mediaId?: string, finalize?: string): Promise<Response> {
+    const bucket = this.env.JAM_MEDIA_BUCKET;
+    if (!bucket || !imagesEnabled(this.env)) throw new RequestError('MEDIA_UNAVAILABLE', 404);
+    if (!mediaId) {
+      const data = await body(request);
+      if (!chatClientId(data.clientId)) throw new RequestError('CHAT_INVALID_ID');
+      const client = data.clientId;
+      const cancel = request.method === 'DELETE';
+      const bytes = cancel ? 0 : reservationBytes(data.bytes);
+      return this.ordered(async () => {
+        const { room, sender, now } = await this.mediaMember(request);
+        if (cancel) {
+          await this.ctx.storage.setAlarm(Math.min(now, deadline(room), this.chat.deadline, this.media.deadline));
+          this.media.cancelClient(room.clockEpoch, sender.memberId, client, now);
+          return json({ cancelled: true });
+        }
+        // Arm before creating a row; a crash can only leave an early alarm.
+        if (now + reservationMs < Math.min(deadline(room), this.chat.deadline, this.media.deadline)) {
+          await this.ctx.storage.setAlarm(now + reservationMs);
+        }
+        return json(this.media.reserve(room.clockEpoch, sender.memberId, client, bytes, now));
+      });
+    }
+    if (finalize) {
+      const data = await body(request);
+      const caption = chatBody(data.caption ?? '', true);
+      const { replyTo } = data;
+      if (replyTo !== undefined && (typeof replyTo !== 'number' || !Number.isSafeInteger(replyTo) || replyTo < 1)) {
+        throw new RequestError('CHAT_INVALID_QUOTE');
+      }
+      return this.ordered(async () => {
+        const { room, sender, now } = await this.mediaMember(request);
+        const row = this.media.own(room.clockEpoch, mediaId, sender.memberId, now);
+        if (row.status === 'accepted') return json({ sequence: Number(row.result) });
+        if (row.status !== 'uploaded') throw new RequestError('MEDIA_NOT_UPLOADED', 409);
+        const image = { id: mediaId, mime: row.mime, width: row.width, height: row.height, size: row.size, expiresAt: now + chatRetentionMs };
+        const result = await this.chat.accept(sender, row.client, caption, now, Math.min(deadline(room), this.media.deadline),
+          replyTo, image, (message) => this.media.accept(image, message.sequence));
+        if ('error' in result) throw new RequestError(result.error, result.retryAt ? 429 : 409);
+        if (!result.duplicate) this.broadcastChat(room, [{ type: 'chat_message', message: result.message }]);
+        return json({ sequence: result.message.sequence });
+      });
+    }
+    if (request.method === 'DELETE') {
+      return this.ordered(async () => {
+        const { room, sender, now } = await this.mediaMember(request);
+        const row = this.media.own(room.clockEpoch, mediaId, sender.memberId, now);
+        await this.ctx.storage.setAlarm(Math.min(now, deadline(room), this.chat.deadline, this.media.deadline));
+        this.media.cancel(row, now);
+        return json({ cancelled: true });
+      });
+    }
+    if (request.method === 'GET') {
+      const authorize = async () => {
+        const { room, sender, now } = await this.mediaMember(request);
+        const row = this.media.get(room.clockEpoch, mediaId);
+        if (!row || row.result === null) throw new RequestError('MEDIA_NOT_FOUND', 404);
+        if (row.status !== 'accepted' || row.deadline <= now) throw new RequestError('MEDIA_EXPIRED', 410);
+        return { row, member: sender.memberId };
+      };
+      const { row, member } = await this.ordered(async () => {
+        const authorized = await authorize();
+        const count = this.media.reading.get(authorized.member) ?? 0;
+        if (count >= 4) throw new RequestError('MEDIA_BUSY', 429);
+        this.media.reading.set(authorized.member, count + 1);
+        return authorized;
+      });
+      try {
+        const object = await bucket.get(mediaKey(row));
+        if (!object || object.size !== row.size) throw new RequestError('MEDIA_NOT_FOUND', 404);
+        const bytes = await object.arrayBuffer();
+        await this.ordered(authorize);
+        return new Response(bytes, { headers: {
+          'Content-Type': row.mime, 'Content-Length': String(row.size), 'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, noarchive',
+          'Cross-Origin-Resource-Policy': 'same-origin',
+        } });
+      } finally {
+        const count = this.media.reading.get(member) ?? 1;
+        if (count <= 1) this.media.reading.delete(member);
+        else this.media.reading.set(member, count - 1);
+      }
+    }
+    const row = await this.ordered(async () => {
+      const { room, sender, now } = await this.mediaMember(request);
+      const row = this.media.own(room.clockEpoch, mediaId, sender.memberId, now);
+      if (row.status !== 'reserved') return row;
+      if (this.media.writing.has(row.id) || this.media.writing.size >= 8 || row.holdUntil > now) {
+        throw new RequestError('MEDIA_BUSY', 409);
+      }
+      this.media.writing.add(row.id);
+      return row;
+    });
+    if (row.status !== 'reserved') return json({ uploaded: true });
+    let writing = false;
+    let writeSettled = false;
+    let rejected = false;
+    try {
+      const declared = request.headers.get('Content-Length');
+      if (declared !== null && Number(declared) > row.bytes) throw new RequestError('MEDIA_TOO_LARGE', 413);
+      const input = await readBounded(request.body, row.bytes, AbortSignal.timeout(30_000));
+      if (input.length !== row.bytes) throw new RequestError('MEDIA_LENGTH_MISMATCH', 422);
+      const validated = validateUpload(input, request.headers.get('Content-Type') ?? '');
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', validated.bytes)),
+        (byte) => byte.toString(16).padStart(2, '0')).join('');
+      await this.ordered(async () => {
+        const { room, sender, now } = await this.mediaMember(request);
+        const current = this.media.own(room.clockEpoch, mediaId, sender.memberId, now);
+        this.media.startWrite(current, now);
+        writing = true;
+      });
+      const key = mediaKey(row);
+      const object = await bucket.put(key, validated.bytes, {
+        onlyIf: new Headers({ 'If-None-Match': '*' }), customMetadata: { hash },
+      });
+      writeSettled = true;
+      if (!object && (await bucket.head(key))?.customMetadata?.hash !== hash) {
+        throw new RequestError('MEDIA_ID_REUSED', 409);
+      }
+      await this.ordered(async () => {
+        const { room, sender, now } = await this.mediaMember(request);
+        this.media.own(room.clockEpoch, mediaId, sender.memberId, now);
+        this.media.finishWrite(mediaId, validated);
+        await this.scheduleMedia();
+      });
+      return json({ uploaded: true });
+    } catch (error) {
+      rejected = error instanceof RequestError && [413, 422].includes(error.status);
+      if (error instanceof RequestError && error.code === 'MESSAGE_TOO_LARGE') throw new RequestError('MEDIA_TOO_LARGE', 413);
+      throw error;
+    } finally {
+      this.media.writing.delete(mediaId);
+      if (writing || rejected) {
+        await this.ordered(async () => {
+          if (writeSettled) this.media.finishWrite(mediaId);
+          const current = this.media.get(row.epoch, mediaId);
+          if (rejected && current?.status === 'reserved') this.media.cancel(current, this.now());
+          await this.scheduleMedia();
+        });
+      }
+    }
   }
 
   private async create(request: Request, roomId: string, now: number) {
@@ -452,6 +649,7 @@ export class JamRoom extends DurableObject<Env> {
       memberId: found.memberId, socketId: found.socketId, sleepTimer: authorization.sleepTimer === true,
       largeQueue: authorization.largeQueue === true, songReactions: authorization.songReactions === true,
       musiiProfiles: authorization.musiiProfiles === true, chatTyping: authorization.chatTyping === true,
+      chatImages: authorization.chatImages === true,
     } satisfies SocketAttachment);
     this.publish(room);
     if (replacingSocket) this.broadcastChat(room, [{ type: 'chat_typing', memberId: found.memberId, active: false }]);
@@ -484,6 +682,8 @@ export class JamRoom extends DurableObject<Env> {
   }
 
   fetch(request: Request): Promise<Response> {
+    const [, , , , , action, mediaId, finalize] = new URL(request.url).pathname.split('/');
+    if (action === 'media') return this.mediaRequest(request, mediaId, finalize).catch(errorResponse);
     return this.ordered(async () => {
       try {
         const [, , , , roomId, operation] = new URL(request.url).pathname.split('/');
@@ -573,6 +773,7 @@ export class JamRoom extends DurableObject<Env> {
             largeQueue: capabilities.largeQueue === true, songReactions: capabilities.songReactions === true,
             musiiProfiles: capabilities.musiiProfiles === true && profilesEnabled(this.env),
             chatTyping: capabilities.chatTyping === true,
+            chatImages: capabilities.chatImages === true && imagesEnabled(this.env),
           });
           await this.commit(state);
           return json({ ticket });
@@ -626,7 +827,7 @@ export class JamRoom extends DurableObject<Env> {
         if (attachment.chat) return;
         // The ordered path keeps acceptance and broadcasts behind the entire replay.
         let delivered = true;
-        this.chat.replay(now, after, activityAfter, (event) => { delivered = delivered && send(socket, event); });
+        this.chat.replay(now, after, activityAfter, attachment.chatImages === true && imagesEnabled(this.env), (event) => { delivered = delivered && send(socket, event); });
         if (!delivered) return close(socket, 'CHAT_REPLAY_INTERRUPTED');
         socket.serializeAttachment({ ...attachment, chat: true, chatActivity: activityAfter !== undefined });
         return;

@@ -705,3 +705,163 @@ test('the reaction bar stays hidden when a Worker omits reaction support', async
   await expect(page.locator('#player-status')).toHaveText('Playing');
   await expect(page.getByRole('group', { name: 'Song reactions' })).toBeHidden();
 });
+
+const smallPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR42mPcX+DIwMDAwMDAxAADABqaAXSKNUQhAAAAAElFTkSuQmCC', 'base64');
+const photoFile = { name: 'photo.png', mimeType: 'image/png', buffer: smallPhoto };
+const chatButton = (page: Page) => page.locator('#chat-toggle');
+const attachPhoto = async (page: Page, file = photoFile) => {
+  await action(page, 'Attach photo').click();
+  await expect(action(page, 'Photo Library')).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await action(page, 'Photo Library').click();
+  await (await chooser).setFiles(file);
+  await expect(action(page, 'Send photo')).toBeEnabled();
+};
+
+test('temporary photos cross independent browser sessions without interrupting playback', async ({ context, page, browser }) => {
+  const invite = await create(page);
+  const guestContext = await browser.newContext({ baseURL: new URL(invite).origin, colorScheme: 'dark', viewport: { width: 410, height: 850 }, isMobile: true, hasTouch: true });
+  try {
+    const guest = await guestContext.newPage();
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+    guest.on('pageerror', (error) => errors.push(error));
+    const admission = guest.waitForResponse((response) => response.url().endsWith('/join') && response.request().method() === 'POST');
+    await join(guest, invite, 'Guest');
+    const seat = await (await admission).json() as Session;
+    await expect(guest.locator('#status')).toHaveText('Connected');
+    await action(page, 'Play now').click();
+    await expect(guest.locator('#player-status')).toHaveText('Playing');
+    await chatButton(page).click();
+    await chatButton(guest).click();
+    await guest.locator('#chat-draft').fill('Unsent text');
+    await action(guest, 'Attach photo').click();
+    await expect(action(guest, 'Photo Library')).toBeVisible();
+    await guest.keyboard.press('Escape');
+    await expect(action(guest, 'Photo Library')).toBeHidden();
+    await expect(guest.locator('#room-chat')).toBeVisible();
+
+    const screenshotDirectory = process.env.MUSII_PHOTO_SCREENSHOTS;
+    const file = screenshotDirectory ? {
+      ...photoFile,
+      buffer: Buffer.from(await guest.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 480;
+        const paint = canvas.getContext('2d')!;
+        const sunset = paint.createLinearGradient(0, 0, 0, 480);
+        sunset.addColorStop(0, '#24375d');
+        sunset.addColorStop(.75, '#dd806e');
+        sunset.addColorStop(1, '#813f63');
+        paint.fillStyle = sunset;
+        paint.fillRect(0, 0, 640, 480);
+        paint.fillStyle = '#ffd89a';
+        paint.beginPath();
+        paint.arc(470, 225, 50, 0, 2 * Math.PI);
+        paint.fill();
+        for (const [color, height, offset] of [['#4b425d', 300, 20], ['#2d3046', 345, -35], ['#202b3e', 375, 35]] as const) {
+          paint.fillStyle = color;
+          paint.beginPath();
+          paint.moveTo(0, 480);
+          for (let x = 0; x <= 640; x += 40) paint.lineTo(x, height + Math.sin((x + offset) / 75) * 46 + Math.sin(x / 22) * 12);
+          paint.lineTo(640, 480);
+          paint.fill();
+        }
+        return canvas.toDataURL('image/png').split(',')[1];
+      }), 'base64'),
+    } : photoFile;
+    await attachPhoto(guest, file);
+    await guest.getByRole('textbox', { name: 'Add a caption' }).fill('Found this one');
+    await guest.bringToFront();
+    if (screenshotDirectory) await guest.screenshot({ path: screenshotDirectory + '/jam-photo-preview.png' });
+    const response = guest.waitForResponse((reply) => /\/media\/[^/]+\/finalize$/.test(new URL(reply.url()).pathname));
+    await action(guest, 'Send photo').click();
+    expect((await response).status()).toBe(200);
+    await expect(guest.locator('#chat-draft')).toHaveValue('Unsent text');
+    await expect(page.locator('#chat-messages')).toContainText('Found this one');
+    await expect(action(page, 'Open photo')).toHaveCount(1);
+    await expect(action(guest, 'Open photo')).toHaveCount(1);
+    await guest.bringToFront();
+    if (screenshotDirectory) await guest.screenshot({ path: screenshotDirectory + '/jam-photo-chat.png' });
+    await action(guest, 'Open photo').click();
+    const viewer = guest.getByRole('dialog', { name: 'Room photo' });
+    await expect(viewer).toBeVisible();
+    await expect(viewer).toContainText('Guest');
+    await expect(viewer).toContainText(/min left/);
+    await guest.bringToFront();
+    if (screenshotDirectory) await guest.screenshot({ path: screenshotDirectory + '/jam-photo-viewer.png' });
+    await action(guest, 'Zoom in').click();
+    await expect(guest.locator('#chat-photo-full')).toHaveCSS('transform', /matrix\(1.5/);
+    await guest.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+    await expect(guest.locator('#room-chat')).toBeVisible();
+
+    const api = `/api/v1/rooms/${seat.roomId}/media`;
+    const headers = { Authorization: `Bearer ${seat.credential}`, 'X-Jam-Instance': seat.snapshot.clockEpoch };
+    const reservation = await guestContext.request.post(api, { headers, data: { clientId: 'native-compatible-photo', bytes: smallPhoto.length } });
+    const { id } = await reservation.json();
+    expect((await guestContext.request.put(api + '/' + id, { headers: { ...headers, 'Content-Type': 'image/png' }, data: smallPhoto })).ok()).toBeTruthy();
+    expect((await guestContext.request.post(api + '/' + id + '/finalize', { headers, data: { caption: 'From the native protocol' } })).ok()).toBeTruthy();
+    expect((await context.request.get(api + '/' + id, { headers: { 'X-Jam-Instance': seat.snapshot.clockEpoch } })).status()).toBe(401);
+    expect((await context.request.get(api + '/' + id, { headers: { ...headers, 'X-Jam-Instance': 'other-room' } })).status()).toBe(404);
+    await expect(page.locator('#chat-messages')).toContainText('From the native protocol');
+    await guest.locator('summary').click();
+    await action(guest, 'Drop connection').click();
+    await action(guest, 'Reconnect').click();
+    await expect(guest.locator('#status')).toContainText('Connected');
+    await expect(guest.getByText('From the native protocol')).toHaveCount(1);
+    await expect(guest.locator('#player-status')).toHaveText('Playing');
+    expect(errors).toEqual([]);
+  } finally {
+    await guestContext.close();
+  }
+});
+
+test('temporary photos retry uploads, close on expiry and leave legacy chat usable', async ({ context, page }) => {
+  const invite = await create(page);
+  const guest = await context.newPage();
+  await guest.routeWebSocket(/\/api\/v1\/rooms\/[^/]+\/ws$/, (route) => {
+    const upstream = route.connectToServer();
+    upstream.onMessage((text) => {
+      const event = JSON.parse(String(text)) as ServerMessage;
+      if (event.type === 'chat_message' && event.message.media && event.message.body === 'Short-lived') {
+        event.message.media.expiresAt = Date.now() + 3500;
+      }
+      route.send(JSON.stringify(event));
+    });
+  });
+  const legacy = await context.newPage();
+  await legacy.route('**/socket-ticket', (route) => {
+    const { chatImages, ...capabilities } = route.request().postDataJSON();
+    return route.continue({ postData: JSON.stringify(capabilities) });
+  });
+  await join(guest, invite, 'Guest');
+  const nextInvite = page.waitForResponse((reply) => reply.url().endsWith('/rotate-invite'));
+  await action(page, 'New invite').click();
+  await join(legacy, (await (await nextInvite).json()).inviteUrl, 'Legacy');
+  await chatButton(page).click();
+  await chatButton(guest).click();
+  await chatButton(legacy).click();
+  await expect(action(legacy, 'Attach photo')).toBeHidden();
+  let fail = true;
+  await page.route(/\/media\/[\w-]{22}$/, (route) => {
+    if (route.request().method() === 'PUT' && fail) {
+      fail = false;
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await attachPhoto(page);
+  await page.getByRole('textbox', { name: 'Add a caption' }).fill('Short-lived');
+  await action(page, 'Send photo').click();
+  await expect(action(page, 'Retry upload')).toBeEnabled();
+  await action(page, 'Retry upload').click();
+  await expect(legacy.getByText('📷 Photo — update Musii to view')).toHaveCount(1);
+  await action(guest, 'Open photo').click();
+  await expect(guest.getByRole('dialog', { name: 'Room photo' })).toBeVisible();
+  await expect(guest.getByRole('dialog', { name: 'Room photo' })).toBeHidden({ timeout: 6000 });
+  await expect(guest.getByText('Short-lived')).toHaveCount(0);
+  await legacy.locator('#chat-draft').fill('Text after photo');
+  await action(legacy, 'Send').click();
+  await expect(guest.locator('#chat-messages')).toContainText('Text after photo');
+});

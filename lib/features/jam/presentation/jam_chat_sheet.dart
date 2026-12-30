@@ -7,6 +7,11 @@ Future<void> showJamChat(
 }) async {
   if (activeRoomId != null && jam.activeRoomId != activeRoomId) return;
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
+  final photoLight = CupertinoTheme.brightnessOf(context) == Brightness.light;
+  final photoAccent = CupertinoDynamicColor.resolve(
+    CupertinoTheme.of(context).primaryColor,
+    context,
+  );
   await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -22,8 +27,12 @@ Future<void> showJamChat(
           ),
           child: child,
         ),
-    pageBuilder: (context, animation, secondaryAnimation) =>
-        _RoomChatSheet(jam: jam, activeRoomId: activeRoomId),
+    pageBuilder: (context, animation, secondaryAnimation) => _RoomChatSheet(
+      jam: jam,
+      activeRoomId: activeRoomId,
+      photoAccent: photoAccent,
+      photoLight: photoLight,
+    ),
   );
 }
 
@@ -38,10 +47,17 @@ class _ChatDot extends StatelessWidget {
 }
 
 class _RoomChatSheet extends StatefulWidget {
-  const _RoomChatSheet({required this.jam, this.activeRoomId});
+  const _RoomChatSheet({
+    required this.jam,
+    this.activeRoomId,
+    required this.photoAccent,
+    required this.photoLight,
+  });
 
   final JamController jam;
   final String? activeRoomId;
+  final Color photoAccent;
+  final bool photoLight;
 
   @override
   State<_RoomChatSheet> createState() => _RoomChatSheetState();
@@ -52,9 +68,13 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   static const _center = ValueKey('jam-chat-history-center');
   final _scroll = ScrollController(keepScrollOffset: false);
   final _composerFocus = FocusNode();
+  final _photoAnchor = GlobalKey();
+  bool _selectingPhoto = false;
+  String? _photoNotice;
   late final _draft = TextEditingController(text: chat.draft);
   late final _updates = Listenable.merge([widget.jam, chat]);
-  late int _anchorCount;
+  late int _anchorOrder;
+  int get _anchorCount => chat.countThrough(_anchorOrder);
   late int _lastCount;
   JamChatPending? _lastPending;
   int _scrollKey = 0;
@@ -72,7 +92,8 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   @override
   void initState() {
     super.initState();
-    _anchorCount = _lastCount = chat.messageCount;
+    _anchorOrder = chat.lastOrder;
+    _lastCount = chat.messageCount;
     _lastPending = chat.pending;
     WidgetsBinding.instance.addObserver(this);
     chat.addListener(_chatChanged);
@@ -103,8 +124,12 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   void _chatChanged() {
     if (!_inRoom) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        if (!mounted) return;
+        final route = ModalRoute.of(context);
+        if (route?.isCurrent == true) {
           Navigator.of(context).pop();
+        } else if (route != null && route.isActive) {
+          Navigator.of(context).removeRoute(route);
         }
       });
       return;
@@ -142,7 +167,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
       _readScheduled = _jumpScheduled = false;
       if (!mounted || !_inRoom) return;
       if (follow &&
-          chat.pending != null &&
+          (chat.pending != null || widget.jam.photos.pending != null) &&
           _scroll.hasClients &&
           _scroll.position.hasContentDimensions) {
         final target = _scroll.position.maxScrollExtent;
@@ -159,7 +184,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
 
   void _jump() {
     setState(() {
-      _anchorCount = chat.messageCount;
+      _anchorOrder = chat.lastOrder;
       _scrollKey++;
       _nearLatest = true;
     });
@@ -170,6 +195,57 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     if (chat.submit()) {
       _draft.clear();
       if (!_nearLatest) _jump();
+    }
+  }
+
+  Future<void> _attachPhoto() async {
+    final media = widget.jam.photos;
+    final owner = media.access;
+    if (_selectingPhoto || !media.canAttach || owner == null) return;
+    setState(() {
+      _selectingPhoto = true;
+      _photoNotice = null;
+    });
+    final messages = chat;
+    try {
+      final camera = await jamCameraAvailable();
+      if (!mounted || !_inRoom || media.access != owner) return;
+      final source = await _photoMenu(
+        context,
+        _photoAnchor,
+        camera,
+        widget.photoLight,
+      );
+      if (source == null || !mounted || !_inRoom || media.access != owner) {
+        return;
+      }
+      final quote = messages.quote;
+      setState(() => _photoNotice = 'Preparing photo…');
+      final photo = await pickJamPhoto(camera: source == _PhotoSource.camera);
+      if (!mounted || !_inRoom || media.access != owner) return;
+      setState(() => _photoNotice = null);
+      if (photo == null) return;
+      await _showPhotoPreview(
+        context: context,
+        chat: messages,
+        media: media,
+        owner: owner,
+        photo: photo,
+        quote: quote,
+        accent: widget.photoAccent,
+        light: widget.photoLight,
+      );
+      if (mounted && _inRoom && media.pending != null) _jump();
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(
+          () => _photoNotice = error.message ?? 'Could not open this photo.',
+        );
+      }
+    } on Exception {
+      if (mounted) setState(() => _photoNotice = 'Could not open this photo.');
+    } finally {
+      if (mounted) setState(() => _selectingPhoto = false);
     }
   }
 
@@ -304,7 +380,22 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 else
                   const SizedBox(width: 34),
               Flexible(
-                child: _bubble(message.body, own: own, quote: message.quote),
+                child: message.image == null
+                    ? _bubble(message.body, own: own, quote: message.quote)
+                    : _photoBubble(
+                        caption: message.body,
+                        own: own,
+                        quote: message.quote,
+                        thumb: _ChatPhotoThumb(
+                          key: ValueKey(message.image!.id),
+                          jam: widget.jam,
+                          message: message,
+                        ),
+                        detail: _PhotoCountdown(
+                          media: widget.jam.photos,
+                          expiry: message.image!.expiresAt,
+                        ),
+                      ),
               ),
               if (!own) const SizedBox(width: 15),
             ],
@@ -312,7 +403,9 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
         ],
       ),
     );
-    if (!chat.canQuote) return row;
+    if (!chat.canQuote) {
+      return KeyedSubtree(key: ValueKey(message.sequence), child: row);
+    }
     return _SwipeToQuote(
       key: ValueKey(message.sequence),
       onQuote: () {
@@ -381,7 +474,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
               if (quote != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: _QuotePreview(quote: quote),
+                  child: _QuotePreview(quote: quote, media: widget.jam.photos),
                 ),
               Text(text),
             ],
@@ -423,14 +516,148 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
     ),
   );
 
+  Widget _photoBubble({
+    required String caption,
+    required bool own,
+    required Widget thumb,
+    required Widget detail,
+    JamChatQuote? quote,
+  }) => ConstrainedBox(
+    constraints: BoxConstraints(
+      maxWidth: math.min(238, MediaQuery.sizeOf(context).width * .62),
+    ),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: own
+            ? Color.alphaBlend(
+                widget.photoAccent.withValues(alpha: .45),
+                const Color(0xFF30232A),
+              )
+            : const Color(0xFF40373B),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (quote != null)
+              _QuotePreview(quote: quote, media: widget.jam.photos),
+            thumb,
+            if (caption.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 5, 6, 0),
+                child: Text(caption, softWrap: true),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 5, 6, 3),
+              child: detail,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _pendingPhoto() {
+    final media = widget.jam.photos;
+    return ListenableBuilder(
+      listenable: media,
+      builder: (context, _) {
+        final pending = media.pending;
+        if (pending == null) return const SizedBox.shrink();
+        final photo = pending.photo;
+        final phase = pending.phase;
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _photoBubble(
+              caption: pending.caption,
+              own: true,
+              thumb: ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: AspectRatio(
+                  aspectRatio: math.max(.75, photo.width / photo.height),
+                  child: _PhotoPixels(
+                    bytes: photo.bytes,
+                    width: photo.width,
+                    height: photo.height,
+                  ),
+                ),
+              ),
+              detail: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      pending.feedback,
+                      style: const TextStyle(color: _secondary, fontSize: 13),
+                    ),
+                  ),
+                  if (phase == JamPhotoPhase.uploading) ...[
+                    const SizedBox(height: 5),
+                    Semantics(
+                      label: 'Upload progress',
+                      value: pending.progress == null
+                          ? null
+                          : '${(pending.progress! * 100).round()}%',
+                      child: LinearProgressIndicator(
+                        value: pending.progress,
+                        minHeight: 3,
+                        color: _foreground,
+                        backgroundColor: const Color(0x30FFFFFF),
+                      ),
+                    ),
+                    CupertinoButton(
+                      onPressed: media.discard,
+                      child: const Text('Cancel upload'),
+                    ),
+                  ],
+                  if (phase == JamPhotoPhase.failed ||
+                      (phase == JamPhotoPhase.confirming && media.ready))
+                    Wrap(
+                      children: [
+                        CupertinoButton(
+                          onPressed: media.ready ? media.retry : null,
+                          child: const Text('Retry upload'),
+                        ),
+                        if (pending.error == 'CHAT_QUOTE_UNAVAILABLE')
+                          CupertinoButton(
+                            onPressed: media.ready
+                                ? () => media.retry(withoutQuote: true)
+                                : null,
+                            child: const Text('Send without quote'),
+                          ),
+                        CupertinoButton(
+                          onPressed: media.discard,
+                          child: const Text('Discard photo'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _history() {
-    final empty = chat.messageCount == 0 && chat.pending == null;
+    final empty =
+        chat.messageCount == 0 &&
+        chat.pending == null &&
+        widget.jam.photos.pending == null;
     return Stack(
       alignment: Alignment.center,
       children: [
         NotificationListener<ScrollMetricsNotification>(
           onNotification: (notification) {
-            if (_nearLatest && chat.pending != null) {
+            if (_nearLatest &&
+                (chat.pending != null || widget.jam.photos.pending != null)) {
               _readAfterLayout(jump: true);
             }
             return false;
@@ -456,6 +683,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
               ),
               if (chat.pending case final pending?)
                 SliverToBoxAdapter(child: _pendingMessage(pending)),
+              SliverToBoxAdapter(child: _pendingPhoto()),
             ],
           ),
         ),
@@ -522,7 +750,9 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                     : _ChatTypingIndicator(jam: widget.jam, typers: typers);
               },
             ),
-          if (status != null || (chat.pending == null && chat.feedback != null))
+          if (status != null ||
+              _photoNotice != null ||
+              (chat.pending == null && chat.feedback != null))
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight: math.max(24.0, height * .18),
@@ -531,6 +761,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 child: Column(
                   children: [
                     if (status != null) _status(status),
+                    if (_photoNotice case final notice?) _status(notice),
                     if (chat.canResync)
                       CupertinoButton(
                         onPressed: chat.reconnect,
@@ -547,7 +778,13 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
           if (chat.quote case final quote?)
             Row(
               children: [
-                Expanded(child: _QuotePreview(quote: quote, composing: true)),
+                Expanded(
+                  child: _QuotePreview(
+                    quote: quote,
+                    composing: true,
+                    media: widget.jam.photos,
+                  ),
+                ),
                 _JamIconButton(
                   label: 'Cancel quote',
                   icon: CupertinoIcons.xmark,
@@ -561,6 +798,25 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
             key: const ValueKey('jam-chat-composer'),
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              ListenableBuilder(
+                listenable: widget.jam.photos,
+                builder: (context, _) => widget.jam.photos.supported
+                    ? Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: KeyedSubtree(
+                          key: _photoAnchor,
+                          child: _PhotoCircle(
+                            label: 'Attach photo',
+                            icon: CupertinoIcons.add,
+                            onPressed:
+                                !_selectingPhoto && widget.jam.photos.canAttach
+                                ? _attachPhoto
+                                : null,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
               Expanded(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -796,10 +1052,15 @@ class _ChatTypingIndicatorState extends State<_ChatTypingIndicator>
 }
 
 class _QuotePreview extends StatelessWidget {
-  const _QuotePreview({required this.quote, this.composing = false});
+  const _QuotePreview({
+    required this.quote,
+    this.composing = false,
+    this.media,
+  });
 
   final JamChatQuote quote;
   final bool composing;
+  final JamMedia? media;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -819,15 +1080,22 @@ class _QuotePreview extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          Text(
-            quote.body,
-            style: const TextStyle(fontSize: 13, color: _secondary),
-            maxLines: composing ? 1 : 2,
-            overflow: TextOverflow.ellipsis,
-          ),
+          if (quote.photoExpiresAt != null && media != null)
+            ValueListenableBuilder(
+              valueListenable: media!.clock,
+              builder: (context, now, _) => _excerpt(quote.labelAt(now)),
+            )
+          else
+            _excerpt(quote.body),
         ],
       ),
     ),
+  );
+  Widget _excerpt(String text) => Text(
+    text,
+    style: const TextStyle(fontSize: 13, color: _secondary),
+    maxLines: composing ? 1 : 2,
+    overflow: TextOverflow.ellipsis,
   );
 }
 

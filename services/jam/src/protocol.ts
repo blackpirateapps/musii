@@ -76,6 +76,7 @@ export type Snapshot = {
   chatReplies?: true;
   chatActivity?: true;
   chatTyping?: true;
+  chatImages?: true;
   songReactions?: true;
   songReactionState?: SongReactionState | null;
   songTurn?: SongTurn | null;
@@ -114,11 +115,17 @@ export type Ack = {
 export type Pong = {
   type: 'clock_pong'; probeId: string; clockEpoch: string; serverReceivedAtMs: number; serverSentAtMs: number;
 };
-export type ChatQuote = { sequence: number; senderName: string; body: string };
+export const jamImageBytes = 2_000_000;
+export const jamImageSide = 1600;
+export type ImageMime = 'image/jpeg' | 'image/png' | 'image/webp';
+export type ChatImage = {
+  id: string; mime: ImageMime; width: number; height: number; size: number; expiresAt: number;
+};
+export type ChatQuote = { sequence: number; senderName: string; body: string; photoExpiresAt?: number };
 export type ChatMessage = {
   sequence: number; senderId: string; senderName: string; body: string; clientId: string; acceptedAt: number;
   quote?: ChatQuote;
-};
+} & ({ kind?: 'text'; media?: never } | { kind: 'image'; media: ChatImage });
 export type ActivityDraft = {
   kind: 'presence' | 'sleepTimer' | 'settings' | 'songTurn' | 'track' | 'queue';
   text: string;
@@ -184,12 +191,12 @@ export function chatClientId(value: unknown): value is string {
   return typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
 }
 
-export function chatBody(value: unknown): string {
+export function chatBody(value: unknown, allowEmpty = false): string {
   if (typeof value !== 'string') throw new RequestError('CHAT_INVALID_BODY');
   const text = value.replace(/\r\n?/g, '\n');
   if (/[\x00-\x09\x0b-\x1f\x7f-\x9f\p{Cs}]/u.test(text)) throw new RequestError('CHAT_INVALID_BODY');
   const trimmed = text.trim();
-  if (!trimmed || [...trimmed].length > chatBodyCodePoints || encoder.encode(trimmed).length > chatBodyBytes) {
+  if ((!trimmed && !allowEmpty) || [...trimmed].length > chatBodyCodePoints || encoder.encode(trimmed).length > chatBodyBytes) {
     throw new RequestError('CHAT_INVALID_BODY');
   }
   return trimmed;

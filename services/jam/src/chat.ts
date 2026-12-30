@@ -1,5 +1,5 @@
 import {
-  type ActivityDraft, type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote,
+  type ActivityDraft, type ChatActivity, type ChatEvent, type ChatImage, type ChatMessage, type ChatQuote,
   chatCleanupDelayMs, chatMemberLimit, chatRateWindowMs, chatRetentionMs,
   chatRoomLimit, encoder, maxMessageBytes,
 } from './protocol';
@@ -7,8 +7,8 @@ import type { Member } from './reducer';
 
 const metadataKey = 'chat';
 const activityKey = 'chatActivity';
-type ChatMetadata = { sequence: number; cleanupAt: number | null; quotes?: true };
-type ChatRow = Omit<ChatMessage, 'quote'> & { quote?: string | null };
+type ChatMetadata = { sequence: number; cleanupAt: number | null; quotes?: true; media?: true };
+type ChatRow = Omit<ChatMessage, 'quote' | 'kind' | 'media'> & { quote?: string | null; media?: string | null };
 type ActivityRow = ChatActivity & { messageSequence: number };
 type SendResult =
   | { message: ChatMessage; duplicate: boolean }
@@ -16,8 +16,28 @@ type SendResult =
 
 const messageColumns = 'sequence, senderId, senderName, body, clientId, acceptedAt';
 
-function fromRow({ quote, ...message }: ChatRow): ChatMessage {
-  return quote ? { ...message, quote: JSON.parse(quote) as ChatQuote } : message;
+function fromRow({ quote, media, ...row }: ChatRow): ChatMessage {
+  const message = { ...row, ...(quote && { quote: JSON.parse(quote) as ChatQuote }) };
+  return media ? { ...message, kind: 'image', media: JSON.parse(media) as ChatImage } : message;
+}
+
+function columns(metadata: ChatMetadata | undefined) {
+  return messageColumns + (metadata?.quotes ? ', quote' : '') + (metadata?.media ? ', media' : '');
+}
+
+function projectMessage(message: ChatMessage, images: boolean): ChatMessage {
+  if (images) return message;
+  const { kind, media, quote, ...legacy } = message;
+  return {
+    ...legacy,
+    ...(media && { body: '📷 Photo — update Musii to view' }),
+    ...(quote && { quote: { sequence: quote.sequence, senderName: quote.senderName, body: quote.body } }),
+  };
+}
+
+export function projectChat(event: ChatEvent, images: boolean): ChatEvent {
+  if (event.type === 'chat_message') return { ...event, message: projectMessage(event.message, images) };
+  return event;
 }
 
 export class RoomChat {
@@ -44,13 +64,14 @@ export class RoomChat {
 
   private cleanTable(table: 'chat_messages' | 'chat_activity', key: string, metadata: ChatMetadata | undefined, now: number) {
     if (!metadata?.cleanupAt || metadata.cleanupAt > now) return;
+    const hasMedia = table === 'chat_messages' && metadata.media;
+    const cleanup = hasMedia ? `CASE WHEN media IS NULL THEN expiresAt + ${chatCleanupDelayMs} ELSE expiresAt END`
+      : `expiresAt + ${chatCleanupDelayMs}`;
     this.sql.exec(`DELETE FROM ${table} WHERE expiresAt <= ?`, now);
     const { expiry } = this.sql.exec<{ expiry: number | null }>(
-      `SELECT min(expiresAt) AS expiry FROM ${table}`,
+      `SELECT min(${cleanup}) AS expiry FROM ${table}`,
     ).one();
-    this.storage.kv.put(key, {
-      ...metadata, cleanupAt: expiry === null ? null : expiry + chatCleanupDelayMs,
-    });
+    this.storage.kv.put(key, { ...metadata, cleanupAt: expiry });
   }
 
   // Called inside the room transaction. Each row follows the last chat message
@@ -79,12 +100,12 @@ export class RoomChat {
     return activities;
   }
 
-  replay(now: number, after: number | undefined, activityAfter: number | undefined, deliver: (event: ChatEvent) => void) {
+  replay(now: number, after: number | undefined, activityAfter: number | undefined, images: boolean, deliver: (event: ChatEvent) => void) {
     const metadata = this.metadata;
     const highWater = metadata?.sequence ?? 0;
     const cursor = after ?? 0;
     const rows = cursor < highWater ? this.sql.exec<ChatRow>(
-      `SELECT ${messageColumns}${metadata?.quotes ? ', quote' : ''}
+      `SELECT ${columns(metadata)}
        FROM chat_messages WHERE sequence > ? AND sequence <= ? AND expiresAt > ? ORDER BY sequence`,
       cursor, highWater, now,
     ) : [];
@@ -122,7 +143,7 @@ export class RoomChat {
     };
     for (const row of rows) {
       sendActivitiesBefore(row.sequence);
-      const message = fromRow(row);
+      const message = projectMessage(fromRow(row), images);
       if (after !== undefined && row.sequence !== previous + 1) expiredGap = true;
       previous = row.sequence;
       const cost = encoder.encode(JSON.stringify(message)).length + 1;
@@ -139,17 +160,17 @@ export class RoomChat {
   }
 
   async accept(sender: Member, clientId: string, body: string, now: number, roomDeadline: number,
-               replyTo?: number): Promise<SendResult> {
+               replyTo?: number, media?: ChatImage, onInsert?: (message: ChatMessage) => void): Promise<SendResult> {
     const metadata = this.metadata;
     if (metadata) {
       const row = this.sql.exec<ChatRow>(
-        `SELECT ${messageColumns}${metadata.quotes ? ', quote' : ''}
+        `SELECT ${columns(metadata)}
          FROM chat_messages WHERE senderId = ? AND clientId = ? AND expiresAt > ?`,
         sender.memberId, clientId, now,
       ).toArray()[0];
       if (row) {
         const duplicate = fromRow(row);
-        return duplicate.body === body && duplicate.quote?.sequence === replyTo
+        return duplicate.media?.id === media?.id && duplicate.body === body && duplicate.quote?.sequence === replyTo
           ? { message: duplicate, duplicate: true } : { error: 'CHAT_ID_REUSED' };
       }
       const { total, oldestExpiry, recent, oldestSend } = this.sql.exec<{
@@ -166,22 +187,29 @@ export class RoomChat {
 
     let quote: ChatQuote | undefined;
     if (replyTo !== undefined) {
-      const source = metadata && this.sql.exec<ChatQuote>(
-        'SELECT sequence, senderName, body FROM chat_messages WHERE sequence = ? AND expiresAt > ?',
+      const source = metadata && this.sql.exec<ChatRow>(
+        `SELECT ${columns(metadata)} FROM chat_messages WHERE sequence = ? AND expiresAt > ?`,
         replyTo, now,
       ).toArray()[0];
       if (!source) return { error: 'CHAT_QUOTE_UNAVAILABLE' };
-      const points = [...source.body];
-      quote = { ...source, body: points.length > 120 ? points.slice(0, 120).join('') + '…' : source.body };
+      const original = fromRow(source);
+      const points = [...original.body];
+      quote = {
+        sequence: original.sequence, senderName: original.senderName,
+        ...(original.media
+          ? { body: 'Photo', photoExpiresAt: original.media.expiresAt }
+          : { body: points.length > 120 ? points.slice(0, 120).join('') + '…' : original.body }),
+      };
     }
 
-    const message: ChatMessage = {
+    const base = {
       sequence: (metadata?.sequence ?? 0) + 1,
       senderId: sender.memberId, senderName: sender.displayName, body, clientId, acceptedAt: now,
       ...(quote && { quote }),
     };
+    const message: ChatMessage = media ? { ...base, kind: 'image', media } : base;
     const expiresAt = now + chatRetentionMs;
-    const cleanupAt = Math.min(metadata?.cleanupAt ?? Infinity, expiresAt + chatCleanupDelayMs);
+    const cleanupAt = Math.min(metadata?.cleanupAt ?? Infinity, expiresAt + (media ? 0 : chatCleanupDelayMs));
     const previousAlarm = Math.min(roomDeadline, this.deadline);
     const nextAlarm = Math.min(previousAlarm, cleanupAt);
     // Arm an earlier deadline before committing rows. An interrupted insert can leave a harmless early alarm.
@@ -194,14 +222,20 @@ export class RoomChat {
         )`);
       }
       if (quote && !metadata?.quotes) this.sql.exec('ALTER TABLE chat_messages ADD COLUMN quote TEXT');
-      const values = [message.sequence, message.senderId, message.senderName, message.body, message.clientId, now, expiresAt];
-      if (quote) {
-        this.sql.exec(`INSERT INTO chat_messages (${messageColumns}, expiresAt, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          ...values, JSON.stringify(quote));
-      } else {
-        this.sql.exec(`INSERT INTO chat_messages (${messageColumns}, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?)`, ...values);
-      }
-      this.storage.kv.put(metadataKey, { sequence: message.sequence, cleanupAt, ...((quote || metadata?.quotes) && { quotes: true }) });
+      if (media && !metadata?.media) this.sql.exec('ALTER TABLE chat_messages ADD COLUMN media TEXT');
+      const next: ChatMetadata = {
+        sequence: message.sequence, cleanupAt,
+        ...((quote || metadata?.quotes) && { quotes: true }),
+        ...((media || metadata?.media) && { media: true }),
+      };
+      const values: (string | number | null)[] = [message.sequence, message.senderId, message.senderName, message.body, message.clientId, now];
+      if (next.quotes) values.push(quote ? JSON.stringify(quote) : null);
+      if (next.media) values.push(media ? JSON.stringify(media) : null);
+      values.push(expiresAt);
+      this.sql.exec(`INSERT INTO chat_messages (${columns(next)}, expiresAt)
+        VALUES (${values.map(() => '?').join(', ')})`, ...values);
+      this.storage.kv.put(metadataKey, next);
+      onInsert?.(message);
     });
     await this.storage.sync();
     return { message, duplicate: false };

@@ -44,6 +44,7 @@
       <div id="chat-history" role="log" aria-label="Room messages and activity" tabindex="0">
         <div id="chat-messages"></div>
         <div id="chat-pending" hidden><div class="chat-bubble"><div id="chat-pending-quote" hidden></div><div id="chat-pending-body"></div></div></div>
+        <div id="chat-photo-pending"></div>
       </div>
       <button id="chat-new" type="button" hidden>New messages</button>
       <div id="chat-typing" aria-hidden="true" hidden>
@@ -61,6 +62,15 @@
         <div id="chat-reply" hidden>
           <div id="chat-reply-preview" role="status"></div>
           <button id="chat-cancel-quote" type="button" aria-label="Cancel quote">×</button>
+        </div>
+        <div id="chat-attachments" hidden>
+          <button id="chat-attach" type="button" aria-label="Attach photo" aria-controls="chat-attach-menu" aria-expanded="false">+</button>
+          <div id="chat-attach-menu" hidden>
+            <button id="chat-library" type="button"><span class="attach-icon library" aria-hidden="true"></span> Photo Library</button>
+            <button id="chat-camera" type="button" hidden><span class="attach-icon camera" aria-hidden="true"></span> Camera</button>
+          </div>
+          <input type="file" id="chat-photo-file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,.heic,.heif" hidden>
+          <input type="file" id="chat-camera-file" accept="image/*" capture="environment" hidden>
         </div>
         <textarea id="chat-draft" rows="1" autocomplete="off" aria-label="Message the room" placeholder="Message the room…"></textarea>
         <button id="chat-send" type="submit" aria-label="Send" class="primary">↑</button>
@@ -118,6 +128,34 @@
     </div>
     <details><summary>Diagnostics</summary><div class="row"><button id="drop">Drop connection</button><button id="reconnect">Reconnect</button></div><pre id="diagnostics"></pre><button id="copy-diagnostics">Copy diagnostics</button></details>
   </section>
+  <dialog id="chat-photo-compose" aria-labelledby="chat-photo-title">
+    <form>
+      <div class="photo-header">
+        <h2 id="chat-photo-title">Send photo</h2>
+        <button id="chat-photo-discard" type="button" aria-label="Close preview">×</button>
+      </div>
+      <img id="chat-photo-preview" alt="Selected photo" hidden>
+      <p id="chat-photo-error" role="status" hidden></p>
+      <p class="photo-expiry"><span aria-hidden="true">◷</span> Disappears after 15 minutes</p>
+      <div class="photo-compose-row">
+        <textarea id="chat-photo-caption" rows="1" placeholder="Add a caption…" aria-label="Add a caption"></textarea>
+        <button id="chat-photo-send" type="submit" aria-label="Send photo" disabled>↑</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="chat-photo-viewer" aria-label="Room photo">
+    <div class="photo-header">
+      <button id="chat-photo-close" type="button" aria-label="Close photo" autofocus>×</button>
+      <span id="chat-photo-author"></span>
+      <span id="chat-photo-countdown" class="photo-expiry"></span>
+    </div>
+    <div id="chat-photo-stage"><img id="chat-photo-full" alt="Room photo" draggable="false"></div>
+    <p id="chat-photo-full-caption" hidden></p>
+    <div class="photo-zoom-controls" aria-label="Photo zoom">
+      <button id="chat-photo-zoom-out" type="button" aria-label="Zoom out">−</button>
+      <button id="chat-photo-zoom-in" type="button" aria-label="Zoom in">+</button>
+    </div>
+  </dialog>
   <dialog id="profile-dialog" aria-labelledby="profile-title">
     <div class="room-heading">
       <h2 id="profile-title">Musii Profile</h2>

@@ -4,14 +4,18 @@ export const avatarSize = 256;
 export const maxAvatarBytes = 280 * 1024;
 const signature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
 
-export async function readBounded(stream: ReadableStream<Uint8Array> | null, limit: number) {
+export async function readBounded(stream: ReadableStream<Uint8Array> | null, limit: number, signal?: AbortSignal) {
   if (!stream) throw new RequestError('INVALID_REQUEST');
   const bytes = new Uint8Array(limit);
   const reader = stream.getReader();
   let offset = 0;
+  const abort = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', abort, { once: true });
   try {
+    signal?.throwIfAborted();
     for (;;) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) return bytes.subarray(0, offset);
       if (value.length > limit - offset) {
         await reader.cancel();
@@ -21,6 +25,7 @@ export async function readBounded(stream: ReadableStream<Uint8Array> | null, lim
       offset += value.length;
     }
   } finally {
+    signal?.removeEventListener('abort', abort);
     reader.releaseLock();
   }
 }

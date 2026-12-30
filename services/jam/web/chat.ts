@@ -2,6 +2,7 @@ import {
   type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote, type MemberView, type Snapshot,
   chatBody, chatRetryMs, chatTypingIdleMs, chatTypingLeaseMs, chatTypingRefreshMs,
 } from '../src/protocol';
+import { type PhotoAccess, WebChatPhotos } from './chat-photos';
 
 type ChatState = 'offline' | 'loading' | 'reconnecting' | 'ready' | 'unavailable';
 type ChatRequest =
@@ -43,11 +44,13 @@ function quotePreview(quote: ChatQuote, composing = false) {
   name.textContent = composing ? 'Replying to ' + quote.senderName : quote.senderName;
   const excerpt = document.createElement('span');
   excerpt.textContent = quote.body;
+  if (quote.photoExpiresAt !== undefined) excerpt.dataset.photoQuoteExpiry = String(quote.photoExpiresAt);
   preview.append(name, excerpt);
   return preview;
 }
 
 export class WebRoomChat {
+  readonly photos: WebChatPhotos;
   private readonly toggle = chatElement<HTMLButtonElement>('chat-toggle');
   private readonly panel = chatElement('room-chat');
   private readonly history = chatElement('chat-history');
@@ -66,6 +69,7 @@ export class WebRoomChat {
   private activityApplied = 0;
   private read = 0;
   private incoming = 0;
+  private readonly incomingSequences = new Set<number>();
   private lastMessage?: ChatMessage;
   private replayCount = 0;
   private expiredGap = false;
@@ -75,6 +79,7 @@ export class WebRoomChat {
   private quote?: ChatQuote;
   private supportsReplies = false;
   private supportsTyping = false;
+  private supportsImages = false;
   private sendTimer?: ReturnType<typeof setTimeout>;
   private syncTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -84,7 +89,32 @@ export class WebRoomChat {
     private readonly recover: () => void,
     private readonly avatar: (member: MemberView) => HTMLElement,
     private readonly name: (member: MemberView) => string,
+    photoAccess: () => PhotoAccess | undefined,
+    private readonly now: () => number,
   ) {
+    this.photos = new WebChatPhotos(
+      photoAccess, now, () => this.quote,
+      (quote) => { if (quote === this.quote) this.setQuote(); },
+      (sequence) => {
+        this.incomingSequences.delete(sequence);
+        this.incoming = Math.max(0, ...this.incomingSequences);
+        if (this.lastMessage?.sequence === sequence) this.lastMessage = undefined;
+        this.render();
+      },
+      recover, () => this.jump(),
+      (message) => {
+        const author = document.createDocumentFragment();
+        author.append(this.messageAvatar(message));
+        const title = document.createElement('span');
+        title.textContent = message.senderName;
+        const time = document.createElement('small');
+        time.className = 'photo-sent';
+        time.textContent = new Date(message.acceptedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        title.append(time);
+        author.append(title);
+        return author;
+      },
+    );
     this.toggle.onclick = () => this.setOpen(this.panel.hidden);
     chatElement('chat-close').onclick = () => this.setOpen(false);
     chatElement('chat-new').onclick = () => this.jump();
@@ -101,7 +131,9 @@ export class WebRoomChat {
     };
     this.history.onscroll = () => this.updateRead();
     this.panel.onkeydown = (event) => {
-      if (event.key === 'Escape') this.setOpen(false);
+      if (event.key !== 'Escape') return;
+      if (this.photos.closeMenu()) chatElement('chat-attach').focus();
+      else this.setOpen(false);
     };
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.stopTyping();
@@ -136,6 +168,11 @@ export class WebRoomChat {
   }
 
   updateRoom(snapshot: Snapshot | undefined, refreshAvatars = false) {
+    const images = snapshot?.chatImages === true;
+    if (images !== this.supportsImages) {
+      this.supportsImages = images;
+      this.photos.enable(images, this.state === 'ready');
+    }
     this.members = snapshot?.members ?? [];
     const count = this.members.length;
     chatElement('chat-participants').textContent = count + (count === 1 ? ' participant' : ' participants');
@@ -156,6 +193,8 @@ export class WebRoomChat {
     this.state = snapshot.chat === true ? 'loading' : 'unavailable';
     this.supportsReplies = snapshot.chatReplies === true;
     this.supportsTyping = snapshot.chatTyping === true;
+    this.supportsImages = snapshot.chatImages === true;
+    this.photos.enable(this.supportsImages, false);
     this.replayCount = 0;
     if (this.state === 'loading') {
       if (!this.send({
@@ -175,6 +214,7 @@ export class WebRoomChat {
     clearTimeout(this.syncTimer);
     clearTimeout(this.sendTimer);
     this.state = 'reconnecting';
+    this.photos.enable(this.supportsImages, false);
     if (this.pending?.sending) {
       this.pending.sending = false;
       this.pending.error = 'CHAT_TEMPORARY';
@@ -183,6 +223,9 @@ export class WebRoomChat {
   }
 
   reset() {
+    this.photos.reset();
+    this.incomingSequences.clear();
+    this.supportsImages = false;
     this.resetTyping();
     this.state = 'offline';
     this.memberId = undefined;
@@ -220,6 +263,7 @@ export class WebRoomChat {
           this.activityApplied = Math.max(this.activityApplied, event.activityHighWater ?? 0);
           this.expiredGap = event.expiredGap;
           this.state = 'ready';
+          this.photos.enable(this.supportsImages, true);
         }
         break;
       case 'chat_message':
@@ -282,6 +326,7 @@ export class WebRoomChat {
     clearTimeout(this.syncTimer);
     this.lastError = code;
     this.state = 'unavailable';
+    this.photos.enable(this.supportsImages, false);
     this.render();
   }
 
@@ -379,10 +424,22 @@ export class WebRoomChat {
     this.activityApplied = activity.sequence;
   }
 
+  private messageAvatar(message: ChatMessage) {
+    const member = this.members.find(({ memberId }) => memberId === message.senderId);
+    if (member) return this.avatar(member);
+    const fallback = document.createElement('span');
+    fallback.className = 'member-avatar';
+    fallback.textContent = [...message.senderName][0]?.toUpperCase() ?? '?';
+    return fallback;
+  }
+
   private add(message: ChatMessage): boolean {
     const own = this.memberId === message.senderId;
     if (own && this.pending?.clientId === message.clientId) this.clearPending();
+    this.photos.receive(message);
     if (message.sequence <= (this.applied ?? 0)) return false;
+    this.applied = message.sequence;
+    if (message.media && message.media.expiresAt <= this.now()) return false;
     const row = document.createElement('div');
     row.className = 'chat-message' + (own ? ' own' : '');
     const showTime = !this.lastMessage || message.acceptedAt - this.lastMessage.acceptedAt >= 5 * 60_000;
@@ -396,9 +453,13 @@ export class WebRoomChat {
     const bubble = document.createElement('div');
     bubble.className = 'chat-bubble';
     if (message.quote) bubble.append(quotePreview(message.quote));
-    const text = document.createElement('div');
-    text.textContent = message.body;
-    bubble.append(text);
+    const expiration = message.kind === 'image' ? this.photos.add(message, row, bubble) : undefined;
+    if (message.body) {
+      const text = document.createElement('div');
+      text.textContent = message.body;
+      bubble.append(text);
+    }
+    if (expiration) bubble.append(expiration);
     const entry = document.createElement('div');
     entry.className = 'chat-entry';
     const reply = document.createElement('button');
@@ -411,17 +472,25 @@ export class WebRoomChat {
       if (!this.canQuote) return;
       const follow = this.nearBottom;
       const { sequence, senderName, body } = message;
-      this.setQuote({ sequence, senderName, body });
+      this.setQuote(message.media ? { sequence, senderName, body: 'Photo', photoExpiresAt: message.media.expiresAt } : { sequence, senderName, body });
       this.draft.focus({ preventScroll: true });
       if (follow) this.jump();
     };
     reply.onclick = selectQuote;
+    if (message.media && !own) {
+      const avatar = document.createElement('span');
+      avatar.className = 'chat-photo-avatar';
+      if (showTime || this.lastMessage?.senderId !== message.senderId) avatar.append(this.messageAvatar(message));
+      entry.append(avatar);
+    }
     entry.append(bubble, reply);
     row.append(entry);
     this.bindQuoteSwipe(row, selectQuote);
     this.messages.append(row);
-    this.applied = message.sequence;
-    if (!own) this.incoming = message.sequence;
+    if (!own) {
+      this.incoming = message.sequence;
+      if (message.sequence > this.read) this.incomingSequences.add(message.sequence);
+    }
     this.lastMessage = message;
     return true;
   }
@@ -488,7 +557,7 @@ export class WebRoomChat {
   }
 
   private setOpen(open: boolean, restoreFocus = true) {
-    if (!open) this.stopTyping();
+    if (!open) { this.stopTyping(); this.photos.closeMenu(); }
     this.panel.hidden = !open;
     this.toggle.setAttribute('aria-expanded', String(open));
     if (open) {
@@ -509,6 +578,7 @@ export class WebRoomChat {
   private updateRead() {
     if (this.state === 'ready' && !this.panel.hidden && !document.hidden && this.nearBottom) {
       this.read = this.applied ?? this.read;
+      this.incomingSequences.clear();
     }
     this.render();
   }

@@ -139,3 +139,8 @@ MusiiAudioHandler.playMediaItem(mediaItem)
         ├─► Record playback history in RecentlyPlayedRepository
         └─► Increment play count and update LastPlayed timestamp in Drift
 ```
+
+
+## Temporary Jam media
+
+Jam’s SQLite Durable Object owns room membership, photo reservations, quotas, and the shared chat sequence. A chat image adds bounded metadata to the existing message model. The room schedules expiry and R2 cleanup alongside playback and sleep timers. Image uploads and downloads use authenticated HTTP. Validation, transfer, and R2 operations run outside the serialized playback path. Finalization appends the message after the object exists. [Jam protocol and storage](../services/jam/README.md#protocol-and-storage)

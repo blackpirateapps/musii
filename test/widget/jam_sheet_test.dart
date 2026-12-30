@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' show Tristate;
 
 import 'package:drift/native.dart';
@@ -12,6 +13,8 @@ import 'package:musii/app/bootstrap/providers.dart';
 import 'package:musii/core/database/app_database.dart';
 import 'package:musii/features/jam/data/jam_chat.dart';
 import 'package:musii/features/jam/data/jam_controller.dart';
+import 'package:musii/features/jam/data/jam_media.dart';
+import 'package:musii/features/jam/data/jam_transport.dart';
 import 'package:musii/features/jam/data/jam_reactions.dart';
 import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/jam/presentation/jam_providers.dart';
@@ -35,16 +38,73 @@ class _NoInlineLyrics extends InlineLyricsNotifier {
 
 const _names = ['Sudip', 'Riya', 'Arjun', 'Mira', 'Kabir'];
 
+final _smallPhoto = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR42mPcX+DIwMDAwMDAxAADABqaAXSKNUQhAAAAAElFTkSuQmCC',
+);
+
+class _PhotoTransport extends JamTransport {
+  _PhotoTransport() : super(Uri.parse('https://jam.example'));
+  final stages = <String>[];
+  final id = jamId();
+  final reservations = <JamJson>[];
+  JamJson? caption;
+  Completer<void>? upload;
+  bool failDownload = false;
+
+  @override
+  Future<({Uint8List bytes, String? mime})> media(
+    String method,
+    String path,
+    JamMembership member,
+    String instance, {
+    JamJson? data,
+    Uint8List? photo,
+    String? mime,
+    int? length,
+    JamMediaRequest? control,
+    void Function(double)? onProgress,
+  }) async {
+    stages.add('$method $path');
+    expect(instance, 'clock');
+    if (method == 'GET') {
+      if (failDownload) throw const JamApiError('MEDIA_BUSY');
+      return (bytes: _smallPhoto, mime: 'image/png');
+    }
+    if (method == 'PUT') {
+      onProgress?.call(.5);
+      await upload?.future;
+    }
+    var response = <String, Object?>{};
+    if (method == 'POST' && path.isEmpty) {
+      reservations.add(data!);
+      response = {'id': id, 'state': 'reserved'};
+    } else if (method == 'POST') {
+      caption = data;
+      response = {'sequence': 2};
+    }
+    return (
+      bytes: Uint8List.fromList(utf8.encode(jsonEncode(response))),
+      mime: 'application/json',
+    );
+  }
+}
+
 class _Room {
-  _Room({bool chatReplies = false, bool chatTyping = false}) {
+  _Room({
+    bool chatReplies = false,
+    bool chatTyping = false,
+    bool chatImages = false,
+  }) {
     chat.start('member-0');
     chat.connect(
       supported: true,
       supportsReplies: chatReplies,
       supportsTyping: chatTyping,
+      supportsImages: chatImages,
     );
     chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
     when(() => jam.chat).thenReturn(chat);
+    when(() => jam.photos).thenReturn(photos);
     when(() => jam.reactions).thenReturn(reactions);
     when(() => jam.profiles).thenReturn(ValueNotifier(const {}));
     when(() => jam.addListener(any())).thenAnswer(
@@ -138,6 +198,23 @@ class _Room {
   }
 
   final jam = _Jam();
+  int now = DateTime.now().millisecondsSinceEpoch;
+  final photoTransport = _PhotoTransport();
+  late JamMediaAccess? photoAccess = (
+    member: JamMembership.fromJson({
+      'roomId': jamId(),
+      'memberId': jamId(),
+      'credential': 'A' * 43,
+    }),
+    instance: 'clock',
+  );
+  late final photos = JamMedia(
+    transport: photoTransport,
+    access: () => photoAccess,
+    serverTime: () => now,
+    recover: () {},
+    revoked: () {},
+  );
   final chatFrames = <JamJson>[];
   final reactionFrames = <JamJson>[];
   late final reactions = JamReactions(
@@ -147,6 +224,8 @@ class _Room {
     },
   );
   late final chat = JamChat(
+    media: photos,
+    serverTime: () => now,
     send: (frame) {
       chatFrames.add(frame);
       return true;
@@ -182,6 +261,34 @@ class _Room {
         'clientId': sent?['clientId'] ?? 'message-$sequence',
         'acceptedAt': DateTime.now().millisecondsSinceEpoch,
         'quote': ?quote,
+      },
+    });
+  }
+
+  void receivePhoto(
+    int sequence, {
+    String? clientId,
+    String caption = '',
+    int? expiresAt,
+  }) {
+    chat.receive({
+      'type': 'chat_message',
+      'message': {
+        'sequence': sequence,
+        'senderId': clientId == null ? 'member-1' : 'member-0',
+        'senderName': clientId == null ? 'Riya' : 'Sudip',
+        'body': caption,
+        'kind': 'image',
+        'clientId': clientId ?? 'picture-$sequence',
+        'acceptedAt': now,
+        'media': {
+          'id': jamId(),
+          'mime': 'image/png',
+          'width': 3,
+          'height': 2,
+          'size': _smallPhoto.length,
+          'expiresAt': expiresAt ?? now + 15 * 60000,
+        },
       },
     });
   }
@@ -242,6 +349,7 @@ Future<void> _openJam(
   AppDatabase? database,
   bool openSheet = true,
   bool disableAnimations = false,
+  Brightness brightness = Brightness.dark,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -249,6 +357,8 @@ Future<void> _openJam(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(room._updates.dispose);
   addTearDown(room.chat.dispose);
+  addTearDown(room.photos.dispose);
+  addTearDown(room.photoTransport.dispose);
   addTearDown(room.reactions.dispose);
   await tester.pumpWidget(
     ProviderScope(
@@ -276,6 +386,7 @@ Future<void> _openJam(
         ),
       ],
       child: CupertinoApp(
+        theme: CupertinoThemeData(brightness: brightness),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             padding: const EdgeInsets.only(top: 40, bottom: 20),
@@ -296,6 +407,238 @@ Future<void> _openJam(
 }
 
 void main() {
+  testWidgets('temporary photo controls are hidden without Worker support', (
+    tester,
+  ) async {
+    final room = _Room();
+    await _openJam(tester, room);
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Attach photo'), findsNothing);
+    expect(find.byType(CupertinoTextField), findsOneWidget);
+  });
+
+  testWidgets(
+    'temporary photo picker dismisses, handles native errors and preserves the draft',
+    (tester) async {
+      final room = _Room(chatImages: true);
+      const picker = MethodChannel('musii/jam_photos');
+      final picks = <bool>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(picker, (call) async {
+        if (call.method == 'cameraAvailable') return true;
+        final camera = call.arguments['camera'] as bool;
+        picks.add(camera);
+        if (camera) {
+          throw PlatformException(
+            code: 'PHOTO_ACCESS',
+            message: 'Camera access was denied.',
+          );
+        }
+        if (picks.length == 3) {
+          throw PlatformException(
+            code: 'PHOTO_INVALID',
+            message: 'Could not prepare this photo.',
+          );
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+      await _openJam(
+        tester,
+        room,
+        size: const Size(320, 590),
+        textScale: 1.55,
+        brightness: Brightness.light,
+      );
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      final draft = find.byWidgetPredicate(
+        (w) => w is CupertinoTextField && w.placeholder == 'Message the room…',
+      );
+      await tester.enterText(draft, 'Keep my draft');
+      await tester.tap(find.bySemanticsLabel('Attach photo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Photo Library'), findsOneWidget);
+      expect(find.text('Camera'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Photo Library'), findsNothing);
+      expect(
+        tester.widget<CupertinoTextField>(draft).controller!.text,
+        'Keep my draft',
+      );
+      for (final action in ['Photo Library', 'Camera', 'Photo Library']) {
+        await tester.tap(find.bySemanticsLabel('Attach photo'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+      }
+      expect(picks, [false, true, false]);
+      expect(find.text('Could not prepare this photo.'), findsOneWidget);
+      expect(room.photoTransport.stages, isEmpty);
+      expect(
+        tester.widget<CupertinoTextField>(draft).controller!.text,
+        'Keep my draft',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'temporary photo preview preserves a quote and supports progress, retry, confirmation and cancel',
+    (tester) async {
+      final room = _Room(chatImages: true, chatReplies: true);
+      const picker = MethodChannel('musii/jam_photos');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(picker, (call) async {
+        if (call.method == 'cameraAvailable') return false;
+        return {
+          'bytes': _smallPhoto,
+          'mime': 'image/png',
+          'width': 3,
+          'height': 2,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+      await _openJam(tester, room);
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      room.receiveChat(1, 'Reply to this');
+      await tester.pumpAndSettle();
+      await tester.longPress(_chatMessage('Reply to this'));
+      await tester.pumpAndSettle();
+      expect(room.chat.quote?.sequence, 1);
+      final draft = find.byWidgetPredicate(
+        (w) => w is CupertinoTextField && w.placeholder == 'Message the room…',
+      );
+      final caption = find.byWidgetPredicate(
+        (w) => w is CupertinoTextField && w.placeholder == 'Add a caption…',
+      );
+      await tester.enterText(draft, 'Text draft');
+      Future<void> preview() async {
+        await tester.tap(find.bySemanticsLabel('Attach photo'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Photo Library'));
+        await tester.pumpAndSettle();
+        expect(find.text('Disappears after 15 minutes'), findsOneWidget);
+      }
+
+      await preview();
+      await tester.tap(find.bySemanticsLabel('Close preview'));
+      await tester.pumpAndSettle();
+      expect(room.photoTransport.stages, isEmpty);
+      expect(room.chat.quote?.sequence, 1);
+
+      await preview();
+      await tester.enterText(caption, '  Found one  ');
+      room.photoTransport.upload = Completer<void>();
+      await tester.tap(find.bySemanticsLabel('Send photo').hitTestable().last);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(room.photos.pending?.progress, .5);
+      expect(room.photos.pending?.replyTo, 1);
+      expect(room.chat.draft, 'Text draft');
+      room.photoTransport.upload!.completeError(
+        const JamApiError('MEDIA_BUSY'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Retry upload').hitTestable(), findsOneWidget);
+      room.photoTransport.upload = Completer<void>();
+      await tester.tap(find.text('Retry upload'));
+      await tester.pump();
+      expect(
+        room.photoTransport.reservations
+            .map((request) => request['clientId'])
+            .toSet(),
+        hasLength(1),
+      );
+      final pending = room.photos.pending!;
+      room.photoTransport.upload!.complete();
+      await tester.pump();
+      expect(room.photoTransport.caption, {
+        'caption': 'Found one',
+        'replyTo': 1,
+      });
+      room.receivePhoto(2, clientId: pending.clientId, caption: 'Found one');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Found one'), findsOneWidget);
+      expect(room.photos.pending, isNull);
+
+      await preview();
+      room.photoTransport.upload = Completer<void>();
+      await tester.tap(find.bySemanticsLabel('Send photo').hitTestable().last);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(room.photos.pending?.caption, '');
+      await tester.tap(find.text('Cancel upload'));
+      await tester.pump();
+      room.photoTransport.upload!.complete();
+      await tester.pump();
+      expect(room.photos.pending, isNull);
+      expect(
+        room.photoTransport.stages,
+        contains('DELETE /${room.photoTransport.id}'),
+      );
+      expect(
+        tester.widget<CupertinoTextField>(draft).controller!.text,
+        'Text draft',
+      );
+      room.chat.reset();
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'temporary photo replies are lightweight and the viewer closes on expiry or lost membership',
+    (tester) async {
+      final room = _Room(chatReplies: true, chatImages: true);
+      await _openJam(tester, room);
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      final end = room.now + 5000;
+      room.photoTransport.failDownload = true;
+      room.receivePhoto(1, caption: 'A photo', expiresAt: end);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Retry photo'), findsOneWidget);
+      room.photoTransport.failDownload = false;
+      await tester.tap(find.text('Retry photo'));
+      await tester.pump();
+      await tester.longPress(_chatMessage('A photo'));
+      await tester.pump();
+      expect(room.chat.quote?.body, 'Photo');
+      expect(room.chat.quote?.photoExpiresAt, end);
+      await tester.tap(find.bySemanticsLabel('Open photo'));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Close photo'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Room chat'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Open photo'));
+      await tester.pumpAndSettle();
+      room.now = end;
+      room.chat.refreshExpiry();
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Close photo'), findsNothing);
+      expect(find.text('A photo'), findsNothing);
+      expect(find.text('Photo expired'), findsOneWidget);
+      expect(room.chat.latestMessage, isNull);
+
+      room.receivePhoto(2);
+      await tester.pump();
+      await tester.pump();
+      expect(room.chat.latestMessage?.previewBody, '📷 Photo');
+      await tester.tap(find.bySemanticsLabel('Open photo'));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Close photo'), findsOneWidget);
+      room.photoAccess = null;
+      room.chat.reset();
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Close photo'), findsNothing);
+    },
+  );
+
   testWidgets(
     'Now Playing previews only the newest message from someone else',
     (tester) async {

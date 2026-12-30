@@ -15,6 +15,7 @@ import '../../youtube_music/data/youtube_music_client.dart';
 import '../../youtube_music/data/youtube_music_repository.dart';
 import '../domain/jam_protocol.dart';
 import 'jam_chat.dart';
+import 'jam_media.dart';
 import 'jam_reactions.dart';
 import 'jam_transport.dart';
 
@@ -86,10 +87,30 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
   }
 
+  JamMediaAccess? get _photoAccess {
+    final member = _membership;
+    final room = _snapshot;
+    if (_finishing || _leaving || member == null || room == null) return null;
+    return (member: member, instance: room.clockEpoch);
+  }
+
+  late final photos = JamMedia(
+    transport: transport,
+    access: () => _photoAccess,
+    serverTime: () => _chatServerNow,
+    recover: () => _disconnected(_attempt),
+    revoked: () => unawaited(_finish('Your Jam membership is unavailable.')),
+  )..revokedPhoto.addListener(_deleteExpiredPhoto);
+
+  void _deleteExpiredPhoto() {
+    if (photos.revokedPhoto.value case final id?) chat.revokePhoto(id);
+  }
+
   late final chat = JamChat(
     send: _sendRoomMessage,
+    media: photos,
     recover: () => _disconnected(_attempt),
-    serverTime: () => _serverNow ?? DateTime.now().millisecondsSinceEpoch,
+    serverTime: () => _chatServerNow,
   );
   late final reactions = JamReactions(send: _sendRoomMessage);
   final SecureCredentialStore _storage;
@@ -97,6 +118,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   final YouTubeMusicRepository _catalog;
   final _elapsed = Stopwatch()..start();
   final _clock = JamClock();
+  ({int server, int wall})? _chatClockSample;
   final _commands = <String, ({JamJson payload, int time, int lastAttempt})>{};
   final _sheetCommands = <String, Completer<String?>>{};
   final _turnCommands = <String, Completer<String?>>{};
@@ -256,6 +278,17 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   String? get roomId => _membership?.roomId;
   int get _now => _elapsed.elapsedMilliseconds;
   int? get _serverNow => _clock.serverNow(_now);
+  int get _chatServerNow {
+    final wall = DateTime.now().millisecondsSinceEpoch;
+    final sample = _chatClockSample;
+    final synchronized = _serverNow;
+    if (sample == null) return synchronized ?? wall;
+    // The wall-clock delta also advances while a device clock used for
+    // playback probes is suspended. Refresh the anchor on the next pong.
+    final elapsed = sample.server + max<int>(0, wall - sample.wall);
+    return max(synchronized ?? elapsed, elapsed);
+  }
+
   int get sleepTimerNow => _serverNow ?? DateTime.now().millisecondsSinceEpoch;
   JamSleepTimer? get mySleepTimer => _snapshot?.sleepTimers
       .where((timer) => timer.memberId == memberId)
@@ -457,6 +490,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     profiles.value = const {};
     _snapshot = room;
     _clock.reset(room?.clockEpoch);
+    _chatClockSample = null;
     _connection = JamConnection.connecting;
     chat.start(membership.memberId);
     _changed();
@@ -615,6 +649,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           }
           if (_clock.epoch != room.clockEpoch) {
             _clock.reset(room.clockEpoch);
+            if (_snapshot?.clockEpoch != room.clockEpoch) {
+              _chatClockSample = null;
+            }
             _resync = true;
             _probe();
           }
@@ -638,9 +675,12 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               supportsReplies: room.supportsChatReplies,
               supportsActivity: room.supportsChatActivity,
               supportsTyping: room.supportsChatTyping,
+              supportsImages: room.supportsChatImages,
             );
             _resync = true;
             _retryCommands();
+          } else {
+            chat.updateImageCapability(room.supportsChatImages);
           }
           _applyTimeline();
           _settlePlaybackRequests();
@@ -648,6 +688,16 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         case 'clock_pong':
           final oldOffset = _clock.offset;
           _clock.accept(json, _now);
+          if (photos.supported) {
+            if (json['serverSentAtMs'] case final num sent
+                when json['clockEpoch'] == _snapshot?.clockEpoch) {
+              _chatClockSample = (
+                server: max(_serverNow ?? sent.round(), sent.round()),
+                wall: DateTime.now().millisecondsSinceEpoch,
+              );
+            }
+            chat.refreshExpiry();
+          }
           _lastPong = _now;
           if (_clock.offset != oldOffset && oldOffset == null) _resync = true;
           _applyTimeline();
@@ -1553,6 +1603,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     if (_leaving) return false;
     _leaving = true;
     reactions.disconnect();
+    photos.disconnect();
     _changed();
     try {
       await transport.post('/${member.roomId}/leave', credential: member);
@@ -1571,6 +1622,12 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       if (_snapshot case final room?
           when _socket?.readyState == WebSocket.open) {
         reactions.sync(room, connected: true, authoritative: false);
+        if (photos.supported) {
+          photos.connect(
+            supported: true,
+            ready: chat.state == JamChatState.ready,
+          );
+        }
       }
       _changed();
       if (joined && _socket?.readyState != WebSocket.open) {
@@ -1595,6 +1652,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     account?.detachRoom();
     profiles.value = const {};
     _snapshot = null;
+    _chatClockSample = null;
     _commands.clear();
     _failPlaybackRequests(message);
     _completeSheetCommands('ROOM_ENDED');
@@ -1943,6 +2001,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _completeSheetCommands('ROOM_ENDED');
     _completeTurnCommands();
     chat.dispose();
+    photos.dispose();
     reactions.dispose();
     transport.dispose();
     profiles.dispose();

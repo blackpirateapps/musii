@@ -116,7 +116,7 @@ class _ChatPreviewPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final body = message.body.replaceAll('\n', ' ');
+    final body = message.previewBody.replaceAll('\n', ' ');
     final textStyle = _bodyStyle.copyWith(fontSize: 13);
     return DecoratedBox(
       decoration: BoxDecoration(

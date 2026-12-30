@@ -16,26 +16,27 @@ import { fixtures } from '../web/fixtures';
 
 const bundles = await Promise.all(['src/worker.ts', 'test/clock-worker.ts'].map(async (entry) =>
   (await build({
-    entryPoints: [entry], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'],
+    entryPoints: [entry], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers', '*.wasm'],
   })).outputFiles[0].text,
 ));
+const photon = await readFile(new URL(import.meta.resolve('@cf-wasm/photon/photon.wasm')));
 const testOrigin = 'http://musii.test';
 
-function worker(persist?: string, clocked = false, profiles = false) {
+function worker(persist?: string, clocked = false, profiles = false, media?: Record<string, string>) {
   return new Miniflare(convertV4MiniflareOptions({
     name: 'musii-test', compatibilityDate: '2026-06-30',
-    modules: [{ type: 'ESModule', path: 'worker.mjs', contents: bundles[clocked ? 1 : 0] }],
+    modules: [
+      { type: 'ESModule', path: 'worker.mjs', contents: bundles[clocked ? 1 : 0] },
+      { type: 'CompiledWasm', path: 'lib/photon_rs_bg.wasm', contents: photon },
+    ],
     durableObjects: {
       ROOMS: { className: 'JamRoom', useSQLite: true },
       ...(profiles ? { PROFILE_COMPUTE: { className: 'ProfileCompute', useSQLite: true } } : {}),
     },
     resourcePersistencePath: persist,
-    ...(profiles ? {
-      bindings: { MUSII_PROFILES: 'enabled' },
-      unsafeTriggerHandlers: true,
-      d1Databases: ['ACCOUNT_DB'],
-      r2Buckets: ['PROFILE_AVATARS'],
-    } : {}),
+    bindings: { ...(profiles && { MUSII_PROFILES: 'enabled' }), ...(media && { JAM_CHAT_IMAGES: 'enabled', ...media }) },
+    r2Buckets: [...(profiles ? ['PROFILE_AVATARS'] : []), ...(media ? ['JAM_MEDIA_BUCKET'] : [])],
+    ...(profiles ? { unsafeTriggerHandlers: true, d1Databases: ['ACCOUNT_DB'] } : {}),
     ratelimits: {
       CREATE_LIMIT: { namespace_id: '1', simple: { limit: 5, period: 60 } },
       JOIN_LIMIT: { namespace_id: '2', simple: { limit: 15, period: 60 } },
@@ -635,10 +636,10 @@ function chatError(peer: Peer, clientId: string | undefined, code: ChatError['co
   return peer.until((event): event is ChatError => event.type === 'chat_error' && event.clientId === clientId && event.code === code);
 }
 
-async function setClock(mf: Miniflare, session: Session, now: number, alarm = false) {
+async function setClock(mf: Miniflare, session: Session, now: number, alarm = false, failDelete = false) {
   const ns = await mf.getDurableObjectNamespace('ROOMS');
   const stub = ns.get(ns.idFromName(session.roomId));
-  const response = await stub.fetch('http://internal/test-clock?now=' + now + (alarm ? '&alarm=1' : ''));
+  const response = await stub.fetch('http://internal/test-clock?now=' + now + (alarm ? '&alarm=1' : '') + (failDelete ? '&failDelete=1' : ''));
   assert.equal(response.status, 200);
   return await response.json() as {
     alarm: number | null; metadata?: { sequence: number; cleanupAt: number | null }; rows: number | null;
@@ -1699,4 +1700,289 @@ test('provisioning and password entry have separate IP rate buckets', async (t) 
   }
   assert.equal((await account(mf, 'provision', {}, undefined, headers)).status, 429);
   assert.equal((await account(mf, 'sign-in', {}, undefined, headers)).status, 401);
+});
+
+async function photoSocket(mf: Miniflare, session: Session) {
+  const response = await post(mf, '/' + session.roomId + '/socket-ticket', { chatImages: true, sleepTimer: true }, session);
+  assert.equal(response.status, 200);
+  return attach(mf, session, (await response.json() as { ticket: string }).ticket);
+}
+
+function mediaRequest(mf: Miniflare, room: Session, method: string, path = '', data?: Buffer | object,
+                      sender: Session | null = room, mime = 'image/png', epoch = room.snapshot.clockEpoch) {
+  return mf.dispatchFetch(`${testOrigin}/api/v1/rooms/${room.roomId}/media${path}`, {
+    method,
+    headers: {
+      ...(sender && { Authorization: 'Bearer ' + sender.credential }),
+      'X-Jam-Instance': epoch,
+      ...(data && { 'Content-Type': Buffer.isBuffer(data) ? mime : 'application/json' }),
+    },
+    body: Buffer.isBuffer(data) ? new Uint8Array(data) : data && JSON.stringify(data),
+  });
+}
+
+async function reservePhoto(mf: Miniflare, session: Session, clientId: string, size: number) {
+  const response = await mediaRequest(mf, session, 'POST', '', { clientId, bytes: size });
+  assert.equal(response.status, 200, await response.clone().text());
+  return await response.json() as { id: string; state: string; sequence?: number };
+}
+
+async function joinMediaRoom(mf: Miniflare, host: Session) {
+  const invite = new URLSearchParams(new URL(host.inviteUrl!).hash.slice(1)).get('invite');
+  const response = await post(mf, '/' + host.roomId + '/join', { displayName: 'Guest', invite });
+  assert.equal(response.status, 200);
+  return await response.json() as Session;
+}
+
+test('temporary photos negotiate legacy projection, preserve chat order and expire exactly with R2 retry', async (t) => {
+  const mf = worker(undefined, true, false, {});
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0] })).json() as Session;
+  const guest = await joinMediaRoom(mf, host);
+  const base = Date.now() + 2000;
+  await setClock(mf, host, base);
+  const author = await photoSocket(mf, guest);
+  const legacy = await attach(mf, host);
+  assert.equal((await author.until(snapshot)).chatImages, true);
+  assert.equal((await legacy.until(snapshot)).chatImages, undefined);
+  await Promise.all([syncChat(author), syncChat(legacy)]);
+  say(legacy, 'before-photo', 'Before');
+  await chatAck(legacy, 'before-photo', 1);
+
+  const image = avatarPng();
+  const reserved = await reservePhoto(mf, guest, 'guest-photo', image.length);
+  assert.deepEqual(await reservePhoto(mf, guest, 'guest-photo', image.length), reserved);
+  const path = '/' + reserved.id;
+  const key = `jam-media/${host.snapshot.clockEpoch}/${reserved.id}`;
+  const bucket = await mf.getR2Bucket('JAM_MEDIA_BUCKET');
+  assert.equal((await mediaRequest(mf, guest, 'GET', path)).status, 404);
+  assert.equal((await mediaRequest(mf, guest, 'POST', path + '/finalize', { caption: '' })).status, 409);
+  assert.equal((await mediaRequest(mf, host, 'PUT', path, image)).status, 404);
+
+  const upload = await mediaRequest(mf, guest, 'PUT', path, image);
+  assert.equal(upload.status, 200, await upload.clone().text());
+  assert.equal((await mediaRequest(mf, guest, 'PUT', path, image)).status, 200);
+  assert.equal((await bucket.list()).objects.length, 1);
+  assert.equal((await mediaRequest(mf, guest, 'GET', path)).status, 404);
+  assert.equal((await mediaRequest(mf, host, 'POST', path + '/finalize', {})).status, 404);
+
+  await setClock(mf, host, base + 1000);
+  const finish = () => mediaRequest(mf, guest, 'POST', path + '/finalize', { caption: '  Found it  ', replyTo: 1 });
+  for (const result of await Promise.all([finish(), finish()])) {
+    assert.equal(result.status, 200, await result.clone().text());
+    assert.deepEqual(await result.json(), { sequence: 2 });
+  }
+  const photoEvent = (event: ServerMessage): event is Extract<ChatEvent, { type: 'chat_message' }> =>
+    event.type === 'chat_message' && event.message.sequence === 2;
+  const received = (await author.until(photoEvent)).message;
+  const projected = (await legacy.until(photoEvent)).message;
+  const expiry = base + 1000 + chatRetentionMs;
+  assert.equal(received.kind, 'image');
+  assert.equal(received.body, 'Found it');
+  assert.deepEqual(received.quote, { sequence: 1, senderName: 'Host', body: 'Before' });
+  assert.deepEqual(received.media && [received.media.id, received.media.width, received.media.height, received.media.expiresAt],
+    [reserved.id, 256, 256, expiry]);
+  assert.equal(projected.body, '📷 Photo — update Musii to view');
+  assert.equal(projected.media, undefined);
+  assert.equal(projected.clientId, received.clientId);
+  assert.equal(author.messages.filter(photoEvent).length, 1);
+
+  const result = await mediaRequest(mf, host, 'GET', path);
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get('cache-control'), 'private, no-store');
+  assert.equal(result.headers.get('x-content-type-options'), 'nosniff');
+  const stored = Buffer.from(await result.arrayBuffer());
+  assert.ok(!stored.includes('Sensitive metadata'));
+  assert.equal(stored.length, received.media?.size);
+  assert.equal((await mediaRequest(mf, host, 'GET', path, undefined, null)).status, 401);
+  assert.equal((await mediaRequest(mf, host, 'GET', path, undefined, host, 'image/png', 'different-instance')).status, 404);
+  const secondRoom = await (await post(mf, '', { displayName: 'Other room' })).json() as Session;
+  assert.equal((await mediaRequest(mf, secondRoom, 'GET', path)).status, 404);
+  assert.equal((await mediaRequest(mf, host, 'GET', path, undefined, secondRoom)).status, 401);
+
+  await setClock(mf, host, base + 5000);
+  legacy.send({ type: 'chat_send', clientId: 'reply-photo', body: 'Nice photo', replyTo: 2 });
+  await chatAck(legacy, 'reply-photo', 3);
+  const reply = await author.until((event): event is Extract<ChatEvent, { type: 'chat_message' }> =>
+    event.type === 'chat_message' && event.message.sequence === 3);
+  assert.deepEqual(reply.message.quote,
+    { sequence: 2, senderName: 'Guest', body: 'Photo', photoExpiresAt: expiry });
+  for (let now = base + 30_000; now < expiry; now += 30_000) {
+    await setClock(mf, host, now);
+    await Promise.all([heartbeat(legacy, now), heartbeat(author, now)]);
+  }
+  await setClock(mf, host, expiry - 1);
+  assert.equal((await mediaRequest(mf, host, 'GET', path)).status, 200);
+  await setClock(mf, host, expiry);
+  assert.equal((await mediaRequest(mf, host, 'GET', path)).status, 410);
+  const replay = await photoSocket(mf, host);
+  const replayResult = await syncChat(replay, 0);
+  assert.equal(replayResult.highWater, 3);
+  assert.equal(replayResult.expiredGap, true);
+  assert.deepEqual(replayed(replay).map(({ sequence }) => sequence), [3]);
+  const failed = await setClock(mf, host, expiry, true, true);
+  assert.equal(failed.rows, 1);
+  assert.ok(await bucket.head(key));
+  await setClock(mf, host, expiry + 5000, true);
+  assert.equal(await bucket.head(key), null);
+  const oldId = await mediaRequest(mf, guest, 'POST', '', { clientId: 'guest-photo', bytes: image.length });
+  assert.equal(oldId.status, 410);
+});
+
+test('temporary photos enforce real image formats, reservation size, concurrent limits and abandonment', async (t) => {
+  const mf = worker(undefined, true, false, { JAM_MEDIA_ROOM_LIMIT: '2', JAM_MEDIA_ROOM_BYTES: '4500000' });
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const guest = await joinMediaRoom(mf, host);
+  const base = Date.now() + 2000;
+  await setClock(mf, host, base);
+  const leader = await photoSocket(mf, host);
+  const listener = await photoSocket(mf, guest);
+  const checkReserve = (name: string, bytes: number, sender: Session | null = host) =>
+    mediaRequest(mf, host, 'POST', '', { clientId: name, bytes }, sender);
+  assert.equal((await checkReserve('unauthorized', 100, null)).status, 401);
+  assert.equal((await checkReserve('large', 2_000_001)).status, 413);
+  const simultaneous = await Promise.all(['one', 'two', 'three'].map((id) => checkReserve(id, 2_000_000)));
+  assert.deepEqual(simultaneous.map((response) => response.status).sort(), [200, 200, 429]);
+  const limit = simultaneous.find((response) => response.status === 429)!;
+  assert.equal((await limit.json() as { code: string }).code, 'MEDIA_CONCURRENT_LIMIT');
+  const excess = await mediaRequest(mf, guest, 'POST', '', { clientId: 'extra', bytes: 100 });
+  assert.equal((await excess.json() as { code: string }).code, 'MEDIA_ROOM_LIMIT');
+  for (const response of simultaneous.filter((item) => item.ok)) {
+    const { id } = await response.json() as { id: string };
+    assert.equal((await mediaRequest(mf, host, 'DELETE', '/' + id)).status, 200);
+  }
+
+  const png = avatarPng();
+  const chunks = Buffer.concat([png.subarray(0, 33), pngChunk('acTL', Buffer.alloc(8)), png.subarray(33)]);
+  for (const [index, [source, mime, label]] of ([
+    [avatarPng(1601), 'image/png', 'MEDIA_DIMENSIONS'],
+    [png, 'image/jpeg', 'MEDIA_INVALID_IMAGE'],
+    [chunks, 'image/png', 'MEDIA_INVALID_IMAGE'],
+  ] as const).entries()) {
+    const { id } = await reservePhoto(mf, host, 'bad-' + index, source.length);
+    const upload = await mediaRequest(mf, host, 'PUT', '/' + id, source, host, mime);
+    assert.equal(upload.status, 422);
+    assert.equal((await upload.json() as { code: string }).code, label);
+  }
+  const limited = await checkReserve('rate', 100);
+  assert.equal((await limited.json() as { code: string }).code, 'MEDIA_RATE_LIMIT');
+  const invalid = await mediaRequest(mf, guest, 'PUT', '/aaaaaaaaaaaaaaaaaaaaaa', png);
+  assert.equal(invalid.status, 404);
+
+  const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKAHiZ//2Q==', 'base64');
+  const webp = Buffer.from('UklGRjYAAABXRUJQVlA4ICoAAADQAQCdASoDAAIAAUAmJaACdLoB+AADsACb/8gvVvm27f/M0THMfr0AAAA=', 'base64');
+  const paths: string[] = [];
+  for (const [index, [source, mime]] of ([[jpeg, 'image/jpeg'], [webp, 'image/webp']] as const).entries()) {
+    const { id } = await reservePhoto(mf, guest, 'valid-' + index, source.length);
+    const response = await mediaRequest(mf, guest, 'PUT', '/' + id, source, guest, mime);
+    assert.equal(response.status, 200, await response.clone().text());
+    paths.push(`jam-media/${guest.snapshot.clockEpoch}/${id}`);
+  }
+  const bucket = await mf.getR2Bucket('JAM_MEDIA_BUCKET');
+  for (const path of paths) assert.ok(await bucket.head(path));
+  for (let elapsed = 30_000; elapsed < 300_000; elapsed += 30_000) {
+    await setClock(mf, host, base + elapsed);
+    await Promise.all([heartbeat(leader, elapsed), heartbeat(listener, elapsed)]);
+  }
+  await setClock(mf, host, base + 300_000, true);
+  for (const path of paths) assert.equal(await bucket.head(path), null);
+  assert.equal((await mediaRequest(mf, guest, 'POST', paths[0].slice(paths[0].lastIndexOf('/')) + '/finalize', {})).status, 404);
+});
+
+test('temporary photos survive host handoff, revoke departed memberships and retry room teardown cleanup', async (t) => {
+  const mf = worker(undefined, true, false, {});
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0], initialPlaying: true })).json() as Session;
+  const guest = await joinMediaRoom(mf, host);
+  const base = Date.now() + 3000;
+  await setClock(mf, host, base);
+  const leader = await photoSocket(mf, host);
+  const listener = await photoSocket(mf, guest);
+  await Promise.all([syncChat(leader), syncChat(listener)]);
+  const png = avatarPng();
+  const live = await reservePhoto(mf, host, 'accepted', png.length);
+  const pending = await reservePhoto(mf, host, 'pending', png.length);
+  for (const item of [live, pending]) assert.equal((await mediaRequest(mf, host, 'PUT', '/' + item.id, png)).status, 200);
+  assert.equal((await mediaRequest(mf, host, 'POST', '/' + live.id + '/finalize', {})).status, 200);
+  leader.send({ type: 'command', action: 'setSleepTimer', commandId: 'handoff-with-media',
+    data: { minutes: 5, finishCurrentSong: false, successorId: guest.memberId } });
+  const timer = await leader.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'handoff-with-media');
+  assert.equal(timer.accepted, true);
+  for (let elapsed = 30_000; elapsed < 300_000; elapsed += 30_000) {
+    await setClock(mf, host, base + elapsed);
+    await Promise.all([heartbeat(leader, elapsed), heartbeat(listener, elapsed)]);
+  }
+  await setClock(mf, host, base + 300_000, true);
+  await listener.until((msg): msg is Snapshot => snapshot(msg) && msg.members[0]?.memberId === guest.memberId);
+  assert.equal((await mediaRequest(mf, host, 'GET', '/' + live.id)).status, 401);
+  assert.equal((await mediaRequest(mf, host, 'POST', '/' + pending.id + '/finalize', {})).status, 401);
+  assert.equal((await mediaRequest(mf, guest, 'GET', '/' + live.id)).status, 200);
+  const bucket = await mf.getR2Bucket('JAM_MEDIA_BUCKET');
+  const prefix = `jam-media/${host.snapshot.clockEpoch}/`;
+  assert.equal(await bucket.head(prefix + pending.id), null);
+
+  assert.equal((await post(mf, '/' + guest.roomId + '/leave', undefined, guest)).status, 200);
+  assert.equal((await mediaRequest(mf, guest, 'GET', '/' + live.id)).status, 410);
+  await setClock(mf, guest, base + 300_000, true, true);
+  assert.ok(await bucket.head(prefix + live.id));
+  await setClock(mf, guest, base + 305_000, true);
+  assert.equal(await bucket.head(prefix + live.id), null);
+});
+
+test('temporary photos stay disabled without the R2 binding', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const peer = await photoSocket(mf, host);
+  assert.equal((await peer.until(snapshot)).chatImages, undefined);
+  assert.equal((await mediaRequest(mf, host, 'POST', '', { clientId: 'disabled', bytes: 100 })).status, 404);
+  await syncChat(peer);
+  say(peer, 'normal', 'Text works');
+  await chatAck(peer, 'normal', 1);
+});
+
+test('temporary photos leave playback commands available during upload and revoke a removed guest', async (t) => {
+  const mf = worker(undefined, true, false, {});
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host', initialTrack: fixtures[0], initialPlaying: true })).json() as Session;
+  const guest = await joinMediaRoom(mf, host);
+  const leader = await photoSocket(mf, host);
+  const listener = await photoSocket(mf, guest);
+  const initial = await leader.until(snapshot);
+  assert.equal(initial.active?.playing, true);
+  const image = avatarPng();
+  const { id } = await reservePhoto(mf, guest, 'slow-photo', image.length);
+  let started!: () => void;
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => { started = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  async function* uploadBody() {
+    const bytes = new Uint8Array(image);
+    started();
+    yield bytes.subarray(0, 32);
+    await released;
+    yield bytes.subarray(32);
+  }
+  const upload = mf.dispatchFetch(`${testOrigin}/api/v1/rooms/${host.roomId}/media/${id}`, {
+    method: 'PUT', body: uploadBody(), duplex: 'half',
+    headers: {
+      Authorization: 'Bearer ' + guest.credential, 'X-Jam-Instance': guest.snapshot.clockEpoch, 'Content-Type': 'image/png',
+    },
+  });
+  try {
+    await ready;
+    await sleep(35);
+    leader.send({ type: 'command', action: 'pause', commandId: 'pause-during-photo', expectedPlaybackRevision: initial.playbackRevision });
+    const ack = await leader.until((msg): msg is Ack => msg.type === 'command_ack' && msg.commandId === 'pause-during-photo');
+    assert.equal(ack.accepted, true, ack.code);
+    const removed = await post(mf, '/' + host.roomId + '/remove', { memberId: guest.memberId }, host);
+    assert.equal(removed.status, 200);
+    await listener.until((msg): msg is Extract<ServerMessage, { type: 'room_ended' }> => msg.type === 'room_ended');
+  } finally {
+    release();
+  }
+  assert.equal((await upload).status, 401);
+  assert.equal((await mediaRequest(mf, guest, 'POST', '/' + id + '/finalize', {})).status, 401);
+  assert.equal((await (await mf.getR2Bucket('JAM_MEDIA_BUCKET')).list()).objects.length, 0);
 });

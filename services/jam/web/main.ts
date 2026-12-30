@@ -60,9 +60,16 @@ let pageMessage = '';
 let guestDiagnostic = '';
 let reportedEntry: string | undefined;
 let scrubbedEntry: string | undefined;
+let photoClock: { server: number; wall: number } | undefined;
 
 const player = (): LocalPlayer => mode.value === 'youtube' ? youtube : simulated;
 const serverNow = () => clock.serverTime(performance.now());
+const chatTime = () => {
+  const wall = Date.now();
+  if (!photoClock) return serverNow() ?? wall;
+  const elapsed = photoClock.server + Math.max(0, wall - photoClock.wall);
+  return Math.max(serverNow() ?? elapsed, elapsed);
+};
 const ownMember = () => snapshot?.members.find((member) => member.memberId === membership?.memberId);
 const socketOpen = () => socket?.readyState === WebSocket.OPEN;
 const connected = () => socketOpen() && connection === 'Connected';
@@ -77,7 +84,11 @@ function sendRoomMessage(frame: unknown) {
 }
 const reactions = new WebSongReactions(sendRoomMessage);
 const avatars = new RoomAvatars();
-const chat = new WebRoomChat(sendRoomMessage, () => void connect(), (member) => avatars.avatar(member, membership), (member) => avatars.name(member));
+const chat = new WebRoomChat(
+  sendRoomMessage, () => void connect(), (member) => avatars.avatar(member, membership), (member) => avatars.name(member),
+  () => membership && snapshot ? { ...membership, epoch: snapshot.clockEpoch } : undefined,
+  chatTime,
+);
 const profiles = new WebProfiles(renderAdmission, () => leave(true), () =>
   !membership ? '' : ownMember()?.role === 'host' ? 'Continuing ends the Jam for everyone.' : 'Continuing leaves your active Jam.',
 );
@@ -267,6 +278,7 @@ function clearRoom(message: string) {
   profiles.detach();
   writeStored('sessionStorage', sessionKey);
   snapshot = undefined;
+  photoClock = undefined;
   chat.reset();
   reactions.sync(undefined);
   inviteUrl = undefined;
@@ -296,7 +308,7 @@ async function connect() {
   render();
   try {
     const { ticket } = await post<{ ticket: string }>(
-      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true, musiiProfiles: true, chatTyping: true }, membership,
+      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true, musiiProfiles: true, chatTyping: true, chatImages: true }, membership,
     );
     if (attempt !== currentAttempt || !membership) return;
     const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
@@ -400,6 +412,7 @@ function receive(message: ServerMessage) {
     case 'room_snapshot':
       if (snapshot?.clockEpoch !== message.clockEpoch) {
         clock.reset(message.clockEpoch);
+        photoClock = undefined;
         appliedTransition = undefined;
         probe();
       } else if (snapshot.revision > message.revision) {
@@ -434,6 +447,10 @@ function receive(message: ServerMessage) {
       break;
     case 'clock_pong':
       clock.accept(message, performance.now());
+      if (snapshot?.chatImages && snapshot.clockEpoch === message.clockEpoch) {
+        photoClock = { server: Math.max(serverNow() ?? message.serverSentAtMs, message.serverSentAtMs), wall: Date.now() };
+        chat.photos.tick();
+      }
       applyTimeline();
       break;
     case 'command_ack': {

@@ -27,10 +27,11 @@
     { "name": "PROFILE_LIMIT", "namespace_id": "19403", "simple": { "limit": 180, "period": 60 } },
     { "name": "PROFILE_AUTH_LIMIT", "namespace_id": "19404", "simple": { "limit": 8, "period": 60 } }
   ],
-  "vars": { "MUSII_PROFILES": "enabled" },
+  "vars": { "MUSII_PROFILES": "enabled", "JAM_CHAT_IMAGES": "enabled" },
   "d1_databases": [
     { "binding": "ACCOUNT_DB", "database_name": "musii-accounts-local", "database_id": "00000000-0000-4000-8000-000000000001" }
   ],
-  "r2_buckets": [{ "binding": "PROFILE_AVATARS", "bucket_name": "musii-avatars-local" }],
+  "r2_buckets": [{ "binding": "PROFILE_AVATARS", "bucket_name": "musii-avatars-local" },
+    { "binding": "JAM_MEDIA_BUCKET", "bucket_name": "musii-jam-media-local" }],
   "triggers": { "crons": ["*/5 * * * *"] }
 }

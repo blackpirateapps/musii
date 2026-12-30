@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -21,6 +22,104 @@ class _Catalog extends Mock implements YouTubeMusicRepository {}
 class _Transport extends Mock implements JamTransport {}
 
 void main() {
+  test('temporary photo transport scopes HTTP requests and sends bounded binary data', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final transport = JamTransport(
+      Uri.parse('http://127.0.0.1:${server.port}'),
+    );
+    addTearDown(transport.dispose);
+    final member = JamMembership.fromJson({
+      'roomId': jamId(),
+      'memberId': jamId(),
+      'credential': 'B' * 43,
+    });
+    final object = jamId();
+    const epoch = 'room-instance';
+    final image = Uint8List.fromList(
+      List.generate(140000, (byte) => byte % 256),
+    );
+    final order = <String>[];
+    final progress = <double>[];
+    server.listen((request) async {
+      expect(
+        request.headers.value(HttpHeaders.authorizationHeader),
+        'Bearer ${member.credential}',
+      );
+      expect(request.headers.value('X-Jam-Instance'), epoch);
+      expect(request.uri.query, isEmpty);
+      expect(
+        request.uri.path,
+        startsWith('/api/v1/rooms/${member.roomId}/media'),
+      );
+      order.add(request.method);
+      if (request.method == 'PUT') {
+        expect(request.headers.contentType!.mimeType, 'image/webp');
+        expect(request.contentLength, image.length);
+        final bytes = await request.fold(
+          BytesBuilder(),
+          (all, chunk) => all..add(chunk),
+        );
+        expect(bytes.takeBytes(), image);
+        request.response.write('{}');
+      } else if (request.method == 'GET') {
+        request.response.headers.contentType = ContentType('image', 'webp');
+        request.response.headers.set(
+          HttpHeaders.cacheControlHeader,
+          'private, no-store',
+        );
+        request.response.add(image);
+      } else {
+        final json = jsonDecode(await utf8.decoder.bind(request).join());
+        if (request.uri.path.endsWith('/finalize')) {
+          expect(json, {'caption': 'A caption', 'replyTo': 5});
+          request.response.write('{"sequence":6}');
+        } else {
+          expect(json, {'clientId': 'stable-id', 'bytes': image.length});
+          request.response.write('{"id":"$object","state":"reserved"}');
+        }
+      }
+      await request.response.close();
+    });
+    final response = await transport.media(
+      'POST',
+      '',
+      member,
+      epoch,
+      data: {'clientId': 'stable-id', 'bytes': image.length},
+    );
+    expect((jsonDecode(utf8.decode(response.bytes)) as JamJson)['id'], object);
+    await transport.media(
+      'PUT',
+      '/$object',
+      member,
+      epoch,
+      photo: image,
+      mime: 'image/webp',
+      onProgress: progress.add,
+    );
+    final finalization = await transport.media(
+      'POST',
+      '/$object/finalize',
+      member,
+      epoch,
+      data: {'caption': 'A caption', 'replyTo': 5},
+    );
+    expect(jsonDecode(utf8.decode(finalization.bytes)), {'sequence': 6});
+    final downloaded = await transport.media(
+      'GET',
+      '/$object',
+      member,
+      epoch,
+      length: image.length,
+    );
+    expect(downloaded.mime, 'image/webp');
+    expect(downloaded.bytes, image);
+    expect(progress, hasLength(3));
+    expect(progress.last, 1);
+    expect(order, ['POST', 'PUT', 'POST', 'GET']);
+  });
+
   setUpAll(() => registerFallbackValue(<String>{}));
 
   test(
@@ -393,6 +492,7 @@ void main() {
               'songReactions': true,
               'musiiProfiles': true,
               'chatTyping': true,
+              'chatImages': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),

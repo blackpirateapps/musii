@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart' show LinearProgressIndicator;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +25,7 @@ import '../../youtube_music/domain/youtube_music_collection.dart';
 import '../../youtube_music/presentation/youtube_music_search_provider.dart';
 import '../data/jam_chat.dart';
 import '../data/jam_controller.dart';
+import '../data/jam_media.dart';
 import '../data/jam_reactions.dart';
 import '../domain/jam_protocol.dart';
 import 'jam_providers.dart';
@@ -30,6 +33,7 @@ import 'jam_providers.dart';
 part 'jam_queue.dart';
 part 'jam_setup_sheet.dart';
 part 'jam_chat_sheet.dart';
+part 'jam_chat_photos.dart';
 part 'jam_chat_preview.dart';
 part 'jam_song_turn.dart';
 part 'jam_song_reactions.dart';
@@ -99,17 +103,20 @@ Future<void> showJamSheet(
 }
 
 class _JamSurface extends StatelessWidget {
-  const _JamSurface({required this.child});
+  const _JamSurface({required this.child, this.light = false});
 
   final Widget child;
+  final bool light;
 
   @override
   Widget build(BuildContext context) {
     const radius = BorderRadius.all(Radius.circular(28));
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         systemNavigationBarColor: CupertinoColors.transparent,
-        systemNavigationBarIconBrightness: Brightness.light,
+        systemNavigationBarIconBrightness: light
+            ? Brightness.dark
+            : Brightness.light,
         systemNavigationBarContrastEnforced: false,
       ),
       child: ClipRRect(
@@ -117,28 +124,41 @@ class _JamSurface extends StatelessWidget {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: ColoredBox(
-            color: const Color(0xD5252023),
+            color: light ? const Color(0xF5FEF7FA) : const Color(0xD5252023),
             child: Container(
               foregroundDecoration: BoxDecoration(
                 borderRadius: radius,
-                border: Border.all(color: const Color(0x33DDC0C8)),
-              ),
-              decoration: const BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment(-0.16, 0.24),
-                  radius: 1.05,
-                  colors: [Color(0x32502B33), Color(0x0D3F1828)],
+                border: Border.all(
+                  color: light
+                      ? const Color(0x40897A81)
+                      : const Color(0x33DDC0C8),
                 ),
               ),
+              decoration: light
+                  ? null
+                  : const BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment(-0.16, 0.24),
+                        radius: 1.05,
+                        colors: [Color(0x32502B33), Color(0x0D3F1828)],
+                      ),
+                    ),
               child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  gradient: RadialGradient(
-                    center: Alignment(.04, -1.1),
-                    radius: .56,
-                    colors: [Color(0x80693C25), Color(0x00653E32)],
-                  ),
+                decoration: light
+                    ? const BoxDecoration()
+                    : const BoxDecoration(
+                        gradient: RadialGradient(
+                          center: Alignment(.04, -1.1),
+                          radius: .56,
+                          colors: [Color(0x80693C25), Color(0x00653E32)],
+                        ),
+                      ),
+                child: DefaultTextStyle(
+                  style: light
+                      ? _bodyStyle.copyWith(color: const Color(0xFF2A2025))
+                      : _bodyStyle,
+                  child: child,
                 ),
-                child: DefaultTextStyle(style: _bodyStyle, child: child),
               ),
             ),
           ),

@@ -91,3 +91,22 @@ On Android, sign in from YouTube Music Home with an account that has saved music
 To check history delivery, sign in with YouTube watch history enabled. Turn on **Settings → YouTube Music → Sync listening history**, play a YouTube Music song for at least 30 seconds, and check the same account's History in YouTube Music. Turn the switch off and play a different song to verify that it stays out of YouTube's history. Relaunch Musii and check the switch again.
 
 If Google offers an optional setup prompt during sign-in, tap **Not now**. Check that the dialog returns to Musii once YouTube Music verifies the session. If Google stops on another page, tap **Continue to YouTube Music** and check that the existing WebView session can finish connecting.
+
+
+## Targeted Jam photo checks
+
+Run these from the repository root to verify the photo flow without running the full Flutter or browser suites.
+
+```sh
+flutter analyze --no-pub
+flutter test --no-pub --concurrency=1 --plain-name 'temporary photo' test/widget/jam_sheet_test.dart
+flutter test --no-pub --concurrency=1 test/integration/jam_transport_test.dart
+cd services/jam
+npm run check
+npx tsx --test --test-name-pattern='temporary photos' test/worker.test.ts
+npx playwright test browser-test/room.spec.ts --grep 'temporary photos' --workers=1
+npm run build
+npx wrangler deploy --dry-run --config wrangler.local.jsonc
+```
+
+Worker tests advance a fake clock to check exact access expiry, replay, and cleanup retries. Chromium uses isolated local R2 and independent browser sessions. Set `MUSII_PHOTO_SCREENSHOTS` to an existing writable directory to capture the preview, inline photo, and viewer. Verify Android camera, picker, codecs, TalkBack, and audible playback separately using the [photo smoke test](../services/jam/README.md#photo-smoke-tests).
