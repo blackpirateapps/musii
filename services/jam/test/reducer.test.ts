@@ -642,3 +642,27 @@ test('Clear Up Next preserves active playback and cancels the queued transition'
   assert.deepEqual(room.queue, []);
   assert.equal(room.active, active);
 });
+
+test('queued moment offsets follow entries through scheduling, reordering, and resume', () => {
+  const room = roomAt();
+  const host = room.members[0];
+  const a = {...second, initialPositionMs: 1800};
+  const b = {...second, entryId: 'third', initialPositionMs: 2700};
+  room.queue = [a, b];
+  advance(room, time + 3500);
+  assert.equal(room.pending?.positionMs, 1800);
+  assert.ok(commandOutcome(room, host, command(room, 'moveEntry', 'swap', {
+    entryId: b.entryId, neighborId: a.entryId, placement: 'before',
+  }), time + 3550).accepted);
+  assert.equal(room.pending?.positionMs, 2700);
+  const persisted = JSON.parse(JSON.stringify(room)) as Room;
+  advance(persisted, time + 5000);
+  assert.equal(persisted.active?.entryId, b.entryId);
+  assert.equal(persisted.active?.positionMs, 2700);
+  assert.ok(commandOutcome(persisted, host, command(persisted, 'pause', 'pause-offset'), time + 5100).accepted);
+  advance(persisted, time + 5850);
+  assert.equal(persisted.active?.positionMs, 3550);
+  assert.ok(commandOutcome(persisted, host, command(persisted, 'play', 'resume-offset'), time + 6000).accepted);
+  advance(persisted, time + 6750);
+  assert.equal(persisted.active?.positionMs, 3550);
+});

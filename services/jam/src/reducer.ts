@@ -1,7 +1,7 @@
 import { type RoomReactions, reactionView } from './reactions';
 import {
   type ActivityDraft, type RoomProfile, type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
-  type CollectionData, type SleepTimerData, type SleepTimerView, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
+  type MomentCommand, type SongMoment, type CollectionData, type SleepTimerData, type SleepTimerView, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
   coalescesTrackChange, encoder, maxMessageBytes, maxQueueEntries, maxLargeQueueEntries, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
@@ -12,7 +12,7 @@ type SleepTimer = SleepTimerData & { endsAtServerMs?: number; finishingEntryId?:
 export type Member = {
   memberId: string; role: Role; displayName: string; hash: string;
   socketId: string | null; deadline: number;
-  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean; musiiProfiles?: boolean; chatTyping?: boolean; chatImages?: boolean; chatSongs?: boolean }[];
+  tickets: { hash: string; expires: number; songTurn?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean; musiiProfiles?: boolean; chatTyping?: boolean; chatImages?: boolean; chatSongs?: boolean; chatSongMoments?: boolean; momentPlaybackOffsets?: boolean }[];
   songTurn?: boolean;
   profileClaim?: string;
   accountId?: string;
@@ -135,10 +135,11 @@ function legacyEntry(entry: Entry): Entry {
 
 function credit({ memberId, displayName }: Member): Credit { return { memberId, displayName }; }
 
-export function attributedEntry(track: Track, sender: Member): Entry {
+export function attributedEntry(track: Track & { initialPositionMs?: number }, sender: Member): Entry {
   return {
     videoId: track.videoId, title: track.title, artist: track.artist, durationMs: track.durationMs,
     entryId: id(9), addedBy: credit(sender),
+    ...(track.initialPositionMs && { initialPositionMs: track.initialPositionMs }),
   };
 }
 
@@ -185,6 +186,10 @@ function schedule(room: Room, next: Anchor | null, natural = false) {
   room.natural = natural;
   room.revision++;
   room.playbackRevision++;
+}
+
+function startOccurrence(entry: Entry, at: number): Anchor {
+  return anchor(entry, entry.initialPositionMs ?? 0, at, true);
 }
 
 function trackEnd(active: Anchor): number {
@@ -256,7 +261,7 @@ function naturalTransition(room: Room, at: number) {
   const target = head ?? room.currentTrack!;
   if (room.natural && room.pending?.entryId === target.entryId &&
       room.pending.playing === !!head && room.pending.effectiveAtServerMs === at) return;
-  schedule(room, head ? anchor(head, 0, at, true) : anchor(room.currentTrack!, room.active!.durationMs, at, false), true);
+  schedule(room, head ? startOccurrence(head, at) : anchor(room.currentTrack!, room.active!.durationMs, at, false), true);
 }
 
 function rememberCurrent(room: Room) {
@@ -414,7 +419,7 @@ function queueChanged(room: Room, oldHead: Entry | undefined) {
   if (room.natural) {
     naturalTransition(room, pending.effectiveAtServerMs);
   } else if (pending.entryId === oldHead?.entryId) {
-    schedule(room, head ? anchor(head, 0, pending.effectiveAtServerMs, true) : null);
+    schedule(room, head ? startOccurrence(head, pending.effectiveAtServerMs) : null);
   }
 }
 
@@ -545,7 +550,7 @@ export function addCollection(room: Room, sender: Member, tracks: Track[], play:
   const head = room.queue[0];
   if (play) {
     const entry = attributedEntry(tracks[0], sender);
-    changeTrack(room, sender, anchor(entry, 0, now, true), entry, now);
+    changeTrack(room, sender, startOccurrence(entry, now), entry, now);
   }
   const start = play ? 1 : 0;
   let addedTracks = start;
@@ -605,7 +610,57 @@ function cancelPlayingCollections(room: Room, activities: ActivityDraft[]) {
   }
 }
 
-export function applyCommand(room: Room, sender: Member, cmd: Command, now: number, activities: ActivityDraft[] = []): string | { addedTracks: number } | undefined {
+export function knownRoomTrack(room: Room, videoId: string): Entry | undefined {
+  if (room.currentTrack?.videoId === videoId) return room.currentTrack;
+  const shared = room.trackChange?.shared.currentTrack;
+  return shared?.videoId === videoId ? shared :
+    room.queue.find((item) => item.videoId === videoId) ??
+    room.history?.findLast((item) => item.videoId === videoId);
+}
+
+function addOccurrence(room: Room, sender: Member, track: Track & { initialPositionMs?: number },
+                       next: boolean, now: number, activities: ActivityDraft[]) {
+  if (room.queue.length >= queueLimit(room)) return 'QUEUE_FULL';
+  const head = room.queue[0];
+  const entry = attributedEntry(track, sender);
+  const index = next ? 0 : room.queue.length;
+  room.queue.splice(index, 0, entry);
+  if (!fitsQueue(room)) {
+    room.queue.splice(index, 1);
+    return 'QUEUE_METADATA_LIMIT';
+  }
+  queueChanged(room, head);
+  activities.push({ kind: 'queue', text: `${sender.displayName} added “${entry.title}” ${next ? 'to play next' : 'to Up Next'}` });
+  room.activityAt = now;
+}
+
+function applyMoment(room: Room, sender: Member, cmd: Command, now: number,
+                     activities: ActivityDraft[], findMoment?: (sequence: number) => SongMoment | undefined) {
+  const { sequence, operation, entryId, resolvedDurationMs } = cmd.data as MomentCommand;
+  if (operation !== 'append' && sender.role !== 'host' && !room.guestControls) return 'HOST_ONLY';
+  const moment = findMoment?.(sequence);
+  if (!moment) return 'MOMENT_EXPIRED';
+  const known = knownRoomTrack(room, moment.track.videoId);
+  const initialPositionMs = moment.startMs ?? 0;
+  const durationMs = known?.durationMs ?? (moment.track.durationMs || resolvedDurationMs || 0);
+  const track = { ...moment.track, durationMs, initialPositionMs };
+  if (initialPositionMs >= track.durationMs) return 'MOMENT_UNAVAILABLE';
+  if (operation === 'append' || operation === 'next') {
+    return addOccurrence(room, sender, track, operation === 'next', now, activities);
+  }
+  if (cmd.expectedPlaybackRevision !== room.playbackRevision) return 'STALE_PLAYBACK';
+  if (operation === 'jump') {
+    if (moment.startMs === undefined || entryId !== room.active?.entryId ||
+        room.active?.videoId !== track.videoId || room.trackChange ||
+        (room.pending && room.pending.entryId !== entryId && !room.natural)) return 'STALE_PLAYBACK';
+    return applyCommand(room, sender, { ...cmd, action: 'seek', data: { positionMs: initialPositionMs } }, now, activities);
+  }
+  return applyCommand(room, sender, { ...cmd, action: 'playTrack', data: track }, now, activities);
+}
+
+export function applyCommand(room: Room, sender: Member, cmd: Command, now: number, activities: ActivityDraft[] = [],
+                             findMoment?: (sequence: number) => SongMoment | undefined): string | { addedTracks: number } | undefined {
+  if (cmd.action === 'songMoment') return applyMoment(room, sender, cmd, now, activities, findMoment);
   if (cmd.action === 'setSleepTimer' || cmd.action === 'cancelSleepTimer') {
     const hadTimer = !!sender.sleepTimer;
     let text: string;
@@ -677,16 +732,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     return result;
   }
   if (cmd.action === 'enqueue') {
-    if (room.queue.length >= queueLimit(room)) return 'QUEUE_FULL';
-    const head = room.queue[0];
-    const entry = attributedEntry(cmd.data as Track, sender);
-    room.queue.push(entry);
-    if (!fitsQueue(room)) {
-      room.queue.pop();
-      return 'QUEUE_METADATA_LIMIT';
-    }
-    queueChanged(room, head);
-    activities.push({ kind: 'queue', text: `${sender.displayName} added “${entry.title}” to Up Next` });
+    return addOccurrence(room, sender, cmd.data as Track, false, now, activities);
   } else {
     if (sender.role !== 'host' && !room.guestControls) return 'HOST_ONLY';
     if (cmd.action === 'playNext' || cmd.action === 'removeEntry' || cmd.action === 'moveEntry' || cmd.action === 'clearUpNext') {
@@ -726,7 +772,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
         const entry = room.queue.splice(index, 1)[0];
         rememberCurrent(room);
         delete room.trackChange;
-        replacePlayback(room, anchor(entry, 0, now, true), entry);
+        replacePlayback(room, startOccurrence(entry, now), entry);
         if (entry.entryId !== (change ? change.shared.currentTrack : current)?.entryId) activities.push(nowPlaying(entry));
         break;
       }
@@ -745,13 +791,13 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
       case 'playTrack': {
         cancelPlayingCollections(room, activities);
         const entry = attributedEntry(cmd.data as Track, sender);
-        changeTrack(room, sender, anchor(entry, 0, now, true), entry, now);
+        changeTrack(room, sender, startOccurrence(entry, now), entry, now);
         break;
       }
       case 'next':
         if (head) {
           room.queue.shift();
-          changeTrack(room, sender, anchor(head, 0, now, true), head, now, true);
+          changeTrack(room, sender, startOccurrence(head, now), head, now, true);
         } else if (current) {
           if (active?.playing || pos < current.durationMs) {
             changeTrack(room, sender, anchor(current, current.durationMs, now, false), current, now, true);
@@ -763,7 +809,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
           const startPosition = active?.playing ? project(active, at) : pos;
           schedule(room, anchor(current, startPosition, at, true, active?.positionSyncId ?? active?.transitionId));
         }
-        else if (head) schedule(room, anchor(head, 0, now + 1500, true));
+        else if (head) schedule(room, startOccurrence(head, now + 1500));
         else return 'QUEUE_EMPTY';
         break;
       case 'pause':
@@ -794,11 +840,12 @@ export function hasCommandOutcome(room: Room, sender: Member, commandId: string,
     item.memberId === sender.memberId && item.commandId === commandId && item.expires > now);
 }
 
-export function commandOutcome(room: Room, sender: Member, cmd: Command, now: number, payload = JSON.stringify(cmd), activities: ActivityDraft[] = []): Ack {
+export function commandOutcome(room: Room, sender: Member, cmd: Command, now: number, payload = JSON.stringify(cmd), activities: ActivityDraft[] = [],
+                               findMoment?: (sequence: number) => SongMoment | undefined): Ack {
   room.outcomes = room.outcomes.filter((item) => item.expires > now);
   const existing = room.outcomes.find((item) => item.memberId === sender.memberId && item.commandId === cmd.commandId);
   if (existing?.payload === payload) return existing.ack;
-  const result = existing ? 'COMMAND_ID_REUSED' : applyCommand(room, sender, cmd, now, activities);
+  const result = existing ? 'COMMAND_ID_REUSED' : applyCommand(room, sender, cmd, now, activities, findMoment);
   const code = typeof result === 'string' ? result : undefined;
   const ack: Ack = {
     type: 'command_ack', commandId: cmd.commandId, accepted: !code, code,

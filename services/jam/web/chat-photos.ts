@@ -97,7 +97,7 @@ export class WebChatPhotos {
       else {
         menu.hidden = false;
         attach.setAttribute('aria-expanded', 'true');
-        if (!matchMedia('(pointer: coarse)').matches) el('chat-library').focus({ preventScroll: true });
+        if (!matchMedia('(pointer: coarse)').matches) menu.querySelector<HTMLElement>('button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
       }
     };
     document.addEventListener('pointerdown', (event) => {
@@ -152,6 +152,19 @@ export class WebChatPhotos {
     document.addEventListener('visibilitychange', () => this.tick());
   }
 
+  updateAttachmentMenu() {
+    const moment = el<HTMLButtonElement>('chat-share-moment');
+    const photos = this.supported;
+    el('chat-attachments').hidden = !photos && moment.hidden;
+    el('chat-library').hidden = !photos;
+    el('chat-camera').hidden = !photos || !('capture' in el('chat-camera-file')) || !matchMedia('(any-pointer: coarse)').matches;
+    el<HTMLButtonElement>('chat-library').disabled = !!this.pending;
+    el<HTMLButtonElement>('chat-camera').disabled = !!this.pending;
+    const attach = el<HTMLButtonElement>('chat-attach');
+    attach.disabled = (!photos || !!this.pending) && (moment.hidden || moment.disabled);
+    attach.setAttribute('aria-label', moment.hidden ? 'Attach photo' : 'Add attachment');
+  }
+
   closeMenu() {
     const menu = el('chat-attach-menu');
     if (menu.hidden) return false;
@@ -164,8 +177,7 @@ export class WebChatPhotos {
     if (!supported && this.supported) this.reset();
     this.supported = supported;
     this.available = supported && ready;
-    el('chat-attachments').hidden = !supported;
-    el<HTMLButtonElement>('chat-attach').disabled = !this.supported || !!this.pending;
+    this.updateAttachmentMenu();
     el<HTMLButtonElement>('chat-photo-send').disabled = !this.available || !this.prepared || !!this.pending;
     if (!ready) {
       this.closeMenu();
@@ -185,7 +197,7 @@ export class WebChatPhotos {
     this.visible.clear();
     clearTimeout(this.clock);
     this.supported = this.available = false;
-    el('chat-attachments').hidden = true;
+    this.updateAttachmentMenu();
   }
 
   receive(message: ChatMessage) {
@@ -339,7 +351,7 @@ export class WebChatPhotos {
 
   private renderPending() {
     const container = el('chat-photo-pending');
-    el<HTMLButtonElement>('chat-attach').disabled = !this.supported || !!this.pending;
+    this.updateAttachmentMenu();
     const pending = this.pending;
     if (!pending) { container.replaceChildren(); return; }
     const row = document.createElement('div');

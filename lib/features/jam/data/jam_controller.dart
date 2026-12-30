@@ -14,6 +14,7 @@ import '../../playback/data/repositories/playback_repository_impl.dart';
 import '../../youtube_music/data/youtube_music_client.dart';
 import '../../youtube_music/data/youtube_music_repository.dart';
 import '../domain/jam_protocol.dart';
+import '../domain/jam_moment.dart';
 import 'jam_chat.dart';
 import 'jam_media.dart';
 import 'jam_reactions.dart';
@@ -677,6 +678,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               supportsTyping: room.supportsChatTyping,
               supportsImages: room.supportsChatImages,
               supportsSongs: room.supportsChatSongs,
+              supportsMoments: room.supportsChatSongMoments,
             );
             _resync = true;
             _retryCommands();
@@ -1112,6 +1114,91 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         : roomCommand(JamAction.playTrack, data: song);
   }
 
+  Track? get currentMomentTrack {
+    final anchor = playbackAnchor;
+    final room = _snapshot;
+    if (anchor == null || room == null) return null;
+    final entry = room.entry(anchor.entryId);
+    if (entry == null) return null;
+    final local = _audio.currentSnapshot.currentTrack;
+    return (local?.youtubeVideoId == entry.videoId ? local! : entry.toTrack())
+        .copyWith(
+          durationMs: entry.durationMs,
+          artworkUrl: local?.youtubeVideoId == entry.videoId
+              ? local?.artworkUrl ?? entry.thumbnailUrl
+              : entry.thumbnailUrl,
+        );
+  }
+
+  bool canUseMoment(JamChatMessage message, JamMomentAction action) {
+    final moment = message.moment;
+    if (!joined ||
+        _leaving ||
+        _connection != JamConnection.connected ||
+        _snapshot?.supportsMomentPlaybackOffsets != true ||
+        moment == null ||
+        chat.serverTime >= message.expiresAt) {
+      return false;
+    }
+    if (action == JamMomentAction.append) return true;
+    if (!controlsPlayback) return false;
+    final active = playbackAnchor;
+    if (action == JamMomentAction.jump) {
+      final start = moment.startMs;
+      return start != null &&
+          active?.videoId == moment.track.youtubeVideoId &&
+          start < active!.durationMs;
+    }
+    return action != JamMomentAction.now ||
+        active?.videoId != moment.track.youtubeVideoId;
+  }
+
+  Future<String?> useMoment(
+    JamChatMessage message,
+    JamMomentAction action, {
+    String? expectedEntryId,
+    int? expectedRevision,
+  }) async {
+    final room = activeRoomId;
+    final member = memberId;
+    if (!canUseMoment(message, action)) {
+      return chat.serverTime >= message.expiresAt
+          ? 'MOMENT_EXPIRED'
+          : 'MOMENT_UNAVAILABLE';
+    }
+    final track = message.moment!.track;
+    final int? resolvedDuration;
+    if (track.durationMs == 0 &&
+        action != JamMomentAction.jump &&
+        currentMomentTrack?.youtubeVideoId != track.youtubeVideoId) {
+      final payload = await prepareChatSong(track);
+      resolvedDuration = payload?['durationMs'] as int?;
+      if (resolvedDuration == null) return 'MOMENT_UNAVAILABLE';
+    } else {
+      resolvedDuration = null;
+    }
+    if (room != activeRoomId ||
+        member != memberId ||
+        !canUseMoment(message, action)) {
+      return 'MOMENT_UNAVAILABLE';
+    }
+    if ((expectedEntryId != null &&
+            playbackAnchor?.entryId != expectedEntryId) ||
+        (expectedRevision != null &&
+            _snapshot?.playbackRevision != expectedRevision)) {
+      return 'STALE_PLAYBACK';
+    }
+    return roomCommand(
+      JamAction.songMoment,
+      data: {
+        'sequence': message.sequence,
+        'operation': action.name,
+        'resolvedDurationMs': ?resolvedDuration,
+        if (action == JamMomentAction.jump) 'entryId': playbackAnchor!.entryId,
+      },
+    );
+  }
+
   /// Wait for the Worker to confirm an interactive action. After a connection
   /// loss the sheet uses the new snapshot before a user can submit again.
   Future<String?> roomCommand(JamAction action, {JamJson? data}) async {
@@ -1121,7 +1208,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
     if (action.isSleepTimer) {
       if (!room.supportsSleepTimer) return 'INVALID_COMMAND';
-    } else if (!controlsPlayback) {
+    } else if (!controlsPlayback &&
+        (action != JamAction.songMoment || data?['operation'] != 'append')) {
       return 'HOST_ONLY';
     }
     if ((action == JamAction.clearUpNext && !room.supportsClearUpNext) ||
@@ -1911,16 +1999,31 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
             ? 'Local track duration differs from the room by ${mismatch ~/ 1000}s.'
             : null;
         final projected = current.project(now);
-        final drift = (projected - _audio.jamPosition.inMilliseconds).abs();
+        final offsetBeyondRecording =
+            current.positionMs > 0 &&
+            measuredDuration != null &&
+            current.positionMs > measuredDuration;
+        if (offsetBeyondRecording) {
+          _playerMessage =
+              'The local recording ends before the room’s timestamp.';
+        }
+        final playablePosition = offsetBeyondRecording
+            ? measuredDuration
+            : projected;
+        final drift = (playablePosition - _audio.jamPosition.inMilliseconds)
+            .abs();
         await _audio.followJam(
           this,
           current.entryId,
-          position: Duration(milliseconds: projected),
+          position: Duration(milliseconds: playablePosition),
           seek: changingEntry
               ? drift > 250 || current.positionSyncId != anchor.positionSyncId
               : current.positionSyncId != _appliedPositionSync ||
                     drift >= jamDriftToleranceMs,
-          playing: current.playing && projected < current.durationMs,
+          playing:
+              !offsetBeyondRecording &&
+              current.playing &&
+              projected < current.durationMs,
           stillCurrent: () => desired()?.id == current.id,
         );
       } else {

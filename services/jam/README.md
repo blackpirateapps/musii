@@ -51,6 +51,14 @@ Chat shares the room’s existing Free allowances and alarm. Each accepted messa
 
 Android and web can opt in to room activity with `activityAfter` on `chat_sync` when the Worker advertises `chatActivity`. The room records confirmed activity alongside its state, and chat replays it in order with messages for the same 15-minute window. Activity has a separate sequence and storage table, uses the shared cleanup alarm, and has no effect on message quotas, unread indicators, or previews.
 
+## Share a Moment
+
+Start a song and choose **Share Moment** from Room Chat’s **+** menu. Android also offers the action in Now Playing and from a lyric line’s context menu. Choose a timestamp or a segment, add an optional message, and share it to the room. Android can attach permitted synchronized or manually selected lyrics. Browser participants see these excerpts and can compose their own timestamps and segments. Manual segments span one to 30 seconds. A synchronized excerpt can span up to 60 seconds. The composer offers a start-only option when the interval exceeds the limit.
+
+Room Chat messages carry a `song_moment` variant for sockets that negotiate `chatSongMoments`. Older chat clients see a short song-and-time message at the same sequence. The Worker adds the nullable `moment` column on the first accepted moment. The existing chat quota, replies, 15-minute replay window, and cleanup apply. There are no new Wrangler bindings. [Chat protocol and retention](#room-chat)
+
+With `momentPlaybackOffsets`, **Jump to Moment** seeks an expected current occurrence after confirmation. **Play Now**, **Play Next**, and **Add to Queue** use the existing permission model. An accepted entry keeps its offset after the source message expires. The Worker uses the same authoritative playback anchors consumed by older followers. Launch the updated Worker and bundled browser before the new Android APK. Verify a prior APK in each room role during rollout. [Device and mixed-version procedure](../../docs/testing.md#jam-moment-checks)
+
 ## Temporary room photos
 
 **Attach photo** opens the platform photo library or camera. Participants can preview one still image and add a caption before sending. The caption uses the same normalization and limits as regular chat. Photos retain their chat position, sender, and reply context. Tap a photo to view it full screen. The viewer supports zoom and closes when the photo expires or membership ends. Browser camera capture and HEIC/HEIF decoding depend on the device and browser. Android uses the system Photo Picker, the device camera, and native image decoding.

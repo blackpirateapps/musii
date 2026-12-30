@@ -1,5 +1,5 @@
 import {
-  type Action, type Anchor, type Command, type ServerMessage, type Session, type Snapshot,
+  type Action, type Anchor, type Command, type MomentCommand, type ServerMessage, type Session, type Snapshot,
   type TurnAction, type TurnData, entryCredits,
   maxMembers, opaque, playbackDriftMs, project, protocol, roomPattern,
 } from '../src/protocol';
@@ -28,7 +28,7 @@ const simulated = new SimulatedPlayer();
 const youtube = new IFramePlayer();
 const clock = new RoomClock();
 const pendingCommands = new Map<string, { command: Command; sentAt: number }>();
-const turnOutcomes = new Map<string, (code?: string) => void>();
+const commandOutcomes = new Map<string, (code?: string) => void>();
 const roomWaiters = new Set<() => void>();
 const sessionKey = 'musii.jam.session';
 const nameKey = 'musii.jam.name';
@@ -88,6 +88,18 @@ const chat = new WebRoomChat(
   sendRoomMessage, () => void connect(), (member) => avatars.avatar(member, membership), (member) => avatars.name(member),
   () => membership && snapshot ? { ...membership, epoch: snapshot.clockEpoch } : undefined,
   chatTime,
+  () => {
+    const anchor = playbackAnchor();
+    const now = serverNow();
+    const entry = anchor?.entryId === snapshot?.currentTrack?.entryId
+      ? snapshot?.currentTrack : snapshot?.queue.find((item) => item.entryId === anchor?.entryId);
+    return {
+      entry, position: anchor && now !== undefined ? project(anchor, now) : anchor?.positionMs ?? 0,
+      ready: connected() && !leaving, canControl: canControl(),
+      offsets: snapshot?.momentPlaybackOffsets === true, revision: snapshot?.playbackRevision,
+    };
+  },
+  sendMomentCommand,
 );
 const profiles = new WebProfiles(renderAdmission, () => leave(true), () =>
   !membership ? '' : ownMember()?.role === 'host' ? 'Continuing ends the Jam for everyone.' : 'Continuing leaves your active Jam.',
@@ -160,6 +172,8 @@ const messages: Record<string, string> = {
   QUEUE_METADATA_LIMIT: 'Track titles and artists reached the queue size limit. Let a queued track start before adding more.',
   STALE_PLAYBACK: 'Playback changed before your request. Try again.',
   STALE_QUEUE: 'The queue changed. Check the updated order and try again.',
+  MOMENT_EXPIRED: 'This moment has expired.',
+  MOMENT_UNAVAILABLE: 'This recording is unavailable at that timestamp.',
   HISTORY_EMPTY: 'There is no previous song in this Jam.',
   RATE_LIMITED: 'Too many requests. Try again in a moment.',
   HOST_ONLY: 'Only the host can do that in this Jam.',
@@ -285,8 +299,8 @@ function clearRoom(message: string) {
   inviteVersion = 0;
   showCopyFallback();
   pendingCommands.clear();
-  for (const resolve of turnOutcomes.values()) resolve('ROOM_ENDED');
-  turnOutcomes.clear();
+  for (const resolve of commandOutcomes.values()) resolve('ROOM_ENDED');
+  commandOutcomes.clear();
   for (const inspect of roomWaiters) inspect();
   guestDiagnostic = '';
   reportedEntry = undefined;
@@ -308,7 +322,7 @@ async function connect() {
   render();
   try {
     const { ticket } = await post<{ ticket: string }>(
-      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true, musiiProfiles: true, chatTyping: true, chatImages: true }, membership,
+      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true, musiiProfiles: true, chatTyping: true, chatImages: true, chatSongMoments: true, momentPlaybackOffsets: true }, membership,
     );
     if (attempt !== currentAttempt || !membership) return;
     const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
@@ -387,8 +401,8 @@ function retryCommands() {
       }
     } else if (age > 60_000) {
       pendingCommands.delete(id);
-      turnOutcomes.get(id)?.('TURN_TIMEOUT');
-      turnOutcomes.delete(id);
+      commandOutcomes.get(id)?.('TURN_TIMEOUT');
+      commandOutcomes.delete(id);
     }
     else if (age > 2000 && connected()) socket!.send(JSON.stringify(command));
   }
@@ -455,10 +469,10 @@ function receive(message: ServerMessage) {
       break;
     case 'command_ack': {
       pendingCommands.delete(message.commandId);
-      const turn = turnOutcomes.get(message.commandId);
-      if (turn) {
-        turnOutcomes.delete(message.commandId);
-        turn(message.accepted ? undefined : message.code ?? 'INTERNAL_ERROR');
+      const outcome = commandOutcomes.get(message.commandId);
+      if (outcome) {
+        commandOutcomes.delete(message.commandId);
+        outcome(message.accepted ? undefined : message.code ?? 'INTERNAL_ERROR');
         break;
       }
       if (!message.accepted) report(messages[message.code ?? ''] ?? 'The room rejected the command.');
@@ -566,12 +580,37 @@ function sendCommand(action: Action, data?: Command['data']) {
   report('');
 }
 
+function sendMomentCommand(data: MomentCommand, revision?: number): Promise<string | undefined> {
+  if (!snapshot?.momentPlaybackOffsets || !connected() || leaving ||
+      (data.operation !== 'append' && !canControl())) {
+    return Promise.resolve('This action is unavailable.');
+  }
+  const command: Command = {
+    type: 'command', commandId: crypto.randomUUID(), action: 'songMoment', data,
+    expectedPlaybackRevision: revision,
+  };
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      commandOutcomes.delete(command.commandId);
+      resolve('The Jam did not confirm this action. Check playback or the queue before trying again.');
+    }, 8000);
+    commandOutcomes.set(command.commandId, (code) => {
+      clearTimeout(timer);
+      resolve(code ? messages[code] ?? 'The Jam rejected this action.' : undefined);
+    });
+    if (!sendRoomMessage(command)) {
+      commandOutcomes.get(command.commandId)?.('RECONNECTING');
+      commandOutcomes.delete(command.commandId);
+    }
+  });
+}
+
 function sendTurnCommand(action: TurnAction, data: TurnData): Promise<string | undefined> {
   if (!connected() || leaving) return Promise.resolve('RECONNECTING');
   const command: Command = { type: 'command', commandId: crypto.randomUUID(), action, data };
   pendingCommands.set(command.commandId, { command, sentAt: performance.now() });
   return new Promise((resolve) => {
-    turnOutcomes.set(command.commandId, resolve);
+    commandOutcomes.set(command.commandId, resolve);
     try { socket!.send(JSON.stringify(command)); }
     catch { void connect(); }
   });

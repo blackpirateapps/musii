@@ -202,12 +202,16 @@ class _RoomChatSheetState extends ConsumerState<_RoomChatSheet>
     }
   }
 
+  bool get _canShareMoment =>
+      chat.canShareMoment && widget.jam.currentMomentTrack != null;
+
   Future<void> _attach() async {
     final media = widget.jam.photos;
     final owner = media.access;
     final photos = media.canAttach && owner != null;
     final songs = chat.canShareSong;
-    if (_selectingAttachment || (!photos && !songs)) return;
+    final moments = _canShareMoment;
+    if (_selectingAttachment || (!photos && !songs && !moments)) return;
     setState(() {
       _selectingAttachment = true;
       _actionNotice = null;
@@ -221,11 +225,14 @@ class _RoomChatSheetState extends ConsumerState<_RoomChatSheet>
         photos: photos,
         camera: camera,
         songs: songs,
+        moments: moments,
         light: widget.photoLight,
       );
       if (source == null || !mounted || !_inRoom) return;
       if (source == _ChatAttachment.song) {
         await _shareSong();
+      } else if (source == _ChatAttachment.moment) {
+        await showJamMomentComposer(context, widget.jam, reply: chat.quote);
       } else if (owner != null && media.access == owner && media.canAttach) {
         await _attachPhoto(source, owner);
       }
@@ -443,13 +450,26 @@ class _RoomChatSheetState extends ConsumerState<_RoomChatSheet>
                 else
                   const SizedBox(width: 34),
               Flexible(
-                child: switch ((message.song, message.image)) {
-                  (final song?, _) => _songCard(
+                child: switch ((message.song, message.image, message.moment)) {
+                  (_, _, final moment?) => _momentCard(
+                    moment,
+                    message.body,
+                    own: own,
+                    quote: message.quote,
+                    onOpen: () {
+                      if (_inRoom) {
+                        unawaited(
+                          showJamMomentActions(context, widget.jam, message),
+                        );
+                      }
+                    },
+                  ),
+                  (final song?, _, _) => _songCard(
                     song,
                     message.body,
                     quote: message.quote,
                   ),
-                  (_, final image?) => _photoBubble(
+                  (_, final image?, _) => _photoBubble(
                     caption: message.body,
                     own: own,
                     quote: message.quote,
@@ -558,14 +578,20 @@ class _RoomChatSheetState extends ConsumerState<_RoomChatSheet>
       children: [
         Opacity(
           opacity: .72,
-          child: switch (pending.song) {
-            final song? => _songCard(
+          child: switch ((pending.song, pending.moment)) {
+            (_, final moment?) => _momentCard(
+              moment,
+              pending.body,
+              own: true,
+              quote: pending.quote,
+            ),
+            (final song?, _) => _songCard(
               JamEntry.trackFromPayload(song),
               pending.body,
               quote: pending.quote,
               confirmed: false,
             ),
-            null => _bubble(pending.body, own: true, quote: pending.quote),
+            _ => _bubble(pending.body, own: true, quote: pending.quote),
           },
         ),
         if (chat.feedback case final message?) _status(message),
@@ -590,6 +616,56 @@ class _RoomChatSheetState extends ConsumerState<_RoomChatSheet>
             ],
           ),
       ],
+    ),
+  );
+
+  Widget _momentCard(
+    JamMoment moment,
+    String caption, {
+    required bool own,
+    JamChatQuote? quote,
+    VoidCallback? onOpen,
+  }) => GestureDetector(
+    onTap: onOpen,
+    excludeFromSemantics: true,
+    child: Container(
+      constraints: const BoxConstraints(maxWidth: 340),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      decoration: BoxDecoration(
+        color: own
+            ? CupertinoTheme.of(context).primaryColor.withValues(alpha: .28)
+            : const Color(0xFF40373B),
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (quote != null) ...[
+            _QuotePreview(quote: quote, media: widget.jam.photos),
+            const SizedBox(height: 6),
+          ],
+          JamMomentTrackHeader(
+            moment.track,
+            detail:
+                moment.startMs != null && moment.lyrics?.synchronized == true
+                ? '${moment.label} · Lyrics'
+                : moment.label,
+          ),
+          if (moment.lyrics case final lyrics?) JamMomentExcerpt(lyrics),
+          if (caption.isNotEmpty) Text(caption, style: _bodyStyle),
+          if (onOpen != null)
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              onPressed: onOpen,
+              child: const Row(
+                children: [
+                  Expanded(child: Text('Open Moment')),
+                  Icon(CupertinoIcons.chevron_forward, size: 14),
+                ],
+              ),
+            ),
+        ],
+      ),
     ),
   );
 
@@ -903,20 +979,23 @@ class _RoomChatSheetState extends ConsumerState<_RoomChatSheet>
               ListenableBuilder(
                 listenable: widget.jam.photos,
                 builder: (context, _) =>
-                    widget.jam.photos.supported || chat.supportsSongs
+                    widget.jam.photos.supported ||
+                        chat.supportsSongs ||
+                        chat.supportsMoments
                     ? Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: KeyedSubtree(
                           key: _attachmentAnchor,
                           child: _PhotoCircle(
-                            label: chat.supportsSongs
+                            label: chat.supportsSongs || chat.supportsMoments
                                 ? 'Add attachment'
                                 : 'Attach photo',
                             icon: CupertinoIcons.add,
                             onPressed:
                                 !_selectingAttachment &&
                                     (widget.jam.photos.canAttach ||
-                                        chat.canShareSong)
+                                        chat.canShareSong ||
+                                        _canShareMoment)
                                 ? _attach
                                 : null,
                           ),

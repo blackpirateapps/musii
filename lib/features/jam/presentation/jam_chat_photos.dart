@@ -1,6 +1,6 @@
 part of 'jam_sheet.dart';
 
-enum _ChatAttachment { library, camera, song }
+enum _ChatAttachment { library, camera, song, moment }
 
 Future<_ChatAttachment?> _attachmentMenu(
   BuildContext context,
@@ -8,6 +8,7 @@ Future<_ChatAttachment?> _attachmentMenu(
   required bool photos,
   required bool camera,
   required bool songs,
+  required bool moments,
   required bool light,
 }) {
   final trigger = anchor.currentContext?.findRenderObject() as RenderBox?;
@@ -47,6 +48,13 @@ Future<_ChatAttachment?> _attachmentMenu(
                         icon: CupertinoIcons.music_note,
                         label: 'Share a song',
                         source: _ChatAttachment.song,
+                        light: light,
+                      ),
+                    if (moments)
+                      _AttachmentOption(
+                        icon: CupertinoIcons.clock,
+                        label: 'Share Moment',
+                        source: _ChatAttachment.moment,
                         light: light,
                       ),
                     if (photos)

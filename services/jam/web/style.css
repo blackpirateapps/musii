@@ -189,3 +189,26 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   #chat-photo-compose .photo-expiry { color: #51414d; }
   #chat-photo-caption, #chat-photo-discard { color: #2c2228; background: #2916260c; }
 }
+
+.chat-moment { display: grid; gap: .5rem; min-width: 0; }
+.moment-track { display: flex; gap: .7rem; align-items: center; min-width: 0; }
+.moment-track img { inline-size: 3rem; block-size: 3rem; object-fit: cover; border-radius: .5rem; background: #8883; }
+.moment-track > div { min-width: 0; }
+.moment-track strong, .moment-track small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-moment blockquote {
+  margin: 0;
+  padding-inline-start: .65rem;
+  border-inline-start: 2px solid currentColor;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#chat-moment-compose, #chat-moment-actions {
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+}
+#chat-moment-compose form { display: grid; gap: .65rem; }
+#chat-moment-compose input[type=range] { width: 100%; }
+#chat-moment-compose textarea { width: 100%; box-sizing: border-box; }
+#chat-moment-actions > button { display: block; width: 100%; margin-block-start: .5rem; }
+#chat-moment-actions p { white-space: pre-wrap; overflow-wrap: anywhere; }

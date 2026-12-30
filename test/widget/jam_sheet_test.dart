@@ -22,6 +22,8 @@ import 'package:musii/features/jam/presentation/jam_sheet.dart';
 import 'package:musii/features/last_fm/presentation/providers/last_fm_providers.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/library/presentation/widgets/track_overflow_sheet.dart';
+import 'package:musii/features/lyrics/domain/entities/lyric_model.dart';
+import 'package:musii/features/lyrics/presentation/pages/lyrics_sheet.dart';
 import 'package:musii/features/playback/domain/entities/playback_repository.dart';
 import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/presentation/pages/now_playing_page.dart';
@@ -96,6 +98,7 @@ class _Room {
     bool chatTyping = false,
     bool chatImages = false,
     bool chatSongs = false,
+    bool chatMoments = false,
   }) {
     chat.start('member-0');
     chat.connect(
@@ -104,6 +107,7 @@ class _Room {
       supportsTyping: chatTyping,
       supportsImages: chatImages,
       supportsSongs: chatSongs,
+      supportsMoments: chatMoments,
     );
     chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
     when(() => jam.chat).thenReturn(chat);
@@ -121,6 +125,10 @@ class _Room {
     );
     when(() => jam.joined).thenReturn(true);
     when(() => jam.activeRoomId).thenReturn('test-room');
+    when(() => jam.playbackAnchor).thenAnswer((_) => jam.snapshot?.active);
+    when(() => jam.currentMomentTrack)
+        .thenAnswer((_) => jam.snapshot?.current?.toTrack());
+    when(() => jam.positionMs).thenReturn(2000);
     when(() => jam.host).thenAnswer((_) => host);
     when(() => jam.memberId).thenAnswer((_) => host ? 'member-0' : 'member-1');
     when(() => jam.sleepTimerNow).thenReturn(10_000);
@@ -261,6 +269,7 @@ class _Room {
     JamJson? sent,
     JamJson? quote,
     JamJson? song,
+    JamJson? moment,
   }) {
     chat.receive({
       'type': 'chat_message',
@@ -273,6 +282,7 @@ class _Room {
         'acceptedAt': DateTime.now().millisecondsSinceEpoch,
         'quote': ?quote,
         if (song != null) ...{'kind': 'song', 'song': song},
+        if (moment != null) ...{'kind': 'song_moment', 'moment': moment},
       },
     });
   }
@@ -362,6 +372,9 @@ Future<void> _openJam(
   bool openSheet = true,
   bool disableAnimations = false,
   Brightness brightness = Brightness.dark,
+  AsyncValue<TrackLyrics?>? lyrics,
+  Widget? home,
+  Track? playingTrack,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -382,8 +395,13 @@ Future<void> _openJam(
           jamChatPreviewEnabledProvider.overrideWith((_) => Stream.value(true)),
         if (playback != null)
           playbackRepositoryProvider.overrideWithValue(playback),
+        if (lyrics != null)
+          resolvedLyricsProvider.overrideWith((_, _) => lyrics),
+        if (playingTrack != null)
+          trackLyricsProvider(playingTrack.id)
+              .overrideWith((_) => Stream.value(lyrics?.value)),
         playerStateProvider.overrideWith(
-          (_) => Stream.value(const PlayerStateSnapshot()),
+          (_) => Stream.value(PlayerStateSnapshot(currentTrack: playingTrack)),
         ),
         lastScrobbledTrackProvider.overrideWith((_) => Stream.value(null)),
         inlineLyricsEnabledProvider.overrideWith(_NoInlineLyrics.new),
@@ -407,7 +425,7 @@ Future<void> _openJam(
           ),
           child: child!,
         ),
-        home: const NowPlayingPage(),
+        home: home ?? const NowPlayingPage(),
       ),
     ),
   );
@@ -419,6 +437,194 @@ Future<void> _openJam(
 }
 
 void main() {
+  testWidgets(
+    'moment composer keeps chat draft and sends a range without seeking',
+    (tester) async {
+      final room = _Room(chatReplies: true, chatMoments: true)..addTracks();
+      await _openJam(
+        tester,
+        room,
+        lyrics: const AsyncData(null),
+        size: const Size(360, 720),
+        textScale: 1.25,
+        brightness: Brightness.light,
+      );
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      room.receiveChat(1, 'Reply target');
+      await tester.pumpAndSettle();
+      await tester.longPress(_chatMessage('Reply target'));
+      await tester.pumpAndSettle();
+      final roomDraft = find.byWidgetPredicate(
+        (widget) =>
+            widget is CupertinoTextField &&
+            widget.placeholder == 'Message the room…',
+      );
+      await tester.enterText(roomDraft, 'Chat draft');
+      await tester.tap(find.bySemanticsLabel('Add attachment'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share Moment'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share a Moment'), findsOneWidget);
+      await tester.tap(find.text('Segment'));
+      await tester.pumpAndSettle();
+      expect(find.text('Start 0:02'), findsOneWidget);
+      expect(find.text('End 0:14'), findsOneWidget);
+      final caption = find.byWidgetPredicate(
+        (widget) =>
+            widget is CupertinoTextField &&
+            widget.placeholder == 'Add a message (optional)',
+      );
+      await tester.ensureVisible(caption);
+      await tester.tap(caption);
+      await tester.pumpAndSettle();
+      await tester.enterText(caption, 'Range 🎵');
+      await tester.pump();
+      expect(
+        tester.widget<CupertinoTextField>(caption).controller!.text,
+        'Range 🎵',
+      );
+      final share = find.text('Share to Jam');
+      await tester.ensureVisible(share);
+      await tester.tap(share);
+      await tester.pumpAndSettle();
+      final frame = room.chatFrames.last;
+      expect(frame['replyTo'], 1);
+      expect(frame['body'], 'Range 🎵');
+      final moment = frame['moment'] as JamJson;
+      expect(moment['startMs'], 2000);
+      expect(moment['endMs'], 14000);
+      expect(moment['lyrics'], isNull);
+      expect(room.chat.draft, 'Chat draft');
+      expect(room.chat.quote, isNotNull);
+      room.receiveChat(2, 'Range 🎵', sent: frame, moment: moment);
+      await tester.pumpAndSettle();
+      expect(room.chat.quote, isNull);
+      expect(find.text('Share a Moment'), findsNothing);
+      expect(find.text('0:02–0:14'), findsOneWidget);
+      expect(find.text('Open Moment'), findsOneWidget);
+      verifyNever(() => room.jam.roomCommand(any(), data: any(named: 'data')));
+      room.now = room.chat.latestMessage!.expiresAt;
+      room.chat.refreshExpiry();
+      await tester.pumpAndSettle();
+      expect(find.text('Open Moment'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'lyrics long press opens selection and shares plain lines without a timestamp',
+    (tester) async {
+      final room = _Room(chatMoments: true)..addTracks();
+      final track = room.jam.currentMomentTrack!;
+      final lyrics = TrackLyrics(
+        id: 'fictional',
+        trackId: track.id,
+        source: LyricSource.lrclib,
+        isSynchronized: false,
+        rawText: 'Paper windows\nA sun in the corner\nA ladder of light\nRooftops in the rain',
+      );
+      await _openJam(
+        tester,
+        room,
+        openSheet: false,
+        lyrics: AsyncData(lyrics),
+        playingTrack: track,
+        home: LyricsSheet(track: track),
+      );
+      await tester.longPress(find.text('Paper windows'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share This Line'), findsOneWidget);
+      await tester.tap(find.text('Select Multiple Lines'));
+      await tester.pumpAndSettle();
+      expect(find.text('Select Lyrics'), findsOneWidget);
+      await tester.tap(find.text('A sun in the corner').last);
+      await tester.pumpAndSettle();
+      expect(find.text('2 of 4 selected'), findsOneWidget);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      final only = find.text('Share lyrics without a timestamp');
+      await tester.ensureVisible(only);
+      final toggle = find.descendant(
+        of: find.ancestor(of: only, matching: find.byType(Row)).first,
+        matching: find.byType(CupertinoSwitch),
+      );
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      final send = find.text('Share to Jam');
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      final moment = room.chatFrames.last['moment'] as JamJson;
+      expect(moment['startMs'], isNull);
+      expect((moment['lyrics'] as JamJson)['lines'], [
+        'Paper windows',
+        'A sun in the corner',
+      ]);
+      room.receiveChat(1, '', sent: room.chatFrames.last, moment: moment);
+      await tester.pumpAndSettle();
+      room.chat.reset();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'Now Playing track menu opens a moment with timestamp and matched lyrics',
+    (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final room = _Room(chatMoments: true)..addTracks();
+      final track = room.jam.currentMomentTrack!;
+      final lyrics = TrackLyrics(
+        id: 'fictional',
+        trackId: track.id,
+        source: LyricSource.lrclib,
+        isSynchronized: true,
+        lines: const [
+          LyricLine(timestampMs: 1000, text: 'Paper windows'),
+          LyricLine(timestampMs: 4000, text: 'A sun in the corner'),
+          LyricLine(timestampMs: 7000, text: 'A ladder of light'),
+        ],
+      );
+      await _openJam(
+        tester,
+        room,
+        openSheet: false,
+        lyrics: AsyncData(lyrics),
+        database: database,
+        playingTrack: track,
+        home: Consumer(
+          builder: (context, ref, _) => CupertinoButton(
+            onPressed: () => showTrackActionSheet(
+              context: context,
+              track: track,
+              ref: ref,
+              trackContext: TrackActionContext.nowPlaying,
+            ),
+            child: const Text('Open Now Playing actions'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open Now Playing actions'));
+      await tester.pumpAndSettle();
+      final entry = find.text('Share Moment');
+      await tester.ensureVisible(entry);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.text('0:02'), findsOneWidget);
+      expect(find.text('Paper windows'), findsOneWidget);
+      final include = find.byType(CupertinoSwitch);
+      await tester.ensureVisible(include);
+      await tester.tap(include);
+      await tester.pumpAndSettle();
+      expect(find.text('Paper windows'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('chat shares a song, keeps the draft, and opens track actions', (
     tester,
   ) async {

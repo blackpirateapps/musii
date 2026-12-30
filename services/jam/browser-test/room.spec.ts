@@ -1,5 +1,6 @@
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import type { ServerMessage, Session } from '../src/protocol';
+import { fixtures } from '../web/fixtures';
 
 async function create(page: Page): Promise<string> {
   await page.goto('/');
@@ -710,7 +711,7 @@ const smallPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAA
 const photoFile = { name: 'photo.png', mimeType: 'image/png', buffer: smallPhoto };
 const chatButton = (page: Page) => page.locator('#chat-toggle');
 const attachPhoto = async (page: Page, file = photoFile) => {
-  await action(page, 'Attach photo').click();
+  await action(page, 'Add attachment').click();
   await expect(action(page, 'Photo Library')).toBeVisible();
   const chooser = page.waitForEvent('filechooser');
   await action(page, 'Photo Library').click();
@@ -735,7 +736,7 @@ test('temporary photos cross independent browser sessions without interrupting p
     await chatButton(page).click();
     await chatButton(guest).click();
     await guest.locator('#chat-draft').fill('Unsent text');
-    await action(guest, 'Attach photo').click();
+    await action(guest, 'Add attachment').click();
     await expect(action(guest, 'Photo Library')).toBeVisible();
     await guest.keyboard.press('Escape');
     await expect(action(guest, 'Photo Library')).toBeHidden();
@@ -864,4 +865,105 @@ test('temporary photos retry uploads, close on expiry and leave legacy chat usab
   await legacy.locator('#chat-draft').fill('Text after photo');
   await action(legacy, 'Send').click();
   await expect(guest.locator('#chat-messages')).toContainText('Text after photo');
+});
+
+test('song moments preserve chat drafts, replay rich and legacy cards, and use the room clock', async ({ context, page }) => {
+  const invite = await create(page);
+  const guest = await context.newPage();
+  let android: WebSocketRoute | undefined;
+  let state: Extract<ServerMessage, {type: 'room_snapshot'}> | undefined;
+  await guest.routeWebSocket(/\/api\/v1\/rooms\/[^/]+\/ws$/, (route) => {
+    android = route.connectToServer();
+    android.onMessage((text) => {
+      const event = JSON.parse(String(text)) as ServerMessage;
+      if (event.type === 'room_snapshot') state = event;
+      if (event.type === 'chat_message' && event.message.clientId === 'android-expiry') {
+        event.message.acceptedAt = Date.now() - 15 * 60_000 + 3500;
+      }
+      route.send(JSON.stringify(event));
+    });
+  });
+  await join(guest, invite, 'Guest');
+  const legacy = await context.newPage();
+  await legacy.route('**/socket-ticket', (route) => {
+    const {chatSongMoments, momentPlaybackOffsets, ...capabilities} = route.request().postDataJSON();
+    return route.continue({postData: JSON.stringify(capabilities)});
+  });
+  const rotated = page.waitForResponse((reply) => reply.url().endsWith('/rotate-invite'));
+  await action(page, 'New invite').click();
+  await join(legacy, (await (await rotated).json()).inviteUrl, 'Legacy');
+  await action(page, 'Play now').click();
+  await expect(guest.locator('#track')).toContainText('Invincible');
+  await action(page, 'Pause').click();
+  await expect(page.locator('#player-status')).toContainText('Paused');
+  await chatButton(page).click();
+  await chatButton(guest).click();
+  await chatButton(legacy).click();
+  const composer = page.getByLabel('Message the room');
+  await composer.fill('Unsent room draft');
+  await action(page, 'Add attachment').click();
+  await action(page, 'Share Moment').click();
+  const dialog = page.getByRole('dialog', {name: 'Share a Moment'});
+  await dialog.getByLabel('Selection mode').selectOption('segment');
+  await dialog.getByLabel('Segment start').focus();
+  await page.keyboard.press('Home');
+  await dialog.getByLabel('Segment end').evaluate((element: HTMLInputElement) => {
+    element.value = '12000';
+    element.dispatchEvent(new Event('input'));
+  });
+  await dialog.getByLabel('Add a message (optional)').fill('The opening');
+  await action(page, 'Share to Jam').click();
+  await expect(composer).toHaveValue('Unsent room draft');
+  await expect(guest.locator('.chat-moment')).toContainText('0:00–0:12');
+  await expect(legacy.locator('#chat-messages')).toContainText('0:00–0:12');
+  await expect(legacy.locator('.chat-moment')).toHaveCount(0);
+  await expect(page.locator('#player-status')).toContainText('Paused');
+
+  await action(guest, 'Open Moment').click();
+  const guestActions = guest.getByRole('dialog', {name: 'Shared Moment'});
+  await expect(guestActions.getByText('Add to Queue')).toBeVisible();
+  await expect(guestActions.getByText('Jump to Moment')).toHaveCount(0);
+  await guestActions.getByText('Add to Queue').click();
+  await expect(guestActions).toBeHidden();
+  await expect(page.locator('#queue li')).toHaveCount(1);
+
+  const current = state?.currentTrack;
+  expect(current).toBeTruthy();
+  const {videoId, title, artist, durationMs} = current!;
+  const moment = {
+    schemaVersion: 1, track: {videoId, title, artist, durationMs}, startMs: 32500,
+    lyrics: {source: 'lrclib', timing: 'synchronized', lines: ['A quiet picture <b>tilts</b> into the light']},
+  };
+  android!.send(JSON.stringify({type: 'chat_send', clientId: 'android-moment', body: 'A lyric moment', moment}));
+  await expect(page.locator('.chat-moment').last()).toContainText('<b>tilts</b>');
+  expect(await page.locator('.chat-moment b').count()).toBe(0);
+  await expect(legacy.locator('#chat-messages')).not.toContainText('tilts');
+  await action(page, 'Open Moment').last().click();
+  page.once('dialog', (prompt) => prompt.accept());
+  await action(page, 'Jump to Moment').click();
+  await expect(page.getByRole('dialog', {name: 'Shared Moment'})).toBeHidden();
+  await expect.poll(() => state?.active?.positionMs).toBe(32500);
+
+  android!.send(JSON.stringify({type: 'chat_send', clientId: 'android-expiry', body: 'This card expires', moment}));
+  await expect(guest.locator('#chat-messages')).toContainText('This card expires');
+  await action(guest, 'Open Moment').last().click();
+  await expect(guestActions).toBeVisible();
+  await expect(guestActions).toBeHidden({timeout: 7000});
+  await expect(guest.locator('#chat-messages')).not.toContainText('This card expires');
+  await expect(page.locator('#queue li')).toHaveCount(1);
+
+  android!.send(JSON.stringify({
+    type: 'chat_send', clientId: 'different-song-moment', body: 'Try the bridge',
+    moment: {schemaVersion: 1, track: fixtures[1], startMs: 44000},
+  }));
+  const differentCard = page.locator('.chat-message').filter({hasText: 'Try the bridge'});
+  await differentCard.getByRole('button', {name: 'Open Moment'}).click();
+  await action(page, 'Play Next').click();
+  await expect(page.locator('#queue li').first()).toContainText(fixtures[1].title);
+  await expect.poll(() => state?.queue[0]?.initialPositionMs).toBe(44000);
+  await differentCard.getByRole('button', {name: 'Open Moment'}).click();
+  page.once('dialog', (prompt) => prompt.accept());
+  await action(page, 'Play Now').click();
+  await expect(guest.locator('#track')).toContainText(fixtures[1].title);
+  await expect.poll(() => state?.active?.positionMs).toBe(44000);
 });

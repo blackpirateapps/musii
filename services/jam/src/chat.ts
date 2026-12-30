@@ -1,5 +1,5 @@
 import {
-  type ActivityDraft, type ChatActivity, type ChatEvent, type ChatImage, type ChatMessage, type ChatQuote, type Track,
+  type ActivityDraft, type ChatActivity, type ChatEvent, type ChatImage, type ChatMessage, type ChatQuote, type Track, type SongMoment, momentLabel,
   chatCleanupDelayMs, chatMemberLimit, chatRateWindowMs, chatRetentionMs,
   chatRoomLimit, encoder, maxMessageBytes,
 } from './protocol';
@@ -7,39 +7,45 @@ import type { Member } from './reducer';
 
 const metadataKey = 'chat';
 const activityKey = 'chatActivity';
-type ChatMetadata = { sequence: number; cleanupAt: number | null; quotes?: true; media?: true; songs?: true };
-type ChatRow = Omit<ChatMessage, 'quote' | 'kind' | 'media' | 'song'> & {
-  quote?: string | null; media?: string | null; song?: string | null;
+type ChatMetadata = { sequence: number; cleanupAt: number | null; quotes?: true; media?: true; songs?: true; moments?: true };
+type ChatRow = Omit<ChatMessage, 'quote' | 'kind' | 'media' | 'song' | 'moment'> & {
+  quote?: string | null; media?: string | null; song?: string | null; moment?: string | null;
 };
-type ChatCapabilities = { images: boolean; songs: boolean };
+type ChatCapabilities = { images: boolean; songs: boolean; moments: boolean };
 type SendOptions = {
   replyTo?: number;
-  attachment?: { media: ChatImage; song?: never } | { song: Track; media?: never };
+  attachment?: { media: ChatImage; song?: never; moment?: never } | { song: Track; media?: never; moment?: never } | { moment: SongMoment; media?: never; song?: never };
+  validateMoment?: () => boolean;
   onInsert?: (message: ChatMessage) => void;
 };
 type ActivityRow = ChatActivity & { messageSequence: number };
 type SendResult =
   | { message: ChatMessage; duplicate: boolean }
-  | { error: 'CHAT_ID_REUSED' | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_QUOTE_UNAVAILABLE'; retryAt?: number };
+  | { error: 'CHAT_ID_REUSED' | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_QUOTE_UNAVAILABLE' | 'CHAT_INVALID_MOMENT'; retryAt?: number };
 
 const messageColumns = 'sequence, senderId, senderName, body, clientId, acceptedAt';
 
-function fromRow({ quote, media, song, ...row }: ChatRow): ChatMessage {
+function fromRow({ quote, media, song, moment, ...row }: ChatRow): ChatMessage {
   const message = { ...row, ...(quote && { quote: JSON.parse(quote) as ChatQuote }) };
+  if (moment) return { ...message, kind: 'song_moment', moment: JSON.parse(moment) as SongMoment };
   if (song) return { ...message, kind: 'song', song: JSON.parse(song) as Track };
   return media ? { ...message, kind: 'image', media: JSON.parse(media) as ChatImage } : message;
 }
 
 function columns(metadata: ChatMetadata | undefined) {
   return messageColumns + (metadata?.quotes ? ', quote' : '') +
-    (metadata?.media ? ', media' : '') + (metadata?.songs ? ', song' : '');
+    (metadata?.media ? ', media' : '') + (metadata?.songs ? ', song' : '') + (metadata?.moments ? ', moment' : '');
 }
 
-function projectMessage(message: ChatMessage, { images, songs }: ChatCapabilities): ChatMessage {
+function projectMessage(message: ChatMessage, { images, songs, moments }: ChatCapabilities): ChatMessage {
   const { quote } = message;
   const projected = !images && quote?.photoExpiresAt !== undefined
     ? { ...message, quote: { sequence: quote.sequence, senderName: quote.senderName, body: quote.body } }
     : message;
+  if (projected.kind === 'song_moment' && !moments) {
+    const { kind, moment, ...base } = projected;
+    return { ...base, body: momentExcerpt(moment) };
+  }
   if (projected.kind === 'song' && !songs) {
     const { kind, song, ...base } = projected;
     return { ...base, body: `♫ ${song.title}${base.body ? ` · ${base.body}` : ''}` };
@@ -49,6 +55,10 @@ function projectMessage(message: ChatMessage, { images, songs }: ChatCapabilitie
     return { ...base, body: '📷 Photo — update Musii to view' };
   }
   return projected;
+}
+
+function momentExcerpt(moment: SongMoment) {
+  return `♫ ${moment.track.title} · ${momentLabel(moment)}`;
 }
 
 export function projectChat(event: ChatEvent, capabilities: ChatCapabilities): ChatEvent {
@@ -175,11 +185,20 @@ export class RoomChat {
     });
   }
 
+  findMoment(sequence: number, now: number): SongMoment | undefined {
+    if (!this.metadata?.moments) return;
+    const row = this.sql.exec<{ moment: string }>(
+      'SELECT moment FROM chat_messages WHERE sequence = ? AND expiresAt > ? AND moment IS NOT NULL', sequence, now,
+    ).toArray()[0];
+    return row && JSON.parse(row.moment) as SongMoment;
+  }
+
   async accept(sender: Member, clientId: string, body: string, now: number, roomDeadline: number,
-               { replyTo, attachment, onInsert }: SendOptions): Promise<SendResult> {
+               { replyTo, attachment, onInsert, validateMoment }: SendOptions): Promise<SendResult> {
     const metadata = this.metadata;
-    const { media, song } = attachment ?? {};
+    const { media, song, moment } = attachment ?? {};
     const songJson = song ? JSON.stringify(song) : null;
+    const momentJson = moment ? JSON.stringify(moment) : null;
     if (metadata) {
       const row = this.sql.exec<ChatRow>(
         `SELECT ${columns(metadata)}
@@ -188,7 +207,7 @@ export class RoomChat {
       ).toArray()[0];
       if (row) {
         const duplicate = fromRow(row);
-        return duplicate.media?.id === media?.id && (row.song ?? null) === songJson &&
+        return duplicate.media?.id === media?.id && (row.song ?? null) === songJson && (row.moment ?? null) === momentJson &&
           duplicate.body === body && duplicate.quote?.sequence === replyTo
           ? { message: duplicate, duplicate: true } : { error: 'CHAT_ID_REUSED' };
       }
@@ -204,6 +223,7 @@ export class RoomChat {
       if (total >= chatRoomLimit) return { error: 'CHAT_BUFFER_FULL', retryAt: oldestExpiry };
     }
 
+    if (validateMoment && !validateMoment()) return { error: 'CHAT_INVALID_MOMENT' };
     let quote: ChatQuote | undefined;
     if (replyTo !== undefined) {
       const source = metadata && this.sql.exec<ChatRow>(
@@ -212,7 +232,7 @@ export class RoomChat {
       ).toArray()[0];
       if (!source) return { error: 'CHAT_QUOTE_UNAVAILABLE' };
       const original = fromRow(source);
-      const excerpt = original.song?.title ?? original.body;
+      const excerpt = original.moment ? momentExcerpt(original.moment) : original.song?.title ?? original.body;
       const points = [...excerpt];
       quote = {
         sequence: original.sequence, senderName: original.senderName,
@@ -227,7 +247,8 @@ export class RoomChat {
       senderId: sender.memberId, senderName: sender.displayName, body, clientId, acceptedAt: now,
       ...(quote && { quote }),
     };
-    const message: ChatMessage = song ? { ...base, kind: 'song', song }
+    const message: ChatMessage = moment ? { ...base, kind: 'song_moment', moment }
+      : song ? { ...base, kind: 'song', song }
       : media ? { ...base, kind: 'image', media } : base;
     const expiresAt = now + chatRetentionMs;
     const cleanupAt = Math.min(metadata?.cleanupAt ?? Infinity, expiresAt + (media ? 0 : chatCleanupDelayMs));
@@ -245,16 +266,19 @@ export class RoomChat {
       if (quote && !metadata?.quotes) this.sql.exec('ALTER TABLE chat_messages ADD COLUMN quote TEXT');
       if (media && !metadata?.media) this.sql.exec('ALTER TABLE chat_messages ADD COLUMN media TEXT');
       if (song && !metadata?.songs) this.sql.exec('ALTER TABLE chat_messages ADD COLUMN song TEXT');
+      if (moment && !metadata?.moments) this.sql.exec('ALTER TABLE chat_messages ADD COLUMN moment TEXT');
       const next: ChatMetadata = {
         sequence: message.sequence, cleanupAt,
         ...((quote || metadata?.quotes) && { quotes: true }),
         ...((media || metadata?.media) && { media: true }),
         ...((song || metadata?.songs) && { songs: true }),
+        ...((moment || metadata?.moments) && { moments: true }),
       };
       const values: (string | number | null)[] = [message.sequence, message.senderId, message.senderName, message.body, message.clientId, now];
       if (next.quotes) values.push(quote ? JSON.stringify(quote) : null);
       if (next.media) values.push(media ? JSON.stringify(media) : null);
       if (next.songs) values.push(songJson);
+      if (next.moments) values.push(momentJson);
       values.push(expiresAt);
       this.sql.exec(`INSERT INTO chat_messages (${columns(next)}, expiresAt)
         VALUES (${values.map(() => '?').join(', ')})`, ...values);

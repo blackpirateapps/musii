@@ -186,3 +186,14 @@ class TrackLyrics {
   int get hashCode =>
       Object.hash(id, trackId, source, isSynchronized, Object.hashAll(lines));
 }
+
+/// Estimate the sung extent of a parsed line for displays without word timing.
+int estimatedLyricEndMs(List<LyricLine> lines, int index) {
+  final line = lines[index];
+  if (line.hasWords) return line.words.last.endMs;
+  if (index + 1 < lines.length) {
+    final difference = lines[index + 1].timestampMs - line.timestampMs;
+    if (difference > 0) return line.timestampMs + difference.clamp(1200, 4500);
+  }
+  return line.timestampMs + 3500;
+}

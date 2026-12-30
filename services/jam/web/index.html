@@ -66,6 +66,7 @@
         <div id="chat-attachments" hidden>
           <button id="chat-attach" type="button" aria-label="Attach photo" aria-controls="chat-attach-menu" aria-expanded="false">+</button>
           <div id="chat-attach-menu" hidden>
+            <button id="chat-share-moment" type="button" hidden>Share Moment</button>
             <button id="chat-library" type="button"><span class="attach-icon library" aria-hidden="true"></span> Photo Library</button>
             <button id="chat-camera" type="button" hidden><span class="attach-icon camera" aria-hidden="true"></span> Camera</button>
           </div>
@@ -128,6 +129,8 @@
     </div>
     <details><summary>Diagnostics</summary><div class="row"><button id="drop">Drop connection</button><button id="reconnect">Reconnect</button></div><pre id="diagnostics"></pre><button id="copy-diagnostics">Copy diagnostics</button></details>
   </section>
+  <dialog id="chat-moment-compose" aria-label="Share a Moment"></dialog>
+  <dialog id="chat-moment-actions" aria-label="Shared Moment"></dialog>
   <dialog id="chat-photo-compose" aria-labelledby="chat-photo-title">
     <form>
       <div class="photo-header">

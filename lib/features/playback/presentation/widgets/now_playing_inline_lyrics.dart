@@ -185,19 +185,6 @@ class _NowPlayingInlineLyricsState
 
   TrackLyrics? _positionedLyrics;
 
-  int _estimateLineDuration(List<LyricLine> lines, int index) {
-    final line = lines[index];
-    if (line.hasWords) {
-      final actualDuration = line.words.last.endMs - line.timestampMs;
-      return actualDuration > 0 ? actualDuration : 3500;
-    }
-    if (index + 1 < lines.length) {
-      final diff = lines[index + 1].timestampMs - line.timestampMs;
-      if (diff > 0) return diff.clamp(1200, 4500);
-    }
-    return 3500;
-  }
-
   _ReelSlotData _calculateSlotData(List<LyricLine> lines, Duration position) {
     if (lines.isEmpty) {
       return const _ReelSlotData(phase: _ReelPhase.singing, activeIndex: -1);
@@ -227,9 +214,7 @@ class _NowPlayingInlineLyricsState
 
     if (activeIndex >= 0 && activeIndex < lines.length) {
       final current = lines[activeIndex];
-      final lineEndMs = current.hasWords
-          ? current.words.last.endMs
-          : (current.timestampMs + _estimateLineDuration(lines, activeIndex));
+      final lineEndMs = estimatedLyricEndMs(lines, activeIndex);
       final int? nextMs = (activeIndex + 1 < lines.length)
           ? lines[activeIndex + 1].timestampMs
           : null;

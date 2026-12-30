@@ -110,3 +110,13 @@ npx wrangler deploy --dry-run --config wrangler.local.jsonc
 ```
 
 Worker tests advance a fake clock to check exact access expiry, replay, and cleanup retries. Chromium uses isolated local R2 and independent browser sessions. Set `MUSII_PHOTO_SCREENSHOTS` to an existing writable directory to capture the preview, inline photo, and viewer. Verify Android camera, picker, codecs, TalkBack, and audible playback separately using the [photo smoke test](../services/jam/README.md#photo-smoke-tests).
+
+
+## Jam moment checks
+
+- Run `flutter test --no-pub test/unit/jam_moment_test.dart test/widget/jam_sheet_test.dart`. Use fictional lyrics in new fixtures. The tests cover wire data, selection boundaries, date-based expiry, and the three Android entry points.
+- In `services/jam`, run `npm run check`, `npm test`, and `npm run test:browser`. The Worker suite covers SQLite changes, per-socket fallback, idempotency, authorization, stale seeks, expiry, and occurrence offsets. Chromium covers two-way sharing, chat draft preservation, safe lyric rendering, and playback actions with independent participants.
+- On an Android phone and a browser, share a timestamp at zero and near the end of a song, and share an instrumental segment. Adjust the memo timestamp while playback continues. Switch tracks while the composer is open, then send the captured moment. Repeat with a paused song, a narrow screen, large text, both themes, TalkBack, and the keyboard visible. Confirm dismissing a draft preserves any separate Room Chat text and reply.
+- On Android, verify automatic lyric matching for a line-timed and a word-timed song. Select four consecutive lines, try to select a fifth, and deselect from each end. Share plain lyrics with and without a timestamp. Try a source change, an unavailable provider and a retry. Verify the sender and recipient both see the actual permitted excerpt and label when it was selected manually.
+- Repeat as host, guest with playback controls, and guest with controls off. Open a card and cancel the shared seek. Change the active song right before a seek confirmation. Queue the same recording with two different timestamps and reorder it before playback. Confirm activation starts at each occurrence's offset, pause and resume follow the current room position, and expiry removes the cards while queued occurrences remain.
+- Run mixed-version checks with a previous APK in either role and repeat with a browser on the same Worker. Drop the connection before an acknowledgement and retry against replay. Hold an action sheet open until expiry. Verify saved state on Android and audible starts in the browser’s visible YouTube player. Use a GitHub Actions APK for device testing.
