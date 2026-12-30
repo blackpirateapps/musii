@@ -28,11 +28,13 @@
     { "name": "PROFILE_LIMIT", "namespace_id": "19403", "simple": { "limit": 180, "period": 60 } },
     { "name": "PROFILE_AUTH_LIMIT", "namespace_id": "19404", "simple": { "limit": 8, "period": 60 } }
   ],
-  "vars": { "MUSII_PROFILES": "enabled", "JAM_CHAT_IMAGES": "disabled" },
+  "vars": { "MUSII_PROFILES": "enabled", "JAM_CHAT_IMAGES": "enabled" },
   "d1_databases": [
     { "binding": "ACCOUNT_DB", "database_name": "musii-accounts-production", "database_id": "030fa35c-4ad4-4216-8075-62677d14c7ca" }
   ],
-  // Enable JAM_CHAT_IMAGES and add the private JAM_MEDIA_BUCKET binding after bucket setup.
-  "r2_buckets": [{ "binding": "PROFILE_AVATARS", "bucket_name": "musii-avatars-production" }],
+  "r2_buckets": [
+    { "binding": "PROFILE_AVATARS", "bucket_name": "musii-avatars-production" },
+    { "binding": "JAM_MEDIA_BUCKET", "bucket_name": "musii-jam-media-production" }
+  ],
   "triggers": { "crons": ["*/5 * * * *"] }
 }

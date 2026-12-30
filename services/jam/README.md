@@ -79,7 +79,7 @@ Reservations last five minutes. Published media expires 15 minutes after server 
 
 The local config binds `musii-jam-media-local` with `JAM_CHAT_IMAGES=enabled` and uses Wrangler’s local emulator. For a persistent test Worker, use a separate Standard R2 bucket and separate Wrangler configuration. Automated tests use isolated local storage.
 
-Production configuration leaves the feature disabled pending maintainer setup. For an authorized rollout, create a private **R2 Standard** bucket and set a one-day expiration rule for the `jam-media/` prefix. Keep the public development URL and custom domains disabled for this bucket. From `services/jam`, use the production account for this step. [R2 bindings](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/) · [R2 object lifecycle rules](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
+The production configuration enables photos and binds the private **R2 Standard** bucket `musii-jam-media-production`. It uses a one-day backup expiration rule for the `jam-media/` prefix. Keep the public development URL and custom domains disabled for this bucket. To set up an independent deployment, run these commands from `services/jam` with your own bucket name. [R2 bindings](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/) · [R2 object lifecycle rules](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
 
 ```sh
 npx wrangler r2 bucket create musii-jam-media-production --storage-class Standard
@@ -87,7 +87,7 @@ npx wrangler r2 bucket lifecycle add musii-jam-media-production jam-media-backst
 npx wrangler r2 bucket lifecycle list musii-jam-media-production
 ```
 
-Add `{ "binding": "JAM_MEDIA_BUCKET", "bucket_name": "musii-jam-media-production" }` to the existing production `r2_buckets` array and set `JAM_CHAT_IMAGES` to `enabled` in `vars`. Bind the matching isolated bucket in each test environment where photos are enabled. Deploy the Worker and bundled browser first. Verify text chat with a previous APK before distributing the updated APK. Monitor storage size, R2 Class A/B operations, Worker CPU and errors on uploads, and Durable Object alarm retries. A `Jam media cleanup will retry` warning records the batch size for a failed R2 delete. The lifecycle rule backs up application cleanup and can run on a longer schedule. [Wrangler R2 commands](https://developers.cloudflare.com/workers/wrangler/commands/r2/)
+Bind the bucket as `JAM_MEDIA_BUCKET` and set `JAM_CHAT_IMAGES` to `enabled` in `vars`. Bind the matching isolated bucket in each test environment where photos are enabled. Deploy the Worker and bundled browser first. Verify text chat with a previous APK before distributing the updated APK. Monitor storage size, R2 Class A/B operations, Worker CPU and errors on uploads, and Durable Object alarm retries. A `Jam media cleanup will retry` warning records the batch size for a failed R2 delete. The lifecycle rule backs up application cleanup and can run on a longer schedule. [Wrangler R2 commands](https://developers.cloudflare.com/workers/wrangler/commands/r2/)
 
 | Optional environment variable | Default |
 | --- | --- |
