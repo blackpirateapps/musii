@@ -2055,3 +2055,141 @@ test('temporary photos leave playback commands available during upload and revok
   assert.equal((await mediaRequest(mf, guest, 'POST', '/' + id + '/finalize', {})).status, 401);
   assert.equal((await (await mf.getR2Bucket('JAM_MEDIA_BUCKET')).list()).objects.length, 0);
 });
+
+test('moments share chat sequencing, enforce bounds, and replay per socket after migration', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {displayName: 'Host', initialTrack: fixtures[0]})).json() as Session;
+  const guest = await joinMediaRoom(mf, host);
+  const legacy = await attach(mf, host);
+  const rich = await connectMoments(mf, guest, false);
+  assert.equal((await legacy.until(snapshot)).chatSongMoments, undefined);
+  const initial = await rich.until(snapshot);
+  assert.equal(initial.chatSongMoments, true);
+  assert.equal(initial.momentPlaybackOffsets, undefined);
+  await Promise.all([syncChat(legacy), syncChat(rich)]);
+
+  say(legacy, 'before-moment', 'Listen for the change');
+  await chatAck(legacy, 'before-moment', 1);
+  const moment = {
+    schemaVersion: 1, track: fixtures[0], startMs: 84000, endMs: 90000,
+    lyrics: {source: 'lrclib', timing: 'synchronized', lines: ['We count the roads beneath the glass', 'A paper sun turns slowly ✨']},
+  };
+  const outgoing = {type: 'chat_send', clientId: 'moment', body: 'On my way\r\n🌙', replyTo: 1, moment};
+  legacy.send(outgoing);
+  await chatError(legacy, 'moment', 'CHAT_INVALID_MOMENT');
+  for (const [i, malformed] of [
+    {...moment, schemaVersion: 2},
+    {...moment, startMs: -1},
+    {...moment, startMs: 100.1},
+    {...moment, endMs: moment.startMs},
+    {...moment, endMs: moment.track.durationMs + 1},
+    {...moment, endMs: moment.startMs + 60_001},
+    {...moment, track: {...moment.track, artwork: 'invalid'}},
+    {...moment, lyrics: {...moment.lyrics, source: 'embedded_plain'}},
+    {...moment, lyrics: {...moment.lyrics, lines: Array(5).fill('Line')}},
+    {...moment, lyrics: {...moment.lyrics, lines: ['💫'.repeat(350)]}},
+  ].entries()) {
+    rich.send({...outgoing, clientId: 'invalid-' + i, moment: malformed});
+    await chatError(rich, 'invalid-' + i, 'CHAT_INVALID_MOMENT');
+  }
+
+  rich.send(outgoing);
+  await chatAck(rich, 'moment', 2);
+  const message = (event: ServerMessage): event is Extract<ChatEvent, {type: 'chat_message'}> =>
+    event.type === 'chat_message' && event.message.sequence === 2;
+  const accepted = (await rich.until(message)).message;
+  assert.equal(accepted.kind, 'song_moment');
+  assert.deepEqual(accepted.moment, moment);
+  assert.equal(accepted.body, 'On my way\n🌙');
+  assert.equal(accepted.quote?.body, 'Listen for the change');
+  const fallback = (await legacy.until(message)).message;
+  assert.equal(fallback.moment, undefined);
+  assert.equal(fallback.clientId, accepted.clientId);
+  assert.equal(fallback.body, '♫ ' + moment.track.title + ' · 1:24–1:30');
+  assert.equal((await rich.until(snapshot)).playbackRevision, initial.playbackRevision);
+
+  const returning = await connectMoments(mf, guest);
+  await syncChat(returning);
+  assert.deepEqual(replayed(returning)[1], accepted);
+  returning.send(outgoing);
+  await chatAck(returning, 'moment', 2);
+  returning.send({...outgoing, body: 'Different'});
+  await chatError(returning, 'moment', 'CHAT_ID_REUSED');
+  returning.send({type: 'chat_send', clientId: 'lyric-only', body: '', replyTo: 2, moment: {
+    schemaVersion: 1, track: fixtures[0], lyrics: {...moment.lyrics, timing: 'manual'},
+  }});
+  await chatAck(returning, 'lyric-only', 3);
+  const reply = await returning.until((event): event is Extract<ChatEvent, {type: 'chat_message'}> =>
+    event.type === 'chat_message' && event.message.clientId === 'lyric-only');
+  assert.equal(reply.message.quote?.body, fallback.body);
+  assert.equal(reply.message.moment?.startMs, undefined);
+});
+
+async function connectMoments(mf: Miniflare, session: Session, offsets = true) {
+  const response = await post(mf, '/' + session.roomId + '/socket-ticket', {
+    chatSongMoments: true, momentPlaybackOffsets: offsets,
+  }, session);
+  assert.equal(response.status, 200);
+  return attach(mf, session, (await response.json() as {ticket: string}).ticket);
+}
+
+test('moment playback uses authoritative occurrence starts, guards stale seeks, and expires only the chat row', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {displayName: 'Host', initialTrack: fixtures[0]})).json() as Session;
+  const guest = await joinMediaRoom(mf, host);
+  const leader = await connectMoments(mf, host);
+  const listener = await connectMoments(mf, guest);
+  const base = Date.now();
+  await setClock(mf, host, base);
+  await Promise.all([syncChat(leader), syncChat(listener)]);
+  const original = await leader.until(snapshot);
+  for (const [index, track, startMs] of [
+    [1, fixtures[0], 12_000], [2, fixtures[1], 35_000], [3, fixtures[1], 51_000],
+  ] as const) {
+    listener.send({type: 'chat_send', clientId: 'moment-' + index, body: '',
+      moment: {schemaVersion: 1, track, startMs}});
+    await chatAck(listener, 'moment-' + index, index);
+  }
+  const send = (peer: Peer, commandId: string, data: Record<string, unknown>, revision?: number) => {
+    peer.send({type: 'command', commandId, action: 'songMoment', data, expectedPlaybackRevision: revision});
+    return peer.until((event): event is Ack => event.type === 'command_ack' && event.commandId === commandId);
+  };
+  assert.equal((await send(listener, 'forbidden', {sequence: 2, operation: 'next'})).code, 'HOST_ONLY');
+  assert.equal((await send(listener, 'append', {sequence: 2, operation: 'append'})).accepted, true);
+  assert.equal((await send(leader, 'next', {sequence: 3, operation: 'next'})).accepted, true);
+  const queued = await leader.until((event): event is Snapshot => snapshot(event) && event.queue.length === 2);
+  assert.deepEqual(queued.queue.map((item) => item.initialPositionMs), [51_000, 35_000]);
+  assert.equal(queued.active?.entryId, original.active?.entryId);
+  assert.equal((await send(leader, 'stale', {sequence: 1, operation: 'jump', entryId: queued.queue[0].entryId},
+    queued.playbackRevision)).code, 'STALE_PLAYBACK');
+  assert.equal((await send(leader, 'jump', {sequence: 1, operation: 'jump', entryId: original.active!.entryId},
+    queued.playbackRevision)).accepted, true);
+  const seek = await leader.until((event): event is Snapshot => snapshot(event) && event.pending?.positionMs === 12_000);
+  await setClock(mf, host, seek.pending!.effectiveAtServerMs, true);
+  const authoritative = await leader.until((event): event is Snapshot => snapshot(event) && event.active?.positionMs === 12_000);
+  const legacy = await attach(mf, guest);
+  assert.equal((await legacy.until(snapshot)).active?.positionMs, 12_000);
+  const start = await send(leader, 'play-different', {sequence: 2, operation: 'now'}, authoritative.playbackRevision);
+  assert.equal(start.accepted, true);
+  const started = await leader.until((event): event is Snapshot => snapshot(event) && event.active?.videoId === fixtures[1].videoId);
+  assert.equal(started.active?.positionMs, 35_000);
+  assert.deepEqual(started.queue.map((item) => item.initialPositionMs), [51_000, 35_000]);
+  await setClock(mf, host, started.active!.effectiveAtServerMs + 1000, true);
+  assert.equal((await legacy.until((event): event is Snapshot =>
+    snapshot(event) && event.active?.videoId === fixtures[1].videoId)).active?.positionMs, 35_000);
+
+  // Keep the members connected by renewing their leases while the room plays out.
+  for (let delta = 40_000; delta <= chatRetentionMs; delta += 40_000) {
+    await setClock(mf, host, base + delta);
+    await Promise.all([heartbeat(leader, base + delta), heartbeat(legacy, base + delta)]);
+  }
+  await setClock(mf, host, base + chatRetentionMs);
+  const recovered = await connectMoments(mf, guest);
+  await syncChat(recovered);
+  assert.deepEqual(replayed(recovered), []);
+  assert.equal((await send(recovered, 'expired', {sequence: 2, operation: 'append'})).code, 'MOMENT_EXPIRED');
+  await setClock(mf, host, base + chatRetentionMs + chatCleanupDelayMs, true);
+  assert.equal((await setClock(mf, host, base + chatRetentionMs + chatCleanupDelayMs)).rows, 0);
+});

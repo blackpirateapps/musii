@@ -12,6 +12,7 @@ import '../../../../core/error/failures.dart';
 import '../../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../../jam/domain/jam_protocol.dart';
 import '../../../jam/presentation/jam_providers.dart';
+import '../../../jam/presentation/jam_moment_sheet.dart';
 import '../../../jam/presentation/jam_sheet.dart';
 import '../../../listenbrainz/data/listenbrainz_api.dart';
 import '../../../listenbrainz/presentation/listenbrainz_links.dart';
@@ -472,6 +473,31 @@ class _TrackOverflowSheetState extends ConsumerState<TrackOverflowSheet> {
             leading: const Icon(CupertinoIcons.share, size: 22),
             onPressed: () =>
                 _run(() => showYouTubeSongShare(widget.origin, link)),
+          ),
+        ],
+        if (_nowPlaying &&
+            youtube &&
+            ref.read(jamControllerProvider)?.chat.supportsMoments == true) ...[
+          const _SheetDivider(),
+          _SheetRow(
+            title: 'Share Moment',
+            leading: const Icon(CupertinoIcons.clock, size: 22),
+            onPressed: () {
+              final controller = ref.read(jamControllerProvider);
+              if (controller == null ||
+                  !controller.chat.canShareMoment ||
+                  controller.currentMomentTrack?.youtubeVideoId !=
+                      _track.youtubeVideoId) {
+                return;
+              }
+              _run(
+                () => showJamMomentComposer(
+                  widget.origin,
+                  controller,
+                  track: _track,
+                ),
+              );
+            },
           ),
         ],
         const _SheetDivider(),

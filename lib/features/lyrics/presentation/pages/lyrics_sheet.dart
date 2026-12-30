@@ -8,11 +8,12 @@ import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/widgets/cupertino_modal_sheet.dart';
 import '../../../jam/presentation/jam_providers.dart';
+import '../../../jam/presentation/jam_moment_sheet.dart';
+import '../../../jam/domain/jam_moment.dart';
 import '../../../library/domain/entities/music_entities.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../data/online_lyrics_client.dart';
 import '../../domain/entities/lyric_model.dart';
-import '../../domain/services/lrc_parser.dart';
 import '../widgets/lyric_line_widget.dart';
 import '../widgets/lyrics_artwork_backdrop.dart';
 import '../widgets/lyrics_source_picker.dart';
@@ -22,6 +23,8 @@ void showLyricsSheet(
   BuildContext context,
   Track track, {
   bool followPlayback = false,
+  int? initialPosition,
+  bool readOnly = false,
 }) {
   final showSheet = followPlayback
       ? showCupertinoModalSheet
@@ -47,6 +50,8 @@ void showLyricsSheet(
         return LyricsSheet(
           key: ValueKey(displayedTrack.id),
           track: displayedTrack,
+          initialPosition: initialPosition,
+          readOnly: readOnly,
         );
       },
     ),
@@ -56,7 +61,15 @@ void showLyricsSheet(
 class LyricsSheet extends ConsumerStatefulWidget {
   final Track track;
 
-  const LyricsSheet({super.key, required this.track});
+  const LyricsSheet({
+    super.key,
+    required this.track,
+    this.initialPosition,
+    this.readOnly = false,
+  });
+
+  final int? initialPosition;
+  final bool readOnly;
 
   @override
   ConsumerState<LyricsSheet> createState() => _LyricsSheetState();
@@ -80,6 +93,8 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   bool _animateAlignment = false;
   LyricSource? _previewSource;
   LyricsRequest? _request;
+  late bool _locatingSharedLine = widget.initialPosition != null;
+  late bool _showingSharedLine = widget.initialPosition != null;
 
   @override
   void dispose() {
@@ -118,7 +133,9 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
 
   void _alignActiveLine({required bool animate}) {
     final index = _activeIndex;
-    if (_userScrolledManually || !_scrollController.hasClients || index < 0) {
+    if ((_userScrolledManually && !_locatingSharedLine) ||
+        !_scrollController.hasClients ||
+        index < 0) {
       return;
     }
 
@@ -146,6 +163,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                 row.size.height / 2 -
                 viewport.size.height * _followAnchor)
             .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (_showingSharedLine) _locatingSharedLine = false;
     if ((position.pixels - target).abs() < 0.5) return;
     if (animate && !MediaQuery.disableAnimationsOf(context)) {
       unawaited(
@@ -161,6 +179,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   }
 
   void _seekToLine(int index, LyricLine line) {
+    if (widget.readOnly) return;
     final jam = ref.read(jamControllerProvider);
     if (jam?.joined == true && jam?.controlsPlayback != true) return;
     if (ref.read(playerStateProvider).value?.currentTrack?.id !=
@@ -172,7 +191,8 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
           .read(playbackRepositoryProvider)
           .seek(Duration(milliseconds: line.timestampMs)),
     );
-    if (jam?.joined == true) return;
+    if (jam?.joined == true && !_showingSharedLine) return;
+    _showingSharedLine = false;
     setState(() {
       _userScrolledManually = false;
       _activeIndex = index;
@@ -180,48 +200,114 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
     _scheduleAlignment();
   }
 
-  Widget _buildTimedLyrics(
-    List<LyricLine> lines, {
-    required bool isCurrentTrack,
-  }) {
+  Widget _shareableLine(
+    TrackLyrics lyrics,
+    int index,
+    String text,
+    Widget child,
+  ) {
+    final jam = ref.read(jamControllerProvider);
+    if (widget.readOnly ||
+        jam == null ||
+        !jam.chat.supportsMoments ||
+        widget.track.youtubeVideoId == null ||
+        !jamCanShareLyrics(lyrics.source) ||
+        text.trim().isEmpty) {
+      return child;
+    }
+    Future<void> menu() async {
+      if (!jam.chat.canShareMoment) return;
+      final track = widget.track;
+      final multiple = await showCupertinoModalPopup<bool>(
+        context: context,
+        builder: (context) => CupertinoActionSheet(
+          actions: [
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Share This Line'),
+            ),
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Select Multiple Lines'),
+            ),
+          ],
+          cancelButton: CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ),
+      );
+      if (multiple == null || !mounted) return;
+      await showJamMomentComposer(
+        context,
+        jam,
+        track: track,
+        lyrics: lyrics,
+        line: index,
+        selectMultiple: multiple,
+      );
+    }
+
+    return Semantics(
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'Share lyrics'): menu,
+      },
+      child: GestureDetector(
+        onLongPress: menu,
+        behavior: HitTestBehavior.opaque,
+        child: child,
+      ),
+    );
+  }
+
+  Widget _buildTimedLyrics(TrackLyrics lyrics, {required bool isCurrentTrack}) {
     final jam = ref.watch(jamControlsProvider).value;
-    final canSeek = isCurrentTrack && (jam?.joined != true || jam!.transport);
+    final lines = lyrics.lines;
+    final canSeek =
+        !widget.readOnly &&
+        isCurrentTrack &&
+        (jam?.joined != true || jam!.transport);
     final anchor = _anchorIndex.clamp(0, lines.length - 1);
     final centerKey = ValueKey(('lyrics-after', anchor));
     const horizontalPadding = EdgeInsets.symmetric(horizontal: AppSpacing.xl);
 
     Widget row(int index) {
       final line = lines[index];
-      return LyricLineWidget(
-        key: _getKeyForIndex(index),
-        line: line.text.isEmpty
-            ? LyricLine(
-                timestampMs: line.timestampMs,
-                text: '♪',
-                sequence: line.sequence,
-              )
-            : line,
-        isActive: index == _activeIndex,
-        isDark: true,
-        enableScale: false,
-        enableSimulatedLineSweep: false,
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        activeStyle: const TextStyle(
-          fontSize: 26,
-          fontWeight: FontWeight.w800,
-          height: 1.22,
-          color: CupertinoColors.white,
+      return _shareableLine(
+        lyrics,
+        index,
+        line.text,
+        LyricLineWidget(
+          key: _getKeyForIndex(index),
+          line: line.text.isEmpty
+              ? LyricLine(
+                  timestampMs: line.timestampMs,
+                  text: '♪',
+                  sequence: line.sequence,
+                )
+              : line,
+          isActive: index == _activeIndex,
+          isDark: true,
+          enableScale: false,
+          enableSimulatedLineSweep: false,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          activeStyle: const TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.w800,
+            height: 1.22,
+            color: CupertinoColors.white,
+          ),
+          inactiveStyle: const TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.w500,
+            height: 1.28,
+            color: _secondaryText,
+          ),
+          nextLineTimestampMs: index + 1 < lines.length
+              ? lines[index + 1].timestampMs
+              : null,
+          onTap: canSeek ? () => _seekToLine(index, line) : null,
         ),
-        inactiveStyle: const TextStyle(
-          fontSize: 19,
-          fontWeight: FontWeight.w500,
-          height: 1.28,
-          color: _secondaryText,
-        ),
-        nextLineTimestampMs: index + 1 < lines.length
-            ? lines[index + 1].timestampMs
-            : null,
-        onTap: canSeek ? () => _seekToLine(index, line) : null,
       );
     }
 
@@ -300,13 +386,14 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
     }
     final result = ref.watch(resolvedLyricsProvider(request));
     final lyrics = result.isLoading ? null : result.value;
-    if (!isCurrentTrack) {
+    if (!isCurrentTrack && !_showingSharedLine) {
       _activeIndex = -1;
       _positionedLines = null;
     }
 
     ref.listen<Duration>(playbackPositionProvider, (prev, next) {
-      if (ref.read(playerStateProvider).value?.currentTrack?.id != track.id ||
+      if (_showingSharedLine ||
+          ref.read(playerStateProvider).value?.currentTrack?.id != track.id ||
           lyrics?.isSynchronized != true) {
         return;
       }
@@ -326,11 +413,22 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
       }
     });
 
-    if (isCurrentTrack &&
+    if ((isCurrentTrack || _showingSharedLine) &&
         lyrics?.isSynchronized == true &&
         !identical(_positionedLines, lyrics!.lines)) {
       _positionedLines = lyrics.lines;
-      _activeIndex = lyrics.findActiveIndex(ref.read(playbackPositionProvider));
+      final initial = widget.initialPosition;
+      _activeIndex = lyrics.findActiveIndex(
+        _showingSharedLine && initial != null
+            ? Duration(milliseconds: initial)
+            : ref.read(playbackPositionProvider),
+      );
+      if (_showingSharedLine && _activeIndex >= 0) {
+        _anchorIndex = _activeIndex;
+        _locatingSharedLine = true;
+        _userScrolledManually = true;
+        _scheduleAlignment(animate: false);
+      }
       if (!_userScrolledManually && _activeIndex >= 0) {
         _scheduleAlignment(animate: false);
       }
@@ -608,11 +706,10 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
       );
     }
     if (lyrics.isSynchronized && lyrics.lines.isNotEmpty) {
-      return _buildTimedLyrics(lyrics.lines, isCurrentTrack: isCurrentTrack);
+      return _buildTimedLyrics(lyrics, isCurrentTrack: isCurrentTrack);
     }
 
-    final raw = lyrics.rawText;
-    final lines = raw == null ? lyrics.lines : LrcParser.parse(raw).lines;
+    final lines = jamMomentLines(lyrics);
     return ListView.builder(
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(
@@ -626,15 +723,20 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
         final text = lines[index].text;
         return text.isEmpty
             ? const SizedBox(height: AppSpacing.sm)
-            : Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: Text(
-                  text,
-                  style: const TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w500,
-                    height: 1.4,
-                    color: _secondaryText,
+            : _shareableLine(
+                lyrics,
+                index,
+                text,
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Text(
+                    text,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w500,
+                      height: 1.4,
+                      color: _secondaryText,
+                    ),
                   ),
                 ),
               );
@@ -674,7 +776,16 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   Widget _returnToLine() => CupertinoButton(
     padding: EdgeInsets.zero,
     onPressed: () {
-      setState(() => _userScrolledManually = false);
+      setState(() {
+        _userScrolledManually = false;
+        _showingSharedLine = false;
+        if (_positionedLines case final lines?) {
+          _activeIndex = TrackLyrics.calculateActiveIndex(
+            lines,
+            ref.read(playbackPositionProvider),
+          );
+        }
+      });
       if (_activeIndex >= 0) _scheduleAlignment();
     },
     child: DecoratedBox(

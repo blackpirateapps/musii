@@ -109,7 +109,8 @@ enum JamAction {
   passTurn,
   pickTurn,
   setSleepTimer,
-  cancelSleepTimer;
+  cancelSleepTimer,
+  songMoment;
 
   bool get isSongTurn => switch (this) {
     giveTurn || endTurn || passTurn || pickTurn => true,
@@ -164,6 +165,7 @@ class JamEntry {
     this.addedBy,
     this.pickedBy,
     this.automatic = false,
+    this.initialPositionMs = 0,
   });
 
   factory JamEntry.fromJson(JamJson data) => JamEntry(
@@ -175,6 +177,7 @@ class JamEntry {
     addedBy: _credit(data['addedBy']),
     pickedBy: _credit(data['pickedBy']),
     automatic: data['addedBy'] == 'system',
+    initialPositionMs: data['initialPositionMs'] as int? ?? 0,
   );
 
   final String id;
@@ -185,6 +188,7 @@ class JamEntry {
   final JamCredit? addedBy;
   final JamCredit? pickedBy;
   final bool automatic;
+  final int initialPositionMs;
 
   String get thumbnailUrl => 'https://i.ytimg.com/vi/$videoId/mqdefault.jpg';
 
@@ -234,13 +238,17 @@ class JamEntry {
     );
   }
 
-  static JamJson? trackPayload(Track? track, {int? durationMs}) {
+  static JamJson? trackPayload(
+    Track? track, {
+    int? durationMs,
+    bool allowUnknownDuration = false,
+  }) {
     final videoId = track?.youtubeVideoId;
     final duration = durationMs ?? track?.durationMs ?? 0;
     if (track == null ||
         videoId == null ||
         !_videoId.hasMatch(videoId) ||
-        duration <= 0 ||
+        duration < (allowUnknownDuration ? 0 : 1) ||
         duration > 7200000) {
       return null;
     }
@@ -397,6 +405,8 @@ class JamSnapshot {
       supportsChatTyping = data['chatTyping'] == true,
       supportsChatImages = data['chatImages'] == true,
       supportsChatSongs = data['chatSongs'] == true,
+      supportsChatSongMoments = data['chatSongMoments'] == true,
+      supportsMomentPlaybackOffsets = data['momentPlaybackOffsets'] == true,
       supportsReactions = data['songReactions'] == true,
       reactions = data['songReactions'] == true
           ? _optional(data['songReactionState'], JamReactionState.fromJson)
@@ -446,6 +456,8 @@ class JamSnapshot {
   final bool supportsChatTyping;
   final bool supportsChatImages;
   final bool supportsChatSongs;
+  final bool supportsChatSongMoments;
+  final bool supportsMomentPlaybackOffsets;
   final bool supportsReactions;
   final JamReactionState? reactions;
   final bool supportsSleepTimer;
@@ -573,6 +585,8 @@ class JamClock {
 }
 
 String jamStatusMessage(String? code) => switch (code) {
+  'MOMENT_EXPIRED' => 'This moment has expired.',
+  'MOMENT_UNAVAILABLE' => 'This recording is unavailable at that timestamp.',
   'ROOM_ENDED' => 'The Jam ended.',
   'HOST_LEFT' => 'The host ended the Jam.',
   'SLEEP_JAM_ENDED' => 'The host’s sleep timer ended the Jam.',

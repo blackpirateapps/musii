@@ -1,22 +1,24 @@
 import {
-  type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote, type MemberView, type Snapshot,
-  chatBody, chatRetryMs, chatTypingIdleMs, chatTypingLeaseMs, chatTypingRefreshMs,
+  type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote, type MemberView, type Snapshot, type SongMoment, type MomentCommand,
+  chatBody, chatRetentionMs, chatRetryMs, chatTypingIdleMs, chatTypingLeaseMs, chatTypingRefreshMs,
 } from '../src/protocol';
+import { momentCard, momentExcerpt, type MomentRoom, WebChatMoments } from './chat-moments';
 import { type PhotoAccess, WebChatPhotos } from './chat-photos';
 
 type ChatState = 'offline' | 'loading' | 'reconnecting' | 'ready' | 'unavailable';
 type ChatRequest =
   | { type: 'chat_sync'; after?: number; activityAfter?: number }
-  | { type: 'chat_send'; clientId: string; body: string; replyTo?: number }
+  | { type: 'chat_send'; clientId: string; body: string; replyTo?: number; moment?: SongMoment }
   | { type: 'chat_typing'; active: boolean };
 type Pending = {
   clientId: string; body: string; firstAttempt: number; sending: boolean;
-  error?: string; retryAt?: number; quote?: ChatQuote;
+  error?: string; retryAt?: number; quote?: ChatQuote; moment?: SongMoment;
 };
 
 const chatElement = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const typerNames = new Intl.ListFormat('en');
 const labels: Record<string, string> = {
+  CHAT_INVALID_MOMENT: 'This moment could not be shared.',
   CHAT_INVALID_BODY: 'Use up to 500 characters of plain text.',
   CHAT_INVALID_ID: 'This message could not be sent.',
   CHAT_ID_REUSED: 'This message ID is already in use.',
@@ -51,6 +53,7 @@ function quotePreview(quote: ChatQuote, composing = false) {
 
 export class WebRoomChat {
   readonly photos: WebChatPhotos;
+  private readonly moments: WebChatMoments;
   private readonly toggle = chatElement<HTMLButtonElement>('chat-toggle');
   private readonly panel = chatElement('room-chat');
   private readonly history = chatElement('chat-history');
@@ -80,6 +83,7 @@ export class WebRoomChat {
   private supportsReplies = false;
   private supportsTyping = false;
   private supportsImages = false;
+  private supportsMoments = false;
   private sendTimer?: ReturnType<typeof setTimeout>;
   private syncTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -91,16 +95,13 @@ export class WebRoomChat {
     private readonly name: (member: MemberView) => string,
     photoAccess: () => PhotoAccess | undefined,
     private readonly now: () => number,
+    private readonly momentRoom: () => MomentRoom,
+    momentAction: (data: MomentCommand, revision?: number) => Promise<string | undefined>,
   ) {
     this.photos = new WebChatPhotos(
       photoAccess, now, () => this.quote,
       (quote) => { if (quote === this.quote) this.setQuote(); },
-      (sequence) => {
-        this.incomingSequences.delete(sequence);
-        this.incoming = Math.max(0, ...this.incomingSequences);
-        if (this.lastMessage?.sequence === sequence) this.lastMessage = undefined;
-        this.render();
-      },
+      (sequence) => this.removeExpired(sequence),
       recover, () => this.jump(),
       (message) => {
         const author = document.createDocumentFragment();
@@ -115,6 +116,17 @@ export class WebRoomChat {
         return author;
       },
     );
+    this.moments = new WebChatMoments(now, momentRoom, momentAction, (sequence) => this.removeExpired(sequence));
+    chatElement('chat-share-moment').onclick = () => {
+      this.photos.closeMenu();
+      const quote = this.quote;
+      this.moments.openComposer((moment, body) => {
+        if (!this.canShareMoment) return false;
+        this.stopTyping();
+        this.startPending(body, quote, moment);
+        return true;
+      }, () => this.canShareMoment, quote?.senderName);
+    };
     this.toggle.onclick = () => this.setOpen(this.panel.hidden);
     chatElement('chat-close').onclick = () => this.setOpen(false);
     chatElement('chat-new').onclick = () => this.jump();
@@ -123,7 +135,9 @@ export class WebRoomChat {
     this.retry.onclick = () => this.sendPending();
     this.sendWithoutQuote.onclick = () => {
       if (this.state !== 'ready' || this.pending?.error !== 'CHAT_QUOTE_UNAVAILABLE') return;
-      this.startPending(this.pending.body);
+      const { body, quote, moment } = this.pending;
+      if (moment && quote === this.quote) this.setQuote();
+      this.startPending(body, undefined, moment);
     };
     chatElement('chat-cancel-quote').onclick = () => {
       this.setQuote();
@@ -173,6 +187,9 @@ export class WebRoomChat {
       this.supportsImages = images;
       this.photos.enable(images, this.state === 'ready');
     }
+    const momentsChanged = this.supportsMoments !== (snapshot?.chatSongMoments === true);
+    this.supportsMoments = snapshot?.chatSongMoments === true;
+    if (this.supportsMoments || momentsChanged) this.renderMomentControls();
     this.members = snapshot?.members ?? [];
     const count = this.members.length;
     chatElement('chat-participants').textContent = count + (count === 1 ? ' participant' : ' participants');
@@ -194,6 +211,7 @@ export class WebRoomChat {
     this.supportsReplies = snapshot.chatReplies === true;
     this.supportsTyping = snapshot.chatTyping === true;
     this.supportsImages = snapshot.chatImages === true;
+    this.supportsMoments = snapshot.chatSongMoments === true;
     this.photos.enable(this.supportsImages, false);
     this.replayCount = 0;
     if (this.state === 'loading') {
@@ -223,6 +241,8 @@ export class WebRoomChat {
   }
 
   reset() {
+    this.moments.reset();
+    this.supportsMoments = false;
     this.photos.reset();
     this.incomingSequences.clear();
     this.supportsImages = false;
@@ -302,7 +322,7 @@ export class WebRoomChat {
           this.recover();
           return;
         }
-        this.clearPending();
+        this.confirmPending();
         break;
       case 'chat_error':
         this.lastError = event.code;
@@ -435,11 +455,12 @@ export class WebRoomChat {
 
   private add(message: ChatMessage): boolean {
     const own = this.memberId === message.senderId;
-    if (own && this.pending?.clientId === message.clientId) this.clearPending();
+    if (own && this.pending?.clientId === message.clientId) this.confirmPending();
     this.photos.receive(message);
     if (message.sequence <= (this.applied ?? 0)) return false;
     this.applied = message.sequence;
-    if (message.media && message.media.expiresAt <= this.now()) return false;
+    if ((message.media && message.media.expiresAt <= this.now()) ||
+        (message.kind === 'song_moment' && message.acceptedAt + chatRetentionMs <= this.now())) return false;
     const row = document.createElement('div');
     row.className = 'chat-message' + (own ? ' own' : '');
     const showTime = !this.lastMessage || message.acceptedAt - this.lastMessage.acceptedAt >= 5 * 60_000;
@@ -454,6 +475,7 @@ export class WebRoomChat {
     bubble.className = 'chat-bubble';
     if (message.quote) bubble.append(quotePreview(message.quote));
     const expiration = message.kind === 'image' ? this.photos.add(message, row, bubble) : undefined;
+    if (message.kind === 'song_moment') this.moments.add(message, row, bubble);
     if (message.body) {
       const text = document.createElement('div');
       text.textContent = message.body;
@@ -472,7 +494,7 @@ export class WebRoomChat {
       if (!this.canQuote) return;
       const follow = this.nearBottom;
       const { sequence, senderName, body } = message;
-      this.setQuote(message.media ? { sequence, senderName, body: 'Photo', photoExpiresAt: message.media.expiresAt } : { sequence, senderName, body });
+      this.setQuote(message.media ? { sequence, senderName, body: 'Photo', photoExpiresAt: message.media.expiresAt } : { sequence, senderName, body: message.moment ? momentExcerpt(message.moment) : body });
       this.draft.focus({ preventScroll: true });
       if (follow) this.jump();
     };
@@ -528,6 +550,25 @@ export class WebRoomChat {
     row.onlostpointercapture = reset;
   }
 
+  private removeExpired(sequence: number) {
+    this.incomingSequences.delete(sequence);
+    this.incoming = Math.max(0, ...this.incomingSequences);
+    if (this.lastMessage?.sequence === sequence) this.lastMessage = undefined;
+    this.render();
+  }
+
+  private get canShareMoment() {
+    return this.state === 'ready' && this.supportsMoments && !this.pending && this.momentRoom().ready;
+  }
+
+  private renderMomentControls() {
+    const link = chatElement<HTMLButtonElement>('chat-share-moment');
+    link.hidden = !this.supportsMoments;
+    link.disabled = !this.canShareMoment || !this.momentRoom().entry;
+    this.photos.updateAttachmentMenu();
+    this.moments.update();
+  }
+
   private get canQuote() {
     return this.supportsReplies && this.state === 'ready';
   }
@@ -543,8 +584,10 @@ export class WebRoomChat {
     this.render();
   }
 
-  private startPending(body: string, quote?: ChatQuote) {
-    this.pending = { clientId: newChatId(), body, quote, firstAttempt: performance.now(), sending: false };
+  private startPending(body: string, quote?: ChatQuote, moment?: SongMoment) {
+    this.pending = { clientId: newChatId(), body, quote, moment, firstAttempt: performance.now(), sending: false };
+    const card = chatElement('chat-pending-body');
+    card.replaceChildren(...(moment ? [momentCard(moment)] : []), document.createTextNode(body));
     const preview = chatElement('chat-pending-quote');
     preview.hidden = !quote;
     preview.replaceChildren(...(quote ? [quotePreview(quote)] : []));
@@ -583,16 +626,22 @@ export class WebRoomChat {
     this.render();
   }
 
+  private confirmPending() {
+    if (this.pending?.moment && this.pending.quote === this.quote) this.setQuote();
+    this.clearPending();
+  }
+
   private clearPending() {
     clearTimeout(this.sendTimer);
     this.pending = undefined;
     chatElement('chat-pending-quote').replaceChildren();
+    chatElement('chat-pending-body').replaceChildren();
     this.render();
   }
 
   private get canRetry() {
     const pending = this.pending;
-    if (!pending || pending.sending || this.state !== 'ready' || (pending.quote && !this.supportsReplies)) return false;
+    if (!pending || pending.sending || (pending.moment && !this.supportsMoments) || this.state !== 'ready' || (pending.quote && !this.supportsReplies)) return false;
     if (pending.retryAt !== undefined) return performance.now() >= pending.retryAt;
     return pending.error === 'CHAT_TEMPORARY' && performance.now() - pending.firstAttempt < chatRetryMs;
   }
@@ -604,7 +653,7 @@ export class WebRoomChat {
     pending.retryAt = undefined;
     pending.error = undefined;
     pending.sending = this.send({
-      type: 'chat_send', clientId: pending.clientId, body: pending.body, replyTo: pending.quote?.sequence,
+      type: 'chat_send', clientId: pending.clientId, body: pending.body, replyTo: pending.quote?.sequence, moment: pending.moment,
     });
     if (pending.sending) {
       this.sendTimer = setTimeout(() => {
@@ -636,8 +685,7 @@ export class WebRoomChat {
     const pending = this.pending;
     chatElement('chat-pending').hidden = !pending;
     this.renderTyping();
-    const pendingBody = chatElement('chat-pending-body');
-    if (pendingBody.textContent !== (pending?.body ?? '')) pendingBody.textContent = pending?.body ?? '';
+    this.renderMomentControls();
     const feedback = pending?.sending ? 'Sending…' : pending?.error ? labels[pending.error] : this.inputError;
     chatElement('chat-send-status').hidden = !feedback;
     const feedbackElement = chatElement('chat-feedback');

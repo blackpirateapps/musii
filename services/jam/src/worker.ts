@@ -8,10 +8,10 @@ import { admissionName, cleanProfiles, profileApi, profilesEnabled, type Profile
 import { type RoomReactions, isSongReaction, reactionCounts, reactionView } from './reactions';
 import {
   type Ack, type ServerMessage, type RoomProfile, RequestError, coalescesTrackChange, command, digest, displayName, encoder, graceMs, id, idleMs,
-  type ActivityDraft, type ChatActivity, type ChatErrorCode, type ChatEvent, type Track, chatBody, chatClientId, chatRetentionMs, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, track, whole,
+  type ActivityDraft, type ChatActivity, type ChatErrorCode, type ChatEvent, type Track, type SongMoment, chatBody, chatClientId, chatRetentionMs, isCollectionAction, isTurnAction, maxCollectionMessageBytes, maxMembers, maxMessageBytes, maxRoomMs, maxQueueEntries, object, opaque, project, protocol, roomPattern, sameHash, songMoment, track, whole,
 } from './protocol';
 import {
-  type Member, type Room, type State, addCollection, advance, anchor, commandOutcome, deadline, end,
+  type Member, type Room, type State, addCollection, advance, anchor, knownRoomTrack, commandOutcome, deadline, end,
   attributedEntry, bumpInviteVersion, hasCommandOutcome, inviteVersion, isTerminal, member, playbackView, removeMembers, setSongTurn, snapshot, takeRateSlot,
 } from './reducer';
 
@@ -32,7 +32,7 @@ const releaseAppLinks = {
 
 type SocketAttachment = {
   memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean;
-  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean; chatTyping?: boolean; chatImages?: boolean; chatSongs?: boolean;
+  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean; chatTyping?: boolean; chatImages?: boolean; chatSongs?: boolean; chatSongMoments?: boolean; momentPlaybackOffsets?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -251,6 +251,7 @@ export class JamRoom extends DurableObject<Env> {
     return {
       images: attachment.chatImages === true && imagesEnabled(this.env),
       songs: attachment.chatSongs === true,
+      moments: attachment.chatSongMoments === true,
     };
   }
 
@@ -297,6 +298,8 @@ export class JamRoom extends DurableObject<Env> {
     if (attachment.chatTyping) view.chatTyping = true;
     if (attachment.chatImages && imagesEnabled(this.env)) view.chatImages = true;
     if (attachment.chatSongs) view.chatSongs = true;
+    if (attachment.chatSongMoments) view.chatSongMoments = true;
+    if (attachment.momentPlaybackOffsets) view.momentPlaybackOffsets = true;
     return view;
   }
 
@@ -659,6 +662,8 @@ export class JamRoom extends DurableObject<Env> {
       musiiProfiles: authorization.musiiProfiles === true, chatTyping: authorization.chatTyping === true,
       chatImages: authorization.chatImages === true,
       chatSongs: authorization.chatSongs === true,
+      chatSongMoments: authorization.chatSongMoments === true,
+      momentPlaybackOffsets: authorization.momentPlaybackOffsets === true,
     } satisfies SocketAttachment);
     this.publish(room);
     if (replacingSocket) this.broadcastChat(room, [{ type: 'chat_typing', memberId: found.memberId, active: false }]);
@@ -784,6 +789,8 @@ export class JamRoom extends DurableObject<Env> {
             chatTyping: capabilities.chatTyping === true,
             chatImages: capabilities.chatImages === true && imagesEnabled(this.env),
             chatSongs: capabilities.chatSongs === true,
+            chatSongMoments: capabilities.chatSongMoments === true,
+            momentPlaybackOffsets: capabilities.momentPlaybackOffsets === true,
           });
           await this.commit(state);
           return json({ ticket });
@@ -851,17 +858,29 @@ export class JamRoom extends DurableObject<Env> {
         if (!attachment.chatSongs) return await invalid('CHAT_INVALID_SONG');
         try { song = track(data.song); } catch { return await invalid('CHAT_INVALID_SONG'); }
       }
+      let moment: SongMoment | undefined;
+      if (data.moment !== undefined) {
+        if (!attachment.chatSongMoments || song) return await invalid('CHAT_INVALID_MOMENT');
+        try {
+          // An exact retry is checked before current metadata, which may have changed.
+          moment = songMoment(data.moment);
+        } catch { return await invalid('CHAT_INVALID_MOMENT'); }
+      }
       let body: string;
-      try { body = chatBody(data.body, song !== undefined); } catch { return await invalid('CHAT_INVALID_BODY'); }
+      try { body = chatBody(data.body, song !== undefined || moment !== undefined); } catch { return await invalid('CHAT_INVALID_BODY'); }
       const { replyTo } = data;
       if (replyTo !== undefined && (typeof replyTo !== 'number' || !Number.isSafeInteger(replyTo) || replyTo < 1)) {
         return await invalid('CHAT_INVALID_QUOTE');
       }
       const result = await this.chat.accept(sender, clientId, body, now, deadline(state), {
-        replyTo, attachment: song ? { song } : undefined,
+        replyTo, attachment: moment ? { moment } : song ? { song } : undefined,
+        validateMoment: moment ? () => {
+          try { songMoment(moment, (videoId) => knownRoomTrack(state, videoId)?.durationMs); return true; }
+          catch { return false; }
+        } : undefined,
       });
       if ('error' in result) {
-        if (result.error === 'CHAT_ID_REUSED' || result.error === 'CHAT_QUOTE_UNAVAILABLE') {
+        if (result.error === 'CHAT_ID_REUSED' || result.error === 'CHAT_QUOTE_UNAVAILABLE' || result.error === 'CHAT_INVALID_MOMENT') {
           return await invalid(result.error);
         }
         reject(result.error, result.retryAt);
@@ -1050,6 +1069,7 @@ export class JamRoom extends DurableObject<Env> {
       let allowed = false;
       try {
         const parsed = command(data, attachment.largeQueue);
+        if (parsed.action === 'songMoment' && !attachment.momentPlaybackOffsets) throw new RequestError('INVALID_COMMAND');
         // Track changes are coalesced for listeners even in a long burst.
         allowed = hasCommandOutcome(state, sender, parsed.commandId, now) ||
           coalescesTrackChange(parsed.action) && (sender.role === 'host' || state.guestControls === true) ||
@@ -1058,7 +1078,8 @@ export class JamRoom extends DurableObject<Env> {
         // Keep collection retries idempotent without storing whole track lists in the room record.
         const payload = isCollectionAction(parsed.action)
           ? 'sha256:' + await digest(JSON.stringify(parsed)) : undefined;
-        ack = commandOutcome(state, sender, parsed, now, payload, activities);
+        ack = commandOutcome(state, sender, parsed, now, payload, activities,
+          (sequence) => this.chat.findMoment(sequence, now));
       } catch (error) {
         if (!(error instanceof RequestError)) throw error;
         ack = {

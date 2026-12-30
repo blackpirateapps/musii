@@ -151,6 +151,8 @@ class JamTransport {
         'chatTyping': true,
         'chatImages': true,
         'chatSongs': true,
+        'chatSongMoments': true,
+        'momentPlaybackOffsets': true,
       },
     );
     final uri = _url('/${membership.roomId}/ws')

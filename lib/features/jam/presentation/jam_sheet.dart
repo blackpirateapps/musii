@@ -30,6 +30,8 @@ import '../data/jam_media.dart';
 import '../data/jam_reactions.dart';
 import '../domain/jam_protocol.dart';
 import 'jam_providers.dart';
+import 'jam_moment_sheet.dart';
+import '../domain/jam_moment.dart';
 
 part 'jam_queue.dart';
 part 'jam_setup_sheet.dart';

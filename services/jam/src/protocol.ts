@@ -39,7 +39,7 @@ export const encoder = new TextEncoder();
 export type Role = 'host' | 'guest';
 export type Track = { videoId: string; title: string; artist?: string; durationMs: number };
 export type Credit = { memberId: string; displayName: string };
-export type Entry = Track & { entryId: string; addedBy?: Credit | 'system'; pickedBy?: Credit };
+export type Entry = Track & { entryId: string; initialPositionMs?: number; addedBy?: Credit | 'system'; pickedBy?: Credit };
 export type SongTurn = { assignmentId: string; memberId: string };
 export const sleepMinutes = [5, 15, 30, 45, 60];
 export type SleepTimerData = (
@@ -78,6 +78,8 @@ export type Snapshot = {
   chatTyping?: true;
   chatImages?: true;
   chatSongs?: true;
+  chatSongMoments?: true;
+  momentPlaybackOffsets?: true;
   songReactions?: true;
   songReactionState?: SongReactionState | null;
   songTurn?: SongTurn | null;
@@ -103,10 +105,13 @@ export type CollectionData = { tracks: Track[]; largeQueue?: true; collectionId?
 export const isCollectionAction = (action: unknown): action is 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'appendCollection' =>
   action === 'playCollection' || action === 'enqueueCollection' || action === 'enqueueNext' || action === 'appendCollection';
 export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
-  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'finishCollection' | 'setSleepTimer' | 'cancelSleepTimer' | TurnAction;
+  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'finishCollection' | 'setSleepTimer' | 'cancelSleepTimer' | 'songMoment' | TurnAction;
+export type MomentCommand = {
+  sequence: number; operation: 'jump' | 'now' | 'next' | 'append'; entryId?: string; resolvedDurationMs?: number;
+};
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
-  data?: Track | CollectionData | { collectionId: string } | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData;
+  data?: (Track & { initialPositionMs?: number }) | CollectionData | { collectionId: string } | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData | MomentCommand;
 };
 export type Ack = {
   type: 'command_ack'; commandId: string; accepted: boolean; code?: string;
@@ -123,13 +128,23 @@ export type ChatImage = {
   id: string; mime: ImageMime; width: number; height: number; size: number; expiresAt: number;
 };
 export type ChatQuote = { sequence: number; senderName: string; body: string; photoExpiresAt?: number };
+export const maxMomentSegmentMs = 30_000;
+export const maxLyricTimingSegmentMs = 60_000;
+export const momentLyricSources = ['lrclib', 'youtube_music', 'netease', 'qq_music'] as const;
+export type MomentLyrics = {
+  source: typeof momentLyricSources[number]; timing: 'synchronized' | 'manual'; lines: string[];
+};
+export type SongMoment = {
+  schemaVersion: 1; track: Track; startMs?: number; endMs?: number; lyrics?: MomentLyrics;
+};
 export type ChatMessage = {
   sequence: number; senderId: string; senderName: string; body: string; clientId: string; acceptedAt: number;
   quote?: ChatQuote;
 } & (
-  { kind?: 'text'; media?: never; song?: never } |
-  { kind: 'image'; media: ChatImage; song?: never } |
-  { kind: 'song'; song: Track; media?: never }
+  { kind?: 'text'; media?: never; song?: never; moment?: never } |
+  { kind: 'image'; media: ChatImage; song?: never; moment?: never } |
+  { kind: 'song'; song: Track; media?: never; moment?: never }
+  | { kind: 'song_moment'; moment: SongMoment; song?: never; media?: never }
 );
 export type ActivityDraft = {
   kind: 'presence' | 'sleepTimer' | 'settings' | 'songTurn' | 'track' | 'queue';
@@ -137,7 +152,7 @@ export type ActivityDraft = {
 };
 export type ChatActivity = ActivityDraft & { sequence: number; acceptedAt: number };
 export type ChatErrorCode = 'CHAT_INVALID_ID' | 'CHAT_INVALID_BODY' | 'CHAT_ID_REUSED' | 'CHAT_INVALID_CURSOR'
-  | 'CHAT_INVALID_QUOTE' | 'CHAT_QUOTE_UNAVAILABLE' | 'CHAT_INVALID_SONG'
+  | 'CHAT_INVALID_QUOTE' | 'CHAT_QUOTE_UNAVAILABLE' | 'CHAT_INVALID_SONG' | 'CHAT_INVALID_MOMENT'
   | 'CHAT_RATE_LIMIT' | 'CHAT_BUFFER_FULL' | 'CHAT_REQUEST_LIMIT' | 'CHAT_NOT_SYNCED'
   | 'CHAT_MEMBERSHIP' | 'CHAT_ROOM_ENDED' | 'CHAT_TEMPORARY';
 export type ChatEvent =
@@ -208,10 +223,14 @@ export function chatBody(value: unknown, allowEmpty = false): string {
 }
 
 export function track(value: unknown): Track {
+  return trackMetadata(value, 1);
+}
+
+function trackMetadata(value: unknown, minimumDuration: number): Track {
   const data = object(value);
   const { videoId } = data;
   const durationMs = whole(data.durationMs, 'INVALID_TRACK');
-  if (typeof videoId !== 'string' || !allowedVideo.test(videoId) || durationMs < 1 || durationMs > 7_200_000) {
+  if (typeof videoId !== 'string' || !allowedVideo.test(videoId) || durationMs < minimumDuration || durationMs > 7_200_000) {
     throw new RequestError('INVALID_TRACK');
   }
   return {
@@ -221,9 +240,69 @@ export function track(value: unknown): Track {
   };
 }
 
+export function songMoment(value: unknown, knownDuration?: (videoId: string) => number | undefined): SongMoment {
+  const code = 'CHAT_INVALID_MOMENT';
+  const data = object(value);
+  const song = trackMetadata(data.track, 0);
+  if (data.schemaVersion !== 1 ||
+      Object.keys(data).some((key) => !['schemaVersion', 'track', 'startMs', 'endMs', 'lyrics'].includes(key)) ||
+      Object.keys(object(data.track)).some((key) => !['videoId', 'title', 'artist', 'durationMs'].includes(key))) throw new RequestError(code);
+  let lyrics: MomentLyrics | undefined;
+  if (data.lyrics !== undefined) {
+    const { source, timing, lines } = object(data.lyrics);
+    const approved = momentLyricSources.find((item) => item === source);
+    if (!approved || (timing !== 'synchronized' && timing !== 'manual') ||
+        !Array.isArray(lines) || lines.length < 1 || lines.length > 4 ||
+        Object.keys(object(data.lyrics)).some((key) => !['source', 'timing', 'lines'].includes(key))) throw new RequestError(code);
+    const excerpt = lines.map((line) => cleanText(line, 400, 1024, code));
+    const text = excerpt.join('\n');
+    if ([...text].length > 400 || encoder.encode(text).length > 1024) throw new RequestError(code);
+    lyrics = { source: approved, timing, lines: excerpt };
+  }
+  const startMs = data.startMs === undefined ? undefined : whole(data.startMs, code);
+  const endMs = data.endMs === undefined ? undefined : whole(data.endMs, code);
+  const known = knownDuration?.(song.videoId);
+  const duration = song.durationMs > 0 ? Math.min(song.durationMs, known ?? song.durationMs) : known;
+  const timedLyrics = lyrics?.timing === 'synchronized';
+  const limit = timedLyrics ? maxLyricTimingSegmentMs : maxMomentSegmentMs;
+  if (startMs === undefined ? (!lyrics || timedLyrics || endMs !== undefined) :
+      (startMs < 0 || startMs >= (duration ?? 7_200_000) || (endMs !== undefined &&
+      (song.durationMs === 0 || duration === undefined || endMs > duration || endMs <= startMs || endMs - startMs > limit ||
+        (!timedLyrics && endMs - startMs < 1000))))) throw new RequestError(code);
+  return { schemaVersion: 1, track: song, ...(startMs !== undefined && { startMs }),
+    ...(endMs !== undefined && { endMs }), ...(lyrics && { lyrics }) };
+}
+
+export function momentTime(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const remainder = String(seconds % 60).padStart(2, '0');
+  return minutes < 60 ? `${minutes}:${remainder}` :
+    `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${remainder}`;
+}
+
+export function momentLabel(moment: SongMoment): string {
+  if (moment.startMs === undefined) return 'Lyrics';
+  return momentTime(moment.startMs) + (moment.endMs === undefined ? '' : `–${momentTime(moment.endMs)}`);
+}
+
 export function command(value: Record<string, unknown>, supportsLargeQueue = false): Command {
   const { commandId, action, expectedPlaybackRevision } = value;
   if (typeof commandId !== 'string' || !/^[\w-]{1,64}$/.test(commandId)) throw new RequestError('INVALID_COMMAND');
+  if (action === 'songMoment') {
+    const { sequence, operation, entryId, resolvedDurationMs } = object(value.data);
+    const target = whole(sequence, 'INVALID_COMMAND');
+    if (target < 1 || (operation !== 'jump' && operation !== 'now' && operation !== 'next' && operation !== 'append')) {
+      throw new RequestError('INVALID_COMMAND');
+    }
+    const measured = resolvedDurationMs === undefined ? undefined : whole(resolvedDurationMs, 'INVALID_COMMAND');
+    if (measured !== undefined && (measured < 1 || measured > 7_200_000)) throw new RequestError('INVALID_COMMAND');
+    return { type: 'command', commandId, action, data: { sequence: target, operation,
+      ...(measured !== undefined && { resolvedDurationMs: measured }),
+      ...(operation === 'jump' && { entryId: queueEntryId(entryId) }) },
+      ...((operation === 'jump' || operation === 'now') &&
+        { expectedPlaybackRevision: whole(expectedPlaybackRevision, 'INVALID_COMMAND') }) };
+  }
   if (action === 'cancelSleepTimer') return { type: 'command', commandId, action };
   if (action === 'setSleepTimer') {
     const data = object(value.data);

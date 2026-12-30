@@ -421,6 +421,8 @@ void main() {
         'chat': true,
         'chatTyping': true,
         'chatSongs': true,
+        'chatSongMoments': true,
+        'momentPlaybackOffsets': true,
         'songReactions': true,
         'songReactionState': {
           'roundId': 'initial-round',
@@ -504,6 +506,8 @@ void main() {
               'chatTyping': true,
               'chatImages': true,
               'chatSongs': true,
+              'chatSongMoments': true,
+              'momentPlaybackOffsets': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),
@@ -800,6 +804,8 @@ void main() {
       });
       expect(received, isEmpty);
       await chatReady();
+      expect(jam.chat.supportsMoments, isTrue);
+      expect(jam.snapshot?.supportsMomentPlaybackOffsets, isTrue);
       for (var i = 0; i < 150 && jam.chat.typingMembers.value.isEmpty; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
