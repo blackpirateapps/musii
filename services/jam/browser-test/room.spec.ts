@@ -394,6 +394,58 @@ test('room chat works on a phone-width guest and replays after a real socket dro
   }
 });
 
+test('room chat shows one live typing bubble for multiple people and clears it on send, close, and idle', async ({ browser, page }) => {
+  const guestContext = await browser.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+  const thirdContext = await browser.newContext();
+  try {
+    const guest = await guestContext.newPage();
+    const third = await thirdContext.newPage();
+    await join(guest, await create(page), 'Maya');
+    await expect(guest.getByRole('status')).toHaveText('Connected');
+    const invite = page.waitForResponse((response) => response.url().endsWith('/rotate-invite'));
+    await action(page, 'New invite').click();
+    await join(third, ((await (await invite).json()) as { inviteUrl: string }).inviteUrl, 'Arjun');
+    await expect(third.getByRole('status')).toHaveText('Connected');
+    for (const client of [page, guest, third]) {
+      await action(client, 'Chat').click();
+      await expect(client.locator('#chat-status')).toBeEmpty();
+    }
+
+    const bubble = page.locator('#chat-typing');
+    const label = page.locator('#chat-typing-status');
+    const draft = (client: Page) => client.getByRole('textbox', { name: 'Message the room' });
+    await draft(guest).fill('   ');
+    await expect(bubble).toBeHidden();
+    await draft(guest).fill('Maya’s draft');
+    await expect(label).toHaveText('Maya is typing');
+    await expect(guest.locator('#chat-typing')).toBeHidden();
+    await expect(bubble.locator('i').first()).toHaveCSS('animation-name', 'chat-typing-wave');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(bubble.locator('i').first()).toHaveCSS('animation-name', 'none');
+    await draft(third).fill('Arjun’s draft');
+    await expect(label).toHaveText('Maya and Arjun are typing');
+    await expect(bubble.locator('.member-avatar')).toHaveCount(2);
+    await expect(bubble.locator('i')).toHaveCount(3);
+    await expect(page.locator('#chat-messages .chat-message')).toHaveCount(0);
+    await expect(page.locator('#chat-unread')).toBeHidden();
+    await action(guest, 'Send').click();
+    await expect(label).toHaveText('Arjun is typing');
+    await expect(page.locator('#chat-messages .chat-message')).toHaveText(/Maya’s draft/);
+    await action(third, 'Close chat').click();
+    await expect(bubble).toBeHidden();
+    await action(third, 'Chat').click();
+    await expect(draft(third)).toHaveValue('Arjun’s draft');
+    await expect(bubble).toBeHidden();
+
+    await draft(guest).fill('Paused draft');
+    await expect(label).toHaveText('Maya is typing');
+    await expect(bubble).toBeHidden({ timeout: 6500 });
+    await expect(draft(guest)).toHaveValue('Paused draft');
+  } finally {
+    await Promise.all([guestContext.close(), thirdContext.close()]);
+  }
+});
+
 test('room chat can quote with a touch swipe and an accessible Reply button', async ({ browser, page }) => {
   const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
   try {

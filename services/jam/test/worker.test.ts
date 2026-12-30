@@ -60,9 +60,9 @@ function post(mf: Miniflare, path: string, body?: unknown, session?: Session) {
 }
 
 async function ticket(mf: Miniflare, session: Session, songTurn = false, sleepTimer = false, largeQueue = false,
-                      songReactions = false): Promise<string> {
+                      songReactions = false, chatTyping = false): Promise<string> {
   const response = await post(mf, '/' + session.roomId + '/socket-ticket',
-    songTurn || sleepTimer || largeQueue || songReactions ? { songTurn, sleepTimer, largeQueue, songReactions } : undefined, session);
+    songTurn || sleepTimer || largeQueue || songReactions || chatTyping ? { songTurn, sleepTimer, largeQueue, songReactions, chatTyping } : undefined, session);
   assert.equal(response.status, 200);
   return (await response.json() as { ticket: string }).ticket;
 }
@@ -802,6 +802,51 @@ test('chat is opt-in, room-scoped, independent of playback, and deduplicated acr
   }
   assert.equal((await post(mf, '/' + host.roomId + '/remove', { memberId: guest.memberId }, host)).status, 200);
   assert.equal((await post(mf, '/' + guest.roomId + '/socket-ticket', undefined, guest)).status, 401);
+});
+
+test('typing is live, capability-gated, and attributed to the authenticated room seat', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', { displayName: 'Host' })).json() as Session;
+  const other = await (await post(mf, '', { displayName: 'Other' })).json() as Session;
+  const room = '/' + host.roomId;
+  const join = async (name: string, link: string) => (await post(mf, room + '/join', {
+    displayName: name, invite: new URLSearchParams(new URL(link).hash.slice(1)).get('invite'),
+  })).json() as Promise<Session>;
+  const guest = await join('Guest', host.inviteUrl!);
+  const { inviteUrl } = await (await post(mf, room + '/invite', undefined, host)).json() as { inviteUrl: string };
+  const legacy = await join('Legacy', inviteUrl);
+  const typingPeer = async (session: Session) => attach(mf, session, await ticket(mf, session, false, false, false, false, true));
+  const [leader, typer, oldClient, isolated] = await Promise.all([
+    typingPeer(host), typingPeer(guest), attach(mf, legacy), typingPeer(other),
+  ]);
+  assert.equal((await leader.until(snapshot)).chatTyping, true);
+  assert.equal((await oldClient.until(snapshot)).chatTyping, undefined);
+  await Promise.all([syncChat(leader), syncChat(oldClient), syncChat(isolated)]);
+  const typing = (event: ServerMessage): event is Extract<ChatEvent, { type: 'chat_typing' }> => event.type === 'chat_typing';
+  typer.send({ type: 'chat_typing', active: true });
+  await heartbeat(typer, 1);
+  await heartbeat(leader, 1);
+  assert.deepEqual(leader.messages.filter(typing), []);
+  await syncChat(typer);
+  oldClient.send({ type: 'chat_typing', active: true });
+  await heartbeat(oldClient, 1);
+  typer.send({ type: 'chat_typing', active: true, memberId: host.memberId, body: 'private draft' });
+  assert.deepEqual(await leader.until(typing), { type: 'chat_typing', memberId: guest.memberId, active: true });
+  for (let i = 0; i < 12; i++) typer.send({ type: 'chat_typing', active: true });
+  say(typer, 'normal-message', 'Sent normally');
+  await chatAck(typer, 'normal-message', 1);
+  await heartbeat(leader, 2);
+  assert.equal(leader.messages.filter(typing).length, 8);
+  await Promise.all([heartbeat(oldClient, 2), heartbeat(isolated, 2)]);
+  for (const peer of [typer, oldClient, isolated]) assert.deepEqual(peer.messages.filter(typing), []);
+
+  const replacement = await typingPeer(guest);
+  await leader.until((event): event is Extract<ChatEvent, { type: 'chat_typing' }> =>
+    typing(event) && event.memberId === guest.memberId && !event.active);
+  await syncChat(replacement);
+  assert.deepEqual(replacement.messages.filter(typing), []);
+  assert.deepEqual(replayed(replacement).map((message) => message.body), ['Sent normally']);
 });
 
 test('chat quotes survive replay and deduplication after the original expires', async (t) => {

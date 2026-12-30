@@ -36,9 +36,13 @@ class _NoInlineLyrics extends InlineLyricsNotifier {
 const _names = ['Sudip', 'Riya', 'Arjun', 'Mira', 'Kabir'];
 
 class _Room {
-  _Room({bool chatReplies = false}) {
+  _Room({bool chatReplies = false, bool chatTyping = false}) {
     chat.start('member-0');
-    chat.connect(supported: true, supportsReplies: chatReplies);
+    chat.connect(
+      supported: true,
+      supportsReplies: chatReplies,
+      supportsTyping: chatTyping,
+    );
     chat.receive({'type': 'chat_replay', 'complete': true, 'highWater': 0});
     when(() => jam.chat).thenReturn(chat);
     when(() => jam.reactions).thenReturn(reactions);
@@ -237,6 +241,7 @@ Future<void> _openJam(
   PlaybackRepository? playback,
   AppDatabase? database,
   bool openSheet = true,
+  bool disableAnimations = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -275,6 +280,7 @@ Future<void> _openJam(
           data: MediaQuery.of(context).copyWith(
             padding: const EdgeInsets.only(top: 40, bottom: 20),
             textScaler: TextScaler.linear(textScale),
+            disableAnimations: disableAnimations,
           ),
           child: child!,
         ),
@@ -1093,6 +1099,65 @@ void main() {
       verifyNever(() => room.jam.leave());
     },
   );
+  testWidgets(
+    'Room chat groups typing avatars and expires the dots without adding unread messages',
+    (tester) async {
+      final room = _Room(chatTyping: true)..fill();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _openJam(tester, room, disableAnimations: true);
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      void typing(String id) => room.chat.receive({
+        'type': 'chat_typing',
+        'memberId': id,
+        'active': true,
+      });
+
+      typing('member-1');
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Riya is typing'), findsOneWidget);
+      typing('member-2');
+      typing('member-0');
+      await tester.pumpAndSettle();
+      final indicator = find.byKey(const ValueKey('jam-chat-typing'));
+      expect(
+        find.bySemanticsLabel('Riya and Arjun are typing'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: indicator, matching: find.byType(JamMemberAvatar)),
+        findsNWidgets(2),
+      );
+      expect(room.chat.unread, isFalse);
+      expect(room.chat.preview, isNull);
+      expect(room.chat.messageCount, 0);
+      await tester.pump(const Duration(seconds: 7));
+      expect(indicator, findsNothing);
+
+      final draft = find.byType(CupertinoTextField);
+      Iterable<Object?> signals() => room.chatFrames
+          .where((frame) => frame['type'] == 'chat_typing')
+          .map((frame) => frame['active']);
+      await tester.enterText(draft, ' ');
+      expect(signals(), isEmpty);
+      await tester.enterText(draft, 'a');
+      await tester.enterText(draft, 'ab');
+      expect(signals(), [true]);
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.enterText(draft, 'abc');
+      expect(signals(), [true, true]);
+      await tester.pump(const Duration(seconds: 3));
+      expect(signals(), [true, true]);
+      await tester.pump(const Duration(seconds: 1));
+      expect(signals(), [true, true, false]);
+      await tester.enterText(draft, 'abcd');
+      await tester.tap(find.bySemanticsLabel('Close chat'));
+      await tester.pumpAndSettle();
+      expect(signals(), [true, true, false, true, false]);
+      expect(room.chat.draft, 'abcd');
+    },
+  );
+
   testWidgets(
     'Room chat keeps the Android keyboard open while quoting and sending',
     (tester) async {

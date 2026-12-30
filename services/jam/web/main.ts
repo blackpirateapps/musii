@@ -75,9 +75,9 @@ function sendRoomMessage(frame: unknown) {
     return false;
   }
 }
-const chat = new WebRoomChat(sendRoomMessage, () => void connect());
 const reactions = new WebSongReactions(sendRoomMessage);
 const avatars = new RoomAvatars();
+const chat = new WebRoomChat(sendRoomMessage, () => void connect(), (member) => avatars.avatar(member, membership), (member) => avatars.name(member));
 const profiles = new WebProfiles(renderAdmission, () => leave(true), () =>
   !membership ? '' : ownMember()?.role === 'host' ? 'Continuing ends the Jam for everyone.' : 'Continuing leaves your active Jam.',
 );
@@ -296,7 +296,7 @@ async function connect() {
   render();
   try {
     const { ticket } = await post<{ ticket: string }>(
-      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true, musiiProfiles: true }, membership,
+      '/' + membership.roomId + '/socket-ticket', { songTurn: true, sleepTimer: true, largeQueue: true, songReactions: true, musiiProfiles: true, chatTyping: true }, membership,
     );
     if (attempt !== currentAttempt || !membership) return;
     const address = new URL('/api/v1/rooms/' + membership.roomId + '/ws', location.href);
@@ -392,6 +392,7 @@ function receive(message: ServerMessage) {
         if (cached && ((next && next.userId === cached.userId && next.profileRevision > cached.profileRevision) ||
             (previous?.userId === cached.userId && !next))) void profiles.restore(true);
         renderMembers();
+        chat.updateRoom(snapshot, true);
         songTurn.update(snapshot, membership?.memberId, connected() && !leaving);
       }
       break;
@@ -457,6 +458,7 @@ function receive(message: ServerMessage) {
     case 'chat_error':
     case 'chat_message':
     case 'chat_activity':
+    case 'chat_typing':
     case 'chat_replay':
       chat.receive(message);
       break;

@@ -22,6 +22,9 @@ export const chatRoomLimit = 300;
 export const chatBodyCodePoints = 500;
 export const chatBodyBytes = 2048;
 export const chatRetryMs = 60_000;
+export const chatTypingIdleMs = 4000;
+export const chatTypingRefreshMs = 1250;
+export const chatTypingLeaseMs = chatTypingIdleMs + 2 * chatTypingRefreshMs;
 export const trackChangeQuietMs = 900;
 export const playbackDriftMs = 5000;
 export const graceMs = 60_000;
@@ -72,6 +75,7 @@ export type Snapshot = {
   chat?: boolean;
   chatReplies?: true;
   chatActivity?: true;
+  chatTyping?: true;
   songReactions?: true;
   songReactionState?: SongReactionState | null;
   songTurn?: SongTurn | null;
@@ -130,6 +134,7 @@ export type ChatEvent =
   | { type: 'chat_replay'; complete: true; highWater: number; activityHighWater?: number; expiredGap: boolean }
   | { type: 'chat_message'; message: ChatMessage }
   | { type: 'chat_activity'; activity: ChatActivity }
+  | { type: 'chat_typing'; memberId: string; active: boolean }
   | { type: 'chat_ack'; clientId: string; sequence: number }
   | { type: 'chat_error'; code: ChatErrorCode; clientId?: string; retryAt?: number; retryAfterMs?: number };
 export const songReactionIds = ['love', 'fire', 'emotional', 'vibing', 'appreciation', 'chill'] as const;

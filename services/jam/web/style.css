@@ -76,6 +76,24 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #room-chat button, #chat-toggle { min-height: 44px; min-width: 44px; }
 #chat-send { background: #c52958; color: white; border-color: #c52958; font-size: 1.25rem; }
 #chat-new, #chat-send-status { margin-top: .5rem; }
+#chat-typing { display: flex; align-items: center; gap: .625rem; margin-block-start: .2rem; padding-inline: .2rem; }
+#chat-typing-avatars { display: flex; }
+#chat-typing .member-avatar { flex: 0 0 1.5rem; width: 1.5rem; height: 1.5rem; border: 1px solid #35262f; font-size: .8rem; }
+#chat-typing .member-avatar + .member-avatar { margin-inline-start: -.5rem; }
+.chat-typing-bubble { position: relative; display: flex; align-items: center; justify-content: center; gap: .25rem; width: 3rem; height: 1.56rem; border-radius: 1rem; background: #493a44; }
+.chat-typing-bubble::before, .chat-typing-bubble::after { position: absolute; border-radius: 50%; background: inherit; content: ''; }
+.chat-typing-bubble::before { inset-inline-start: -.19rem; inset-block-end: .13rem; width: .44rem; height: .44rem; }
+.chat-typing-bubble::after { inset-inline-start: -.44rem; inset-block-end: 0; width: .25rem; height: .25rem; }
+.chat-typing-bubble i { width: .31rem; height: .31rem; border-radius: 50%; background: #a995a2; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-typing-bubble i { animation: chat-typing-wave 1.2s ease-in-out infinite; }
+  .chat-typing-bubble i:nth-child(2) { animation-delay: .144s; }
+  .chat-typing-bubble i:nth-child(3) { animation-delay: .288s; }
+}
+@keyframes chat-typing-wave {
+  0%, 42%, 100% { transform: translateY(0); }
+  21% { transform: translateY(-.19rem); background: #f3dae7; }
+}
 
 .participant-heading { justify-content: space-between; }
 .participant-heading h3, .queue-heading h3, #turn-dialog h2 { margin: 0; }

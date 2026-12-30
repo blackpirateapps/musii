@@ -637,6 +637,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               supported: room.supportsChat,
               supportsReplies: room.supportsChatReplies,
               supportsActivity: room.supportsChatActivity,
+              supportsTyping: room.supportsChatTyping,
             );
             _resync = true;
             _retryCommands();
@@ -705,6 +706,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         case 'chat_replay' ||
             'chat_message' ||
             'chat_activity' ||
+            'chat_typing' ||
             'chat_ack' ||
             'chat_error':
           chat.receive(json);

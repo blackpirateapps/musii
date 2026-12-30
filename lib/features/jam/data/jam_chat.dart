@@ -13,6 +13,9 @@ const _retryWindowMs = 60000;
 const _retentionMs = 15 * 60 * 1000;
 const _bodyCodePoints = 500;
 const _bodyBytes = 2048;
+const _typingIdle = Duration(seconds: 4);
+const _typingRefresh = Duration(milliseconds: 1250);
+const _typingLease = Duration(milliseconds: 6500);
 final _invalidControls = RegExp(
   r'[\x00-\x09\x0b-\x1f\x7f-\x9f\uD800-\uDFFF]',
   unicode: true,
@@ -110,6 +113,10 @@ class JamChat extends ChangeNotifier {
   final int Function() _serverTime;
   final _clock = Stopwatch()..start();
   final _entries = <JamChatEntry>[];
+  final _typingMembers = ValueNotifier<List<String>>(const []);
+  final _typingLeases = <String, Timer>{};
+  Timer? _typingIdleTimer;
+  Timer? _typingCooldown;
   Timer? _sendTimer;
   Timer? _syncTimer;
   Timer? _retryTimer;
@@ -118,6 +125,7 @@ class JamChat extends ChangeNotifier {
   String _draft = '';
   JamChatQuote? _quote;
   bool _supportsReplies = false;
+  bool _supportsTyping = false;
   int? _applied;
   int _activityApplied = 0;
   int _lastRead = 0;
@@ -154,6 +162,7 @@ class JamChat extends ChangeNotifier {
   }
 
   String get draft => _draft;
+  ValueListenable<List<String>> get typingMembers => _typingMembers;
   JamChatQuote? get quote => _quote;
   bool get canQuote => _supportsReplies && _state == JamChatState.ready;
   JamChatPending? get pending => _pending;
@@ -208,8 +217,11 @@ class JamChat extends ChangeNotifier {
     required bool supported,
     bool supportsReplies = false,
     bool supportsActivity = false,
+    bool supportsTyping = false,
   }) {
+    _resetTyping();
     _supportsReplies = supportsReplies;
+    _supportsTyping = supportsTyping;
     _state = supported ? JamChatState.loading : JamChatState.unavailable;
     _canResync = false;
     if (supported) {
@@ -227,6 +239,7 @@ class JamChat extends ChangeNotifier {
   }
 
   void disconnect() {
+    _resetTyping();
     _syncTimer?.cancel();
     _sendTimer?.cancel();
     _state = JamChatState.reconnecting;
@@ -240,6 +253,7 @@ class JamChat extends ChangeNotifier {
   }
 
   void reset() {
+    _resetTyping();
     _cancelTimers();
     _memberId = null;
     _state = JamChatState.loading;
@@ -247,6 +261,7 @@ class JamChat extends ChangeNotifier {
     _draft = '';
     _quote = null;
     _supportsReplies = false;
+    _supportsTyping = false;
     _applied = null;
     _activityApplied = 0;
     _lastRead = _syncedCount = _unreadCount = _dismissedPreview = 0;
@@ -301,7 +316,16 @@ class JamChat extends ChangeNotifier {
             return;
           }
           _add(message);
+          _removeTyper(message.senderId);
           _publishOverview();
+        case 'chat_typing':
+          if (data['memberId'] case final String memberId
+              when _supportsTyping &&
+                  _state == JamChatState.ready &&
+                  memberId != _memberId) {
+            _receiveTyping(memberId, data['active']);
+          }
+          return;
         case 'chat_activity' when _state == JamChatState.ready:
           final activity = JamChatActivity.fromJson(
             data['activity'] as JamJson,
@@ -344,6 +368,7 @@ class JamChat extends ChangeNotifier {
   }
 
   void _syncFailed() {
+    _resetTyping();
     _syncTimer?.cancel();
     _state = JamChatState.unavailable;
     _canResync = true;
@@ -414,11 +439,76 @@ class JamChat extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDraft(String value) {
+  void setDraft(String value, {bool announceTyping = true}) {
     if (!active) return;
+    if (value != _draft) {
+      _updateTyping(announceTyping && value.trim().isNotEmpty);
+    }
     _draft = value;
     _inputError = null;
     notifyListeners();
+  }
+
+  void _updateTyping(bool composing) {
+    if (!_supportsTyping || _state != JamChatState.ready) return;
+    if (!composing) {
+      stopTyping();
+      return;
+    }
+    if (_typingCooldown == null) {
+      if (!_send({'type': 'chat_typing', 'active': true})) {
+        _clearTypingTimers();
+        return;
+      }
+      _typingCooldown = Timer(_typingRefresh, () => _typingCooldown = null);
+    }
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = Timer(_typingIdle, stopTyping);
+  }
+
+  void stopTyping() {
+    final wasTyping = _typingIdleTimer != null;
+    _clearTypingTimers();
+    if (wasTyping && _state == JamChatState.ready) {
+      _send({'type': 'chat_typing', 'active': false});
+    }
+  }
+
+  void _clearTypingTimers() {
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = null;
+    _typingCooldown?.cancel();
+    _typingCooldown = null;
+  }
+
+  void _receiveTyping(String memberId, Object? active) {
+    if (active == false) {
+      _removeTyper(memberId);
+    } else if (active == true) {
+      final previous = _typingLeases[memberId];
+      previous?.cancel();
+      _typingLeases[memberId] = Timer(
+        _typingLease,
+        () => _removeTyper(memberId),
+      );
+      if (previous == null) _typingMembers.value = _typingLeases.keys.toList();
+    }
+  }
+
+  void _removeTyper(String memberId) {
+    final lease = _typingLeases.remove(memberId);
+    if (lease == null) return;
+    lease.cancel();
+    _typingMembers.value = _typingLeases.keys.toList();
+  }
+
+  void _resetTyping() {
+    _clearTypingTimers();
+    for (final lease in _typingLeases.values) {
+      lease.cancel();
+    }
+    _typingLeases.clear();
+    _typingMembers.value = const [];
   }
 
   void quoteMessage(JamChatMessage message) {
@@ -443,6 +533,7 @@ class JamChat extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    stopTyping();
     _draft = '';
     _pending = JamChatPending(body, _now, quote: _quote);
     _quote = null;
@@ -512,6 +603,8 @@ class JamChat extends ChangeNotifier {
   @override
   void dispose() {
     _cancelTimers();
+    _resetTyping();
+    _typingMembers.dispose();
     super.dispose();
   }
 }

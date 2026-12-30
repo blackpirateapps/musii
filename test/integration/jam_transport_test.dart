@@ -312,6 +312,7 @@ void main() {
         'revision': 1,
         'playbackRevision': 0,
         'chat': true,
+        'chatTyping': true,
         'songReactions': true,
         'songReactionState': {
           'roundId': 'initial-round',
@@ -364,6 +365,7 @@ void main() {
       final chatSent = Completer<JamJson>();
       final reactionSent = Completer<JamJson>();
       final chatCursors = <Object?>[];
+      final typingFrames = <JamJson>[];
       final closingSockets = <WebSocket>{};
       Completer<JamJson>? heldPlay;
       var holdSelections = false;
@@ -390,6 +392,7 @@ void main() {
               'largeQueue': true,
               'songReactions': true,
               'musiiProfiles': true,
+              'chatTyping': true,
             });
             expect(
               request.headers.value(HttpHeaders.authorizationHeader),
@@ -477,7 +480,16 @@ void main() {
                       'highWater': 0,
                     }),
                   );
+                  connection.add(
+                    jsonEncode({
+                      'type': 'chat_typing',
+                      'memberId': host,
+                      'active': true,
+                    }),
+                  );
                 }
+              } else if (data['type'] == 'chat_typing') {
+                typingFrames.add(data);
               } else if (data['type'] == 'chat_send') {
                 // The service commits this frame. The client misses the broadcast and ACK.
                 chatSent.complete(data);
@@ -680,12 +692,21 @@ void main() {
       });
       expect(received, isEmpty);
       await chatReady();
+      for (var i = 0; i < 150 && jam.chat.typingMembers.value.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.chat.typingMembers.value, [host]);
+      expect(jam.chat.unread, isFalse);
       jam.chat.setDraft('  <b>hello</b> 🎵  ');
       expect(jam.chat.submit(), isTrue);
       expect(
         (await chatSent.future.timeout(const Duration(seconds: 3)))['body'],
         '<b>hello</b> 🎵',
       );
+      expect(typingFrames, [
+        {'type': 'chat_typing', 'active': true},
+        {'type': 'chat_typing', 'active': false},
+      ]);
       expect(
         await jam.roomCommand(
           JamAction.removeEntry,
@@ -775,6 +796,7 @@ void main() {
       expect(jam.reactions.count(JamReaction.fire), 1);
       expect(reactionChanges.whereType<Object>(), isEmpty);
       expect(chatCursors, [null, 0]);
+      expect(jam.chat.typingMembers.value, isEmpty);
       expect(jam.chat.pending, isNull);
       expect(jam.chat.messageCount, 2);
       expect(jam.chat.isOwn(jam.chat.messageAt(0)), isTrue);

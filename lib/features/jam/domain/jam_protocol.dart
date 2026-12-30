@@ -377,6 +377,7 @@ class JamSnapshot {
       supportsChat = data['chat'] == true,
       supportsChatReplies = data['chatReplies'] == true,
       supportsChatActivity = data['chatActivity'] == true,
+      supportsChatTyping = data['chatTyping'] == true,
       supportsReactions = data['songReactions'] == true,
       reactions = data['songReactions'] == true
           ? _optional(data['songReactionState'], JamReactionState.fromJson)
@@ -423,6 +424,7 @@ class JamSnapshot {
   final bool supportsChat;
   final bool supportsChatReplies;
   final bool supportsChatActivity;
+  final bool supportsChatTyping;
   final bool supportsReactions;
   final JamReactionState? reactions;
   final bool supportsSleepTimer;

@@ -1,6 +1,6 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.32.0
+> **Document Version**: 1.33.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
 > **Last Verified**: 2026-12-29 on permanent Musii accounts
 > **App Identifier**: `com.blackpirateapps.musii`  
@@ -588,6 +588,12 @@ Swipe right on a message to quote it. Android also supports a long press and a T
 Room chat shows compact activity rows for joins and departures, sleep timers and host handoff, guest playback controls, Song Turn, confirmed track changes, and significant edits to Up Next. Returning to the same seat during the reconnect grace period stays quiet. The Worker records activity in the same transaction as the room change and publishes track activity after the room's existing coalescing window. Song Turn picks have one row even when they move a song in the queue. Android reports collection completion so a progressive import can announce its total; the room alarm also flushes interrupted or older imports after a quiet period.
 
 The Worker advertises `chatActivity`. Android and web opt in by including `activityAfter` in `chat_sync`. Activity has its own sequence and SQLite table, shares chat's 15-minute replay and teardown, and replays in commit order alongside participant messages. It leaves the participant message sequence, send quota, replies, unread indicators, and Now Playing previews independent. Older clients keep their existing chat stream. [Activity storage and replay](../services/jam/src/chat.ts) · [Room changes](../services/jam/src/reducer.ts)
+
+Room chat shows one compact incoming bubble with three staggered dots beside the avatars of other members who are typing. Multiple avatars overlap in the same row. The bubble appears at the end of the conversation above the composer and follows the reader's existing near-bottom state. Reduced motion shows steady dots. A live accessibility label names the active typers and updates when the group changes. [Android chat sheet](../lib/features/jam/presentation/jam_chat_sheet.dart) · [Browser chat](../services/jam/web/chat.ts)
+
+Android and web opt in through `chatTyping: true` on their `musii-jam.v1` socket tickets, then enable typing when the socket snapshot advertises the capability. The Worker relays boolean `chat_typing` updates between compatible, synced peers in the same room using the authenticated sender's member ID. The first nonblank edit starts typing and further edits can refresh it every 1.25 seconds. Four seconds of inactivity, clearing the draft, sending, closing chat, or backgrounding the client stops typing. Socket closure or replacement clears the old signal. Recipients expire each signal locally after 6.5 seconds as a fallback. Typing events stay out of stored chat, replay, unread counters, and Now Playing previews. [Android chat state](../lib/features/jam/data/jam_chat.dart) · [Worker](../services/jam/src/worker.ts)
+
+Typing verification covered 514 Flutter and library audit tests, 57 Worker tests, and 13 Chromium tests. Flutter analysis, TypeScript checks, the Vite build, and the Wrangler dry run passed. The typing regressions exercised group avatars, reduced motion, draft expiry, socket replacement, and legacy clients. Physical Android and TalkBack verification remain open. [Flutter widget tests](../test/widget/jam_sheet_test.dart) · [Flutter transport tests](../test/integration/jam_transport_test.dart) · [Worker tests](../services/jam/test/worker.test.ts) · [Browser tests](../services/jam/browser-test/room.spec.ts)
 
 ### Live song reactions
 

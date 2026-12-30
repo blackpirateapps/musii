@@ -67,6 +67,7 @@ class JamTransport {
         'largeQueue': true,
         'songReactions': true,
         'musiiProfiles': true,
+        'chatTyping': true,
       },
     );
     final uri = _url('/${membership.roomId}/ws')

@@ -1,13 +1,20 @@
-import { type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote, type Snapshot, chatBody, chatRetryMs } from '../src/protocol';
+import {
+  type ChatActivity, type ChatEvent, type ChatMessage, type ChatQuote, type MemberView, type Snapshot,
+  chatBody, chatRetryMs, chatTypingIdleMs, chatTypingLeaseMs, chatTypingRefreshMs,
+} from '../src/protocol';
 
 type ChatState = 'offline' | 'loading' | 'reconnecting' | 'ready' | 'unavailable';
-type ChatRequest = { type: 'chat_sync'; after?: number; activityAfter?: number } | { type: 'chat_send'; clientId: string; body: string; replyTo?: number };
+type ChatRequest =
+  | { type: 'chat_sync'; after?: number; activityAfter?: number }
+  | { type: 'chat_send'; clientId: string; body: string; replyTo?: number }
+  | { type: 'chat_typing'; active: boolean };
 type Pending = {
   clientId: string; body: string; firstAttempt: number; sending: boolean;
   error?: string; retryAt?: number; quote?: ChatQuote;
 };
 
 const chatElement = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const typerNames = new Intl.ListFormat('en');
 const labels: Record<string, string> = {
   CHAT_INVALID_BODY: 'Use up to 500 characters of plain text.',
   CHAT_INVALID_ID: 'This message could not be sent.',
@@ -48,6 +55,11 @@ export class WebRoomChat {
   private readonly draft = chatElement<HTMLTextAreaElement>('chat-draft');
   private readonly retry = chatElement<HTMLButtonElement>('chat-retry');
   private readonly sendWithoutQuote = chatElement<HTMLButtonElement>('chat-send-without-quote');
+  private readonly typingLeases = new Map<string, { expires: number; timer: ReturnType<typeof setTimeout> }>();
+  private members: MemberView[] = [];
+  private visibleTypers = '';
+  private typingIdle?: ReturnType<typeof setTimeout>;
+  private nextTypingRefresh = 0;
   private state: ChatState = 'offline';
   private memberId?: string;
   private applied?: number;
@@ -62,11 +74,17 @@ export class WebRoomChat {
   private pending?: Pending;
   private quote?: ChatQuote;
   private supportsReplies = false;
+  private supportsTyping = false;
   private sendTimer?: ReturnType<typeof setTimeout>;
   private syncTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly send: (request: ChatRequest) => boolean, private readonly recover: () => void) {
+  constructor(
+    private readonly send: (request: ChatRequest) => boolean,
+    private readonly recover: () => void,
+    private readonly avatar: (member: MemberView) => HTMLElement,
+    private readonly name: (member: MemberView) => string,
+  ) {
     this.toggle.onclick = () => this.setOpen(this.panel.hidden);
     chatElement('chat-close').onclick = () => this.setOpen(false);
     chatElement('chat-new').onclick = () => this.jump();
@@ -85,9 +103,13 @@ export class WebRoomChat {
     this.panel.onkeydown = (event) => {
       if (event.key === 'Escape') this.setOpen(false);
     };
-    document.addEventListener('visibilitychange', () => this.updateRead());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.stopTyping();
+      this.updateRead();
+    });
     this.draft.oninput = () => {
       this.inputError = '';
+      this.updateTyping();
       this.render();
     };
     chatElement<HTMLFormElement>('chat-form').onsubmit = (event) => {
@@ -102,6 +124,7 @@ export class WebRoomChat {
         return;
       }
       const quote = this.quote;
+      this.stopTyping();
       this.draft.value = '';
       this.setQuote();
       this.startPending(body, quote);
@@ -112,12 +135,14 @@ export class WebRoomChat {
     return { state: this.state, lastAppliedSequence: this.applied, replayCount: this.replayCount, lastError: this.lastError };
   }
 
-  updateRoom(snapshot: Snapshot | undefined) {
-    const count = snapshot?.members.length ?? 0;
+  updateRoom(snapshot: Snapshot | undefined, refreshAvatars = false) {
+    this.members = snapshot?.members ?? [];
+    const count = this.members.length;
     chatElement('chat-participants').textContent = count + (count === 1 ? ' participant' : ' participants');
     const track = snapshot?.currentTrack;
     chatElement('chat-track').textContent = track
       ? [track.title, track.artist].filter(Boolean).join(' · ') : 'Nothing playing';
+    this.renderTyping(refreshAvatars);
   }
 
   start() {
@@ -126,9 +151,11 @@ export class WebRoomChat {
   }
 
   connect(snapshot: Snapshot, memberId: string) {
+    this.resetTyping();
     this.memberId = memberId;
     this.state = snapshot.chat === true ? 'loading' : 'unavailable';
     this.supportsReplies = snapshot.chatReplies === true;
+    this.supportsTyping = snapshot.chatTyping === true;
     this.replayCount = 0;
     if (this.state === 'loading') {
       if (!this.send({
@@ -144,6 +171,7 @@ export class WebRoomChat {
   }
 
   disconnect() {
+    this.resetTyping();
     clearTimeout(this.syncTimer);
     clearTimeout(this.sendTimer);
     this.state = 'reconnecting';
@@ -155,6 +183,7 @@ export class WebRoomChat {
   }
 
   reset() {
+    this.resetTyping();
     this.state = 'offline';
     this.memberId = undefined;
     this.applied = this.lastMessage = this.lastError = undefined;
@@ -163,6 +192,7 @@ export class WebRoomChat {
     this.expiredGap = false;
     this.inputError = this.draft.value = '';
     this.supportsReplies = false;
+    this.supportsTyping = false;
     this.setQuote();
     clearTimeout(this.syncTimer);
     this.messages.replaceChildren();
@@ -200,9 +230,15 @@ export class WebRoomChat {
           return;
         }
         const follow = this.nearBottom;
+        this.removeTyper(event.message.senderId);
         this.add(event.message);
         if (follow) this.jump();
         break;
+      case 'chat_typing':
+        if (this.supportsTyping && this.state === 'ready' && event.memberId !== this.memberId) {
+          this.receiveTyping(event.memberId, event.active);
+        }
+        return;
       case 'chat_activity': {
         if (this.state !== 'ready') return;
         if (event.activity.sequence > this.activityApplied + 1) {
@@ -242,10 +278,90 @@ export class WebRoomChat {
   }
 
   private syncFailed(code: string) {
+    this.resetTyping();
     clearTimeout(this.syncTimer);
     this.lastError = code;
     this.state = 'unavailable';
     this.render();
+  }
+
+  private updateTyping() {
+    if (!this.supportsTyping || this.state !== 'ready') return;
+    if (!this.draft.value.trim() || this.panel.hidden || document.hidden) {
+      this.stopTyping();
+      return;
+    }
+    const now = performance.now();
+    if (now >= this.nextTypingRefresh) {
+      if (!this.send({ type: 'chat_typing', active: true })) {
+        this.clearTypingTimer();
+        return;
+      }
+      this.nextTypingRefresh = now + chatTypingRefreshMs;
+    }
+    clearTimeout(this.typingIdle);
+    this.typingIdle = setTimeout(() => this.stopTyping(), chatTypingIdleMs);
+  }
+
+  private stopTyping() {
+    const wasTyping = this.typingIdle !== undefined;
+    this.clearTypingTimer();
+    if (wasTyping && this.state === 'ready') this.send({ type: 'chat_typing', active: false });
+  }
+
+  private clearTypingTimer() {
+    clearTimeout(this.typingIdle);
+    this.typingIdle = undefined;
+    this.nextTypingRefresh = 0;
+  }
+
+  private receiveTyping(memberId: string, active: boolean) {
+    if (active === false) {
+      this.removeTyper(memberId);
+      return;
+    }
+    if (active !== true) return;
+    clearTimeout(this.typingLeases.get(memberId)?.timer);
+    this.typingLeases.set(memberId, {
+      expires: performance.now() + chatTypingLeaseMs,
+      timer: setTimeout(() => this.removeTyper(memberId), chatTypingLeaseMs),
+    });
+    this.renderTyping();
+  }
+
+  private removeTyper(memberId: string) {
+    const lease = this.typingLeases.get(memberId);
+    if (!lease) return;
+    clearTimeout(lease.timer);
+    this.typingLeases.delete(memberId);
+    this.renderTyping();
+  }
+
+  private resetTyping() {
+    this.clearTypingTimer();
+    for (const lease of this.typingLeases.values()) clearTimeout(lease.timer);
+    this.typingLeases.clear();
+  }
+
+  private renderTyping(refreshAvatars = false) {
+    const now = performance.now();
+    const typers = this.state === 'ready' && !this.panel.hidden && !document.hidden && this.nearBottom
+      ? this.members.filter((member) => member.connected && (this.typingLeases.get(member.memberId)?.expires ?? 0) > now)
+      : [];
+    const signature = typers.map((member) => member.memberId).join(' ');
+    if (signature !== this.visibleTypers || (signature && refreshAvatars)) {
+      this.visibleTypers = signature;
+      chatElement('chat-typing-avatars').replaceChildren(...typers.map((member) => {
+        const avatar = this.avatar(member);
+        avatar.title = this.name(member);
+        return avatar;
+      }));
+    }
+    chatElement('chat-typing').hidden = typers.length === 0;
+    const names = typers.map(this.name);
+    const label = names.length ? typerNames.format(names) + (names.length === 1 ? ' is typing' : ' are typing') : '';
+    const status = chatElement('chat-typing-status');
+    if (status.textContent !== label) status.textContent = label;
   }
 
   private addActivity(activity: ChatActivity) {
@@ -372,6 +488,7 @@ export class WebRoomChat {
   }
 
   private setOpen(open: boolean, restoreFocus = true) {
+    if (!open) this.stopTyping();
     this.panel.hidden = !open;
     this.toggle.setAttribute('aria-expanded', String(open));
     if (open) {
@@ -448,6 +565,7 @@ export class WebRoomChat {
     chatElement<HTMLButtonElement>('chat-send').disabled = !this.canSend;
     const pending = this.pending;
     chatElement('chat-pending').hidden = !pending;
+    this.renderTyping();
     const pendingBody = chatElement('chat-pending-body');
     if (pendingBody.textContent !== (pending?.body ?? '')) pendingBody.textContent = pending?.body ?? '';
     const feedback = pending?.sending ? 'Sending…' : pending?.error ? labels[pending.error] : this.inputError;

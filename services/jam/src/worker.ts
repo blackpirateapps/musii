@@ -29,7 +29,7 @@ const releaseAppLinks = {
 
 type SocketAttachment = {
   memberId: string; socketId: string; reportedEntry?: string; chat?: boolean; sleepTimer?: boolean; largeQueue?: boolean; songReactions?: boolean;
-  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean;
+  musiiProfiles?: boolean; profileVersion?: number; chatActivity?: boolean; chatTyping?: boolean;
   drift?: { entryId: string; deltaMs: number; sampledAt: number };
 };
 
@@ -172,6 +172,7 @@ export class JamRoom extends DurableObject<Env> {
   private serial = Promise.resolve();
   private chat = new RoomChat(this.ctx.storage);
   private reactionUse = new Map<string, number[]>();
+  private typingUse = new Map<string, number[]>();
 
   protected now() { return Date.now(); }
 
@@ -208,9 +209,9 @@ export class JamRoom extends DurableObject<Env> {
       await tx.setAlarm(Math.min(deadline(state), this.chat.deadline));
       return entries;
     });
-    for (const memberId of this.reactionUse.keys()) {
-      if (isTerminal(state) || !state.members.some((item) => item.memberId === memberId)) {
-        this.reactionUse.delete(memberId);
+    for (const usage of [this.reactionUse, this.typingUse]) {
+      for (const memberId of usage.keys()) {
+        if (isTerminal(state) || !state.members.some((item) => item.memberId === memberId)) usage.delete(memberId);
       }
     }
     if (!isTerminal(state) && committed.length) {
@@ -225,6 +226,10 @@ export class JamRoom extends DurableObject<Env> {
       if (!current.chat || activeSockets.get(current.memberId) !== current.socketId) continue;
       for (const event of events) {
         if (event.type === 'chat_activity' && !current.chatActivity) continue;
+        if (event.type === 'chat_typing') {
+          if (current.chatTyping && current.memberId !== event.memberId) send(socket, event);
+          continue;
+        }
         if (!send(socket, event)) {
           close(socket, 'CHAT_DELIVERY_INTERRUPTED');
           break;
@@ -272,7 +277,9 @@ export class JamRoom extends DurableObject<Env> {
 
   private socketSnapshot(room: Room, member: Member, attachment: SocketAttachment) {
     const reactions = attachment.songReactions ? this.ctx.storage.kv.get<RoomReactions>('songReactions') ?? null : undefined;
-    return snapshot(room, member.memberId, member.songTurn, attachment.sleepTimer, attachment.largeQueue, reactions);
+    const view = snapshot(room, member.memberId, member.songTurn, attachment.sleepTimer, attachment.largeQueue, reactions);
+    if (attachment.chatTyping) view.chatTyping = true;
+    return view;
   }
 
   private async reconcile(now: number, alarm = false): Promise<State | undefined> {
@@ -432,7 +439,8 @@ export class JamRoom extends DurableObject<Env> {
 
     const { 0: client, 1: server } = new WebSocketPair();
     const supportsTurns = authorization.songTurn === true;
-    const presenceChanged = found.socketId === null || (found.songTurn === true) !== supportsTurns;
+    const replacingSocket = found.socketId !== null;
+    const presenceChanged = !replacingSocket || (found.songTurn === true) !== supportsTurns;
     found.tickets = found.tickets.filter((t) => !sameHash(t.hash, hashed) && t.expires > now);
     found.socketId = id();
     found.songTurn = supportsTurns;
@@ -443,9 +451,10 @@ export class JamRoom extends DurableObject<Env> {
     server.serializeAttachment({
       memberId: found.memberId, socketId: found.socketId, sleepTimer: authorization.sleepTimer === true,
       largeQueue: authorization.largeQueue === true, songReactions: authorization.songReactions === true,
-      musiiProfiles: authorization.musiiProfiles === true,
+      musiiProfiles: authorization.musiiProfiles === true, chatTyping: authorization.chatTyping === true,
     } satisfies SocketAttachment);
     this.publish(room);
+    if (replacingSocket) this.broadcastChat(room, [{ type: 'chat_typing', memberId: found.memberId, active: false }]);
     return new Response(null, {
       status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': protocol, 'Cache-Control': 'no-store' },
     });
@@ -563,6 +572,7 @@ export class JamRoom extends DurableObject<Env> {
             songTurn: capabilities.songTurn === true, sleepTimer: capabilities.sleepTimer === true,
             largeQueue: capabilities.largeQueue === true, songReactions: capabilities.songReactions === true,
             musiiProfiles: capabilities.musiiProfiles === true && profilesEnabled(this.env),
+            chatTyping: capabilities.chatTyping === true,
           });
           await this.commit(state);
           return json({ ticket });
@@ -693,8 +703,8 @@ export class JamRoom extends DurableObject<Env> {
 
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     const received = this.now();
-    const attachment = socket.deserializeAttachment() as SocketAttachment;
-    const maxBytes = attachment.largeQueue ? maxCollectionMessageBytes : maxMessageBytes;
+    const initialAttachment = socket.deserializeAttachment() as SocketAttachment;
+    const maxBytes = initialAttachment.largeQueue ? maxCollectionMessageBytes : maxMessageBytes;
     const bytes = typeof message === 'string' && message.length <= maxBytes ? encoder.encode(message).length : Infinity;
     if (typeof message !== 'string' || bytes > maxBytes) {
       socket.close(1009, 'MESSAGE_TOO_LARGE');
@@ -709,19 +719,30 @@ export class JamRoom extends DurableObject<Env> {
       socket.close(1009, 'MESSAGE_TOO_LARGE');
       return;
     }
+    const { memberId } = initialAttachment;
+    const typing = data.type === 'chat_typing';
+    const typingActive = data.active;
+    if (typing) {
+      if (!initialAttachment.chatTyping || !initialAttachment.chat || typeof typingActive !== 'boolean') return;
+      const recent = this.typingUse.get(memberId) ?? [];
+      while (recent.length && recent[0] <= received - 3000) recent.shift();
+      if (recent.length >= 8) return;
+      recent.push(received);
+      this.typingUse.set(memberId, recent);
+    }
     const reacting = data.type === 'song_react';
     const commandId = chatClientId(data.commandId) ? data.commandId : undefined;
     const rejectReaction = (code: string) => {
       if (reacting && commandId) send(socket, { type: 'song_reaction_error', commandId, code });
     };
     if (reacting) {
-      if (!attachment.songReactions || !commandId) return;
+      if (!initialAttachment.songReactions || !commandId) return;
       // Drop bursts before they enter the room's playback and storage work.
-      const recent = this.reactionUse.get(attachment.memberId) ?? [];
+      const recent = this.reactionUse.get(memberId) ?? [];
       while (recent.length && recent[0] <= received - 3000) recent.shift();
       if (recent.length >= 12) return rejectReaction('REACTION_RATE_LIMITED');
       recent.push(received);
-      this.reactionUse.set(attachment.memberId, recent);
+      this.reactionUse.set(memberId, recent);
     }
     return this.ordered(async () => {
       const chatting = data.type === 'chat_sync' || data.type === 'chat_send';
@@ -734,6 +755,7 @@ export class JamRoom extends DurableObject<Env> {
       try {
         state = await this.reconcile(this.now());
       } catch (error) {
+        if (typing) return;
         if (reacting) return rejectReaction('REACTION_TEMPORARY');
         if (!chatting) throw error;
         chatRejection('CHAT_TEMPORARY');
@@ -745,11 +767,16 @@ export class JamRoom extends DurableObject<Env> {
         close(socket, 'ROOM_ENDED');
         return;
       }
-      const { memberId, socketId } = attachment;
+      const attachment = socket.deserializeAttachment() as SocketAttachment;
+      const { socketId } = attachment;
       const sender = state.members.find((m) => m.memberId === memberId && m.socketId === socketId);
       if (!sender) {
         chatRejection('CHAT_MEMBERSHIP');
         rejectReaction('REACTION_MEMBERSHIP');
+        return;
+      }
+      if (typing && typeof typingActive === 'boolean') {
+        this.broadcastChat(state, [{ type: 'chat_typing', memberId, active: typingActive }]);
         return;
       }
       if (reacting && commandId) {
@@ -846,6 +873,7 @@ export class JamRoom extends DurableObject<Env> {
       state.revision++;
       await this.commit(state);
       this.publish(state);
+      this.broadcastChat(state, [{ type: 'chat_typing', memberId, active: false }]);
     });
   }
 }

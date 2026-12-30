@@ -46,6 +46,11 @@
         <div id="chat-pending" hidden><div class="chat-bubble"><div id="chat-pending-quote" hidden></div><div id="chat-pending-body"></div></div></div>
       </div>
       <button id="chat-new" type="button" hidden>New messages</button>
+      <div id="chat-typing" aria-hidden="true" hidden>
+        <span id="chat-typing-avatars"></span>
+        <span class="chat-typing-bubble"><i></i><i></i><i></i></span>
+      </div>
+      <span id="chat-typing-status" class="visually-hidden" role="status"></span>
       <div class="row" id="chat-send-status" hidden>
         <span id="chat-feedback" role="status"></span>
         <button id="chat-retry" type="button" hidden>Retry send</button>

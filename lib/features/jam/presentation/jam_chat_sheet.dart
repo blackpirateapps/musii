@@ -84,6 +84,7 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     chat.removeListener(_chatChanged);
+    if (_inRoom) chat.stopTyping();
     _scroll.dispose();
     _composerFocus.dispose();
     _draft.dispose();
@@ -92,7 +93,11 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _readAfterLayout();
+    if (state == AppLifecycleState.resumed) {
+      _readAfterLayout();
+    } else if (_inRoom) {
+      chat.stopTyping();
+    }
   }
 
   void _chatChanged() {
@@ -503,6 +508,20 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
             child: ColoredBox(color: _queueDivider, child: SizedBox(height: 1)),
           ),
           Expanded(child: _history()),
+          if (_nearLatest && room != null)
+            ValueListenableBuilder(
+              valueListenable: chat.typingMembers,
+              builder: (context, ids, _) {
+                final typers = room.members
+                    .where(
+                      (member) => member.connected && ids.contains(member.id),
+                    )
+                    .toList();
+                return typers.isEmpty
+                    ? const SizedBox.shrink()
+                    : _ChatTypingIndicator(jam: widget.jam, typers: typers);
+              },
+            ),
           if (status != null || (chat.pending == null && chat.feedback != null))
             ConstrainedBox(
               constraints: BoxConstraints(
@@ -566,7 +585,13 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                       border: Border.all(color: const Color(0x568C7A81)),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    onChanged: chat.setDraft,
+                    onChanged: (value) => chat.setDraft(
+                      value,
+                      announceTyping:
+                          ModalRoute.of(context)?.isCurrent == true &&
+                          WidgetsBinding.instance.lifecycleState ==
+                              AppLifecycleState.resumed,
+                    ),
                   ),
                 ),
               ),
@@ -608,10 +633,15 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
                 height: height,
                 width: math.min(560, bounds.maxWidth),
                 child: _JamSurface(
-                  child: ListenableBuilder(
-                    listenable: _updates,
-                    builder: (context, _) =>
-                        _inRoom ? _content(height) : const SizedBox.shrink(),
+                  child: PopScope<void>(
+                    onPopInvokedWithResult: (didPop, _) {
+                      if (didPop && _inRoom) chat.stopTyping();
+                    },
+                    child: ListenableBuilder(
+                      listenable: _updates,
+                      builder: (context, _) =>
+                          _inRoom ? _content(height) : const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               );
@@ -621,6 +651,148 @@ class _RoomChatSheetState extends State<_RoomChatSheet>
       ),
     );
   }
+}
+
+class _ChatTypingIndicator extends StatefulWidget {
+  const _ChatTypingIndicator({required this.jam, required this.typers});
+
+  final JamController jam;
+  final List<JamMember> typers;
+
+  @override
+  State<_ChatTypingIndicator> createState() => _ChatTypingIndicatorState();
+}
+
+class _ChatTypingIndicatorState extends State<_ChatTypingIndicator>
+    with SingleTickerProviderStateMixin {
+  static const _bubble = Color(0xFF493A44);
+  static const _avatarSize = 24.0;
+  static const _avatarStep = 16.0;
+  late final _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _wave.reset();
+    } else if (!_wave.isAnimating) {
+      _wave.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _wave.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final typers = widget.typers;
+    final names = typers.map((member) => member.name).toList();
+    final label = names.length == 1
+        ? '${names.single} is typing'
+        : '${names.take(names.length - 1).join(', ')} and ${names.last} are typing';
+    return Semantics(
+      key: const ValueKey('jam-chat-typing'),
+      label: label,
+      liveRegion: true,
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 3, bottom: 3),
+        child: Row(
+          children: [
+            SizedBox(
+              width: _avatarSize + _avatarStep * (typers.length - 1),
+              height: _avatarSize,
+              child: Stack(
+                children: [
+                  for (final (index, member) in typers.indexed)
+                    PositionedDirectional(
+                      key: ValueKey(member.id),
+                      start: index * _avatarStep,
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF33262F),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(1),
+                          child: JamMemberAvatar(
+                            jam: widget.jam,
+                            memberId: member.id,
+                            name: member.name,
+                            size: _avatarSize - 2,
+                            color: const Color(0xFF755466),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                PositionedDirectional(
+                  start: -3,
+                  bottom: 2,
+                  child: _circle(7, _bubble),
+                ),
+                PositionedDirectional(
+                  start: -7,
+                  bottom: 0,
+                  child: _circle(4, _bubble),
+                ),
+                DecoratedBox(
+                  decoration: const BoxDecoration(
+                    color: _bubble,
+                    borderRadius: BorderRadius.all(Radius.circular(14)),
+                  ),
+                  child: SizedBox(
+                    width: 48,
+                    height: 25,
+                    child: AnimatedBuilder(
+                      animation: _wave,
+                      builder: (context, _) => Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 4,
+                        children: [
+                          for (var index = 0; index < 3; index++) _dot(index),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dot(int index) {
+    final phase = (_wave.value - index * .12) % 1;
+    final lift = phase < .42 ? math.sin(math.pi * phase / .42) : 0.0;
+    return Transform.translate(
+      offset: Offset(0, -3 * lift),
+      child: _circle(
+        5,
+        Color.lerp(const Color(0xFFA995A2), const Color(0xFFF3DAE7), lift)!,
+      ),
+    );
+  }
+
+  Widget _circle(double size, Color color) => DecoratedBox(
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    child: SizedBox.square(dimension: size),
+  );
 }
 
 class _QuotePreview extends StatelessWidget {
