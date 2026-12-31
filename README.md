@@ -110,7 +110,7 @@ For full technical specifications, see [`docs/architecture.md`](docs/architectur
 
 ## Continuous Integration & APK Builds
 
-**Build Musii Android APK** and **Test Musii** run independently on pushes and pull requests to `main` and can be run manually from the **Actions** tab. The build uploads `musii-release-apks`, containing one installable APK each for `arm64-v8a`, `armeabi-v7a`, and `x86_64`. [Build workflow](.github/workflows/build-apk.yml) · [Test workflow](.github/workflows/test.yml)
+**Build Musii Android APK** and **Test Musii** run independently on pushes and pull requests to `main` and can be run manually from the **Actions** tab. The build uploads a separate ZIP with one installable APK for each architecture (`arm64-v8a`, `armeabi-v7a`, and `x86_64`). [Build workflow](.github/workflows/build-apk.yml) · [Test workflow](.github/workflows/test.yml)
 
 Select **Build and Release Musii APKs** in the **Actions** tab to publish the signed APKs to GitHub Releases. The release tag comes from the app version in `pubspec.yaml`. [Release and signing guide](docs/release.md)
 

@@ -119,4 +119,4 @@ android {
 | `armeabi-v7a` (32-bit ARM) | `app-armeabi-v7a-release.apk` |
 | `x86_64` (64-bit x86) | `app-x86_64-release.apk` |
 
-**Build Musii Android APK** uploads the same three files as the `musii-release-apks` Actions artifact. It uses debug signing when the release keystore secret is absent. [Release workflow](../.github/workflows/release-apk.yml) · [Build workflow](../.github/workflows/build-apk.yml)
+**Build Musii Android APK** uploads each APK as its own `musii-release-apk-<architecture>` artifact. It uses debug signing when the release keystore secret is absent. [Release workflow](../.github/workflows/release-apk.yml) · [Build workflow](../.github/workflows/build-apk.yml)

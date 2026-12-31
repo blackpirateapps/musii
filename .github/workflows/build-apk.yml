@@ -122,13 +122,26 @@ jobs:
             done
           done
 
-      - name: Upload APKs
+      - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4
         with:
-          name: musii-release-apks
-          path: |
-            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            build/app/outputs/flutter-apk/app-x86_64-release.apk
+          name: musii-release-apk-arm64-v8a
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: musii-release-apk-armeabi-v7a
+          path: build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: musii-release-apk-x86_64
+          path: build/app/outputs/flutter-apk/app-x86_64-release.apk
           retention-days: 30
           if-no-files-found: error

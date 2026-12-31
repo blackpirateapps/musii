@@ -34,8 +34,9 @@ jobs:
       - name: Download signed APKs
         uses: actions/download-artifact@v4
         with:
-          name: musii-release-apks
+          pattern: musii-release-apk-*
           path: release-apks
+          merge-multiple: true
 
       - name: Publish GitHub release
         env:
