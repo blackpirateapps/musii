@@ -463,7 +463,8 @@ class MusiiAudioHandler extends BaseAudioHandler
             else if (jam.controlsPlayback) ...[
               if (isPlaying) MediaControl.pause else MediaControl.play,
               MediaControl.skipToNext,
-            ],
+            ] else if (jam.canRetryLocalPlayback)
+              MediaControl.play,
             if (isPlaying) MediaControl.stop,
           ];
     final processing = _player.processingState;
@@ -1087,6 +1088,7 @@ class MusiiAudioHandler extends BaseAudioHandler
         loadErrorMessage: message,
       ),
     );
+    _jam?.playbackFailed();
     _broadcastPlaybackState();
   }
 

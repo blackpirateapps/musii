@@ -79,6 +79,9 @@ class _JamDelegate implements JamPlaybackDelegate {
   bool locallySuspended = false;
 
   @override
+  bool get canRetryLocalPlayback => false;
+
+  @override
   void intent(JamAction action, {Duration? position, Track? track}) {
     actions.add(action);
   }
@@ -102,6 +105,9 @@ class _JamDelegate implements JamPlaybackDelegate {
 
   @override
   void playbackBuffering() {}
+
+  @override
+  void playbackFailed() {}
 
   @override
   void suspendLocally() => locallySuspended = true;

@@ -151,6 +151,7 @@ abstract interface class JamPlaybackDelegate {
   bool get controlsPlayback;
   bool get supportsPlaybackModes;
   bool get locallySuspended;
+  bool get canRetryLocalPlayback;
   bool get shuffleMode;
   AudioRepeatMode get repeatMode;
   void setPlaybackMode({bool? shuffle, AudioRepeatMode? repeat});
@@ -160,6 +161,7 @@ abstract interface class JamPlaybackDelegate {
   void suspendLocally();
   void playbackReady({bool reloaded = false});
   void playbackBuffering();
+  void playbackFailed();
 }
 
 typedef JamCredit = ({String memberId, String name});

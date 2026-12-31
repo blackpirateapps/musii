@@ -442,7 +442,14 @@ class _JamRoomState extends State<_JamRoom>
           ),
           if (room?.supportsReactions == true)
             _JamReactionBar(reactions: jam.reactions),
-          if (jam.playerMessage case final message?) Text(message),
+          if (jam.playerMessage case final message?) ...[
+            Text(message),
+            if (jam.canRetryLocalPlayback)
+              CupertinoButton(
+                onPressed: jam.retryLocalPlayback,
+                child: const Text('Retry audio'),
+              ),
+          ],
           if (jam.guestDiagnostic case final diagnostic?) Text(diagnostic),
           if (jam.locallySuspended)
             CupertinoButton(

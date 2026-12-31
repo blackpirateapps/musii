@@ -41,10 +41,14 @@ class MiniPlayer extends ConsumerWidget {
     final isBuffering = ref.watch(
       playerStateProvider.select((s) => s.value?.isBuffering ?? false),
     );
+    final hasLoadError = ref.watch(
+      playerStateProvider.select((s) => s.value?.hasLoadError ?? false),
+    );
 
     final jam = ref.watch(jamControlsProvider).value;
     final controls = jam?.joined != true || jam!.transport;
     final locallySuspended = jam?.suspended ?? false;
+    final canRetry = hasLoadError && jam?.localRetry == true;
     final playPending = ref.watch(
       jamPlaybackFeedbackProvider.select(
         (value) => value.value?.playPending ?? false,
@@ -147,7 +151,8 @@ class MiniPlayer extends ConsumerWidget {
                           padding: EdgeInsets.zero,
                           minimumSize: const Size.square(44),
                           onPressed:
-                              playPending || !(controls || locallySuspended)
+                              playPending ||
+                                  !(controls || locallySuspended || canRetry)
                               ? null
                               : () {
                                   if (locallySuspended) {

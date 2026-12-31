@@ -721,6 +721,8 @@ void main() {
       registerFallbackValue(Duration.zero);
       registerFallbackValue(() => true);
       Track? joinedTrack;
+      final retryPosition = Completer<Duration>();
+      final completeRetry = Completer<void>();
       when(
         () => audio.prepareJamTrack(
           jam,
@@ -731,8 +733,15 @@ void main() {
         ),
       ).thenAnswer((call) async {
         joinedTrack = call.positionalArguments[2] as Track;
+        if (audio.currentSnapshot.hasLoadError) {
+          retryPosition.complete(call.namedArguments[#position] as Duration);
+          await completeRetry.future;
+          when(() => audio.currentSnapshot)
+              .thenReturn(PlayerStateSnapshot(currentTrack: joinedTrack));
+        }
       });
       final joinedPlayback = Completer<Duration>();
+      final retriedPlayback = Completer<Duration>();
       when(
         () => audio.followJam(
           jam,
@@ -744,8 +753,11 @@ void main() {
           stillCurrent: any(named: 'stillCurrent'),
         ),
       ).thenAnswer((call) async {
+        final position = call.namedArguments[#position] as Duration;
         if (!joinedPlayback.isCompleted) {
-          joinedPlayback.complete(call.namedArguments[#position] as Duration);
+          joinedPlayback.complete(position);
+        } else if (completeRetry.isCompleted && !retriedPlayback.isCompleted) {
+          retriedPlayback.complete(position);
         }
       });
       when(() => audio.prefetchJamTrack('djV11Xbc914')).thenAnswer(
@@ -786,6 +798,43 @@ void main() {
       expect(received, isEmpty);
       expect(jam.host, isFalse);
       expect(jam.controlsPlayback, isFalse);
+
+      // A guest can reload the same occurrence without room transport rights.
+      await Future<void>.delayed(Duration.zero);
+      when(() => audio.currentSnapshot).thenReturn(
+        PlayerStateSnapshot(currentTrack: joinedTrack, hasLoadError: true),
+      );
+      jam.playbackFailed();
+      expect(jam.canRetryLocalPlayback, isTrue);
+      jam.intent(JamAction.play);
+      final retryAt = await retryPosition.future.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => fail('Play did not reload the failed guest audio'),
+      );
+      expect(retryAt, greaterThanOrEqualTo(const Duration(seconds: 12)));
+      jam.intent(JamAction.play);
+      completeRetry.complete();
+      expect(
+        await retriedPlayback.future.timeout(
+          const Duration(seconds: 3),
+          onTimeout: () => fail('Reloaded guest audio did not resume'),
+        ),
+        greaterThanOrEqualTo(const Duration(seconds: 12)),
+      );
+      verify(
+        () => audio.prepareJamTrack(
+          jam,
+          initialEntry,
+          any(),
+          position: any(named: 'position'),
+          stillCurrent: any(named: 'stillCurrent'),
+        ),
+      ).called(2);
+      expect(jam.localPlaybackEntryId, initialEntry);
+      expect(jam.canRetryLocalPlayback, isFalse);
+      expect(jam.playerMessage, isNull);
+      expect(received, isEmpty);
+
       final reactionChanges = <Object?>[];
       final reactionSubscription = jam.reactions.changes.listen(
         reactionChanges.add,
@@ -964,6 +1013,10 @@ void main() {
         ),
       ).thenAnswer((call) async {
         prepared.add(call.positionalArguments[2] as Track);
+        if (audio.currentSnapshot.hasLoadError) {
+          when(() => audio.currentSnapshot)
+              .thenReturn(PlayerStateSnapshot(currentTrack: prepared.last));
+        }
       });
       when(() => audio.jamLoaded).thenReturn(false);
 
@@ -1033,6 +1086,12 @@ void main() {
       });
       final play = heldPlay = Completer<JamJson>();
       final beforePlay = received.length;
+      // A paused room still needs its shared Play command before local audio
+      // can resume. The new playing anchor reloads the failed source.
+      when(() => audio.currentSnapshot).thenReturn(
+        PlayerStateSnapshot(currentTrack: prepared.last, hasLoadError: true),
+      );
+      jam.playbackFailed();
       jam.intent(JamAction.play);
       jam.intent(JamAction.play);
       expect(await jam.roomCommand(JamAction.play), 'COMMAND_PENDING');
@@ -1064,7 +1123,12 @@ void main() {
       expect(jam.snapshot?.revision, revision);
       expect(jam.playbackPending(JamAction.play), isTrue);
       jam.intent(JamAction.play);
-      await resumed.future.timeout(const Duration(seconds: 3));
+      await resumed.future.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => fail('The playing room did not resume local audio'),
+      );
+      expect(prepared, hasLength(3));
+      expect(prepared[1].id, prepared[2].id);
       for (var i = 0; i < 150 && jam.playbackPending(JamAction.play); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }

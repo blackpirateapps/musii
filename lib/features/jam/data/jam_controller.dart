@@ -164,7 +164,6 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   String? _effectiveAnchorId;
   String? _applied;
   String? _appliedPositionSync;
-  String? _failedEntry;
   String? _inviteUrl;
   int _inviteExpires = 0;
   int _inviteVersion = 0;
@@ -175,6 +174,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   Track? _soloTrack;
   ({String entryId, Future<YouTubeAudioStream?> result})? _prefetch;
   static const _upcomingCacheCount = 5;
+  static const _localAudioUnavailable = 'Could not load audio on this device.';
   List<Track> _cacheQueue = const [];
   String? _cacheCurrentTrackId;
   bool _cachingQueue = false;
@@ -236,6 +236,29 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         ? pending
         : room.active;
   }
+
+  JamAnchor? get _localRetryAnchor {
+    final now = _serverNow;
+    if (now == null ||
+        !joined ||
+        _leaving ||
+        _disposed ||
+        locallySuspended ||
+        !_audio.currentSnapshot.hasLoadError) {
+      return null;
+    }
+    final anchor = _snapshot?.anchorAt(now);
+    return anchor != null &&
+            anchor.entryId == _entry &&
+            anchor.project(now) < anchor.durationMs
+        ? anchor
+        : null;
+  }
+
+  @override
+  bool get canRetryLocalPlayback => _localRetryAnchor != null;
+
+  void retryLocalPlayback() => _applyTimeline(retryLocalAudio: true);
 
   String? get memberId => _membership?.memberId;
   JamSongTurn? get myTurn {
@@ -1490,9 +1513,20 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     Duration? position,
     Track? track,
   }) async {
-    if (action == JamAction.play && _localStop) {
-      resumeLocally();
-      return;
+    if (action == JamAction.play) {
+      if (_localStop) {
+        resumeLocally();
+        return;
+      }
+      final anchor = playbackAnchor;
+      if (anchor?.playing == true && anchor?.entryId == _followingEntry) {
+        return;
+      }
+      if (canRetryLocalPlayback &&
+          (anchor?.playing == true || !controlsPlayback)) {
+        retryLocalPlayback();
+        return;
+      }
     }
     if (_duplicatePlay(action)) return;
     if (_snapshot == null ||
@@ -1838,7 +1872,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _soloTrack = null;
     _localStop = false;
     _sleepStopped = false;
-    _entry = _applied = _appliedPositionSync = _failedEntry = null;
+    _entry = _applied = _appliedPositionSync = null;
     _effectiveAnchorId = null;
     _ready = _resync = false;
     _followingEntry = null;
@@ -1891,7 +1925,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _localStop = false;
     _resync = true;
     _audio.updateJamControls();
-    _applyTimeline();
+    _applyTimeline(retryLocalAudio: true);
     _changed();
   }
 
@@ -1914,7 +1948,15 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _bufferStarted ??= _now;
   }
 
-  void _applyTimeline() {
+  @override
+  void playbackFailed() {
+    if (!joined || _leaving || _disposed) return;
+    _ready = false;
+    _playerMessage = _localAudioUnavailable;
+    _changed();
+  }
+
+  void _applyTimeline({bool retryLocalAudio = false}) {
     _transition?.cancel();
     final now = _serverNow;
     final room = _snapshot;
@@ -1970,8 +2012,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     if (anchor == null || _followingEntry == anchor.entryId || _localStop) {
       return;
     }
-    if (_entry != anchor.entryId || _applied != anchor.id || _resync) {
-      unawaited(_follow(anchor));
+    final retry = retryLocalAudio && _localRetryAnchor?.id == anchor.id;
+    if (_entry != anchor.entryId || _applied != anchor.id || _resync || retry) {
+      unawaited(_follow(anchor, retryAudio: retry));
     }
   }
 
@@ -2018,7 +2061,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
   }
 
-  Future<void> _follow(JamAnchor anchor) async {
+  Future<void> _follow(JamAnchor anchor, {bool retryAudio = false}) async {
     final session = _session;
     final operation = ++_followOperation;
     JamAnchor? desired() {
@@ -2033,10 +2076,14 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _resync = false;
     try {
       final changingEntry = _entry != anchor.entryId;
-      if (changingEntry) {
+      final resumingFailedAudio =
+          anchor.playing &&
+          anchor.id != _applied &&
+          _localRetryAnchor?.id == anchor.id;
+      final loadAudio = changingEntry || retryAudio || resumingFailedAudio;
+      if (loadAudio) {
         final entry = _snapshot?.entry(anchor.entryId);
         if (entry == null) return;
-        _failedEntry = null;
         _playerMessage = null;
         _ready = false;
         _bufferStarted = null;
@@ -2069,7 +2116,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         track = track.copyWith(
           artworkUrl: track.artworkUrl ?? entry.thumbnailUrl,
         );
-        final cached = _prefetch?.entryId == entry.id
+        final prefetched = changingEntry && _prefetch?.entryId == entry.id
             ? _prefetch?.result
             : null;
         _entry = anchor.entryId;
@@ -2079,9 +2126,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           track,
           position: Duration(milliseconds: anchor.project(_serverNow!)),
           stillCurrent: currentEntry,
-          prefetched: cached,
+          prefetched: prefetched,
         );
         _settlePlaybackRequests();
+        if (!changingEntry) _changed();
         await loading;
       }
       final current = desired();
@@ -2090,8 +2138,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       }
       final now = _serverNow!;
       if (_audio.currentSnapshot.hasLoadError) {
-        _failedEntry = anchor.entryId;
-        _playerMessage = 'Local track unavailable. Use Next to skip it.';
+        _playerMessage = _localAudioUnavailable;
       } else if (_audio.jamLoaded) {
         final measuredDuration = _audio.jamDuration?.inMilliseconds;
         final mismatch =
@@ -2129,7 +2176,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           this,
           current.entryId,
           position: Duration(milliseconds: playablePosition),
-          seek: changingEntry
+          seek: loadAudio
               ? drift > 250 || current.positionSyncId != anchor.positionSyncId
               : current.positionSyncId != _appliedPositionSync ||
                     drift >= jamDriftToleranceMs,
@@ -2138,7 +2185,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               current.playing &&
               projected < current.durationMs,
           replay:
-              !changingEntry &&
+              !loadAudio &&
               current.replay &&
               current.positionSyncId != _appliedPositionSync,
           stillCurrent: () => desired()?.id == current.id,
@@ -2153,9 +2200,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       _changed();
     } catch (_) {
       if (currentEntry()) {
-        _failedEntry = anchor.entryId;
         _applied = anchor.id;
-        _playerMessage = 'Local track unavailable. Use Next to skip it.';
+        _playerMessage = _localAudioUnavailable;
         _settlePlaybackRequests();
         _changed();
       }
@@ -2195,13 +2241,6 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _sendWaitingSelection();
     final now = _serverNow;
     final anchor = now == null ? null : _snapshot?.anchorAt(now);
-    if (_followingEntry == null &&
-        _audio.currentSnapshot.hasLoadError &&
-        _entry != _failedEntry) {
-      _failedEntry = _entry;
-      _playerMessage = 'Local track unavailable. Use Next to skip it.';
-      _changed();
-    }
     if (anchor == null ||
         !anchor.playing ||
         now == null ||

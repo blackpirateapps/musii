@@ -192,6 +192,7 @@ class _Room {
       _updates.value++;
     });
     when(() => jam.locallySuspended).thenReturn(false);
+    when(() => jam.canRetryLocalPlayback).thenReturn(false);
     when(() => jam.playbackPending(any())).thenReturn(false);
     when(() => jam.controlsPlayback).thenAnswer((_) => host || guestControls);
     when(() => jam.canChangePlaybackModes)
@@ -390,6 +391,7 @@ Future<void> _openJam(
   AsyncValue<TrackLyrics?>? lyrics,
   Widget? home,
   Track? playingTrack,
+  bool hasLoadError = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -416,7 +418,12 @@ Future<void> _openJam(
           trackLyricsProvider(playingTrack.id)
               .overrideWith((_) => Stream.value(lyrics?.value)),
         playerStateProvider.overrideWith(
-          (_) => Stream.value(PlayerStateSnapshot(currentTrack: playingTrack)),
+          (_) => Stream.value(
+            PlayerStateSnapshot(
+              currentTrack: playingTrack,
+              hasLoadError: hasLoadError,
+            ),
+          ),
         ),
         lastScrobbledTrackProvider.overrideWith((_) => Stream.value(null)),
         inlineLyricsEnabledProvider.overrideWith(_NoInlineLyrics.new),
@@ -1437,6 +1444,38 @@ void main() {
     await tester.tap(sheetPlay);
     await tester.pumpAndSettle();
     verify(() => room.jam.roomCommand(JamAction.play)).called(1);
+  });
+
+  testWidgets('Now Playing allows a guest to retry failed local audio', (
+    tester,
+  ) async {
+    final room = _Room()
+      ..host = false
+      ..current = _song('first', 'Current song');
+    when(() => room.jam.canRetryLocalPlayback).thenReturn(true);
+    final playback = _Playback();
+    when(() => playback.resume()).thenAnswer((_) async {});
+    await _openJam(
+      tester,
+      room,
+      playback: playback,
+      openSheet: false,
+      disableAnimations: true,
+      playingTrack: JamEntry.fromJson(room.current!).toTrack(),
+      hasLoadError: true,
+    );
+
+    final play = find.bySemanticsLabel('Play');
+    expect(
+      find.text('Couldn’t start playback. Tap Play to retry.'),
+      findsOneWidget,
+    );
+    expect(_button(tester, play).onPressed, isNotNull);
+    await tester.tap(play);
+    verify(() => playback.resume()).called(1);
+    verifyNever(() => room.jam.roomCommand(JamAction.play));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('Clear Up Next removes the waiting songs for a queue editor', (

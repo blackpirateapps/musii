@@ -42,6 +42,7 @@ typedef _JamControls = ({
   bool transport,
   bool suspended,
   bool playbackModes,
+  bool localRetry,
 });
 
 final jamControlsProvider = StreamProvider<_JamControls>((ref) {
@@ -53,6 +54,7 @@ final jamControlsProvider = StreamProvider<_JamControls>((ref) {
     transport: controller.controlsPlayback,
     suspended: controller.locallySuspended,
     playbackModes: controller.canChangePlaybackModes,
+    localRetry: controller.canRetryLocalPlayback,
   ));
   controller.addListener(refresh);
   refresh();

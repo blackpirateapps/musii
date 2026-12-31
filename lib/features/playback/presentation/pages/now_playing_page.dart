@@ -129,6 +129,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     );
     final canTogglePlayback =
         locallySuspended ||
+        (hasLoadError && jam?.localRetry == true) ||
         (sharedControls &&
             (!inJam ||
                 isPlaying ||
