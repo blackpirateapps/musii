@@ -153,6 +153,8 @@ class _Room {
         if (supportsReactions) 'songReactions': true,
         if (supportsReactions) 'songReactionState': reactionState,
         'canGoPrevious': canGoPrevious,
+        if (supportsPlaybackModes) 'shuffle': shuffleMode,
+        if (supportsPlaybackModes) 'repeatMode': repeatMode.value,
         'clearUpNext': supportsClearUpNext,
         'enqueueNext': true,
         'guestControls': guestControls,
@@ -192,6 +194,8 @@ class _Room {
     when(() => jam.locallySuspended).thenReturn(false);
     when(() => jam.playbackPending(any())).thenReturn(false);
     when(() => jam.controlsPlayback).thenAnswer((_) => host || guestControls);
+    when(() => jam.canChangePlaybackModes)
+        .thenAnswer((_) => jam.controlsPlayback && supportsPlaybackModes);
     when(() => jam.roomCommand(any(), data: any(named: 'data')))
         .thenAnswer((call) async {
           final data = call.namedArguments[#data] as JamJson?;
@@ -200,6 +204,12 @@ class _Room {
             changed();
           } else if (call.positionalArguments.first == JamAction.clearUpNext) {
             queue.clear();
+            changed();
+          } else if (call.positionalArguments.first == JamAction.setShuffle) {
+            shuffleMode = data!['enabled'] as bool;
+            changed();
+          } else if (call.positionalArguments.first == JamAction.setRepeat) {
+            repeatMode = AudioRepeatMode.fromString(data!['mode'] as String);
             changed();
           }
           return null;
@@ -212,6 +222,9 @@ class _Room {
   }
 
   final jam = _Jam();
+  bool supportsPlaybackModes = false;
+  bool shuffleMode = false;
+  AudioRepeatMode repeatMode = AudioRepeatMode.off;
   int now = DateTime.now().millisecondsSinceEpoch;
   final photoTransport = _PhotoTransport();
   late JamMediaAccess? photoAccess = (
@@ -1931,6 +1944,100 @@ void main() {
     expect(message, findsNWidgets(2));
     expect(find.text('Yes, please'), findsOneWidget);
   });
+
+  testWidgets(
+    'Now Playing enables room shuffle and repeat for a compatible host',
+    (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final room = _Room()..addTracks();
+      final playback = _Playback();
+      when(() => playback.toggleShuffle()).thenAnswer((_) async {});
+      when(() => playback.cycleRepeatMode()).thenAnswer((_) async {});
+      await _openJam(
+        tester,
+        room,
+        database: database,
+        playback: playback,
+        playingTrack: JamEntry.fromJson(room.current!).toTrack(),
+        openSheet: false,
+      );
+      final shuffle = find.byIcon(CupertinoIcons.shuffle);
+      final repeat = find.byIcon(CupertinoIcons.repeat);
+      expect(_button(tester, shuffle).onPressed, isNull);
+      expect(_button(tester, repeat).onPressed, isNull);
+      room.supportsPlaybackModes = true;
+      room.changed();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(shuffle);
+      await tester.tap(shuffle);
+      await tester.tap(repeat);
+      verify(() => playback.toggleShuffle()).called(1);
+      verify(() => playback.cycleRepeatMode()).called(1);
+
+      room.host = false;
+      room.changed();
+      await tester.pumpAndSettle();
+      expect(_button(tester, shuffle).onPressed, isNull);
+      expect(_button(tester, repeat).onPressed, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'Jam transport shows confirmed shuffle and repeat for permitted controllers',
+    (tester) async {
+      final room = _Room()
+        ..addTracks()
+        ..supportsPlaybackModes = true
+        ..host = false;
+      await _openJam(tester, room, size: const Size(320, 740));
+      final transport = find.byKey(const ValueKey('jam-transport'));
+      Finder modeLabel(String label) => find.descendant(
+        of: transport,
+        matching: find.bySemanticsLabel(label),
+      );
+      final shuffle = modeLabel('Shuffle off');
+      final repeat = modeLabel('Repeat off');
+      final shuffleButton = find.descendant(
+        of: shuffle,
+        matching: find.byType(CupertinoButton),
+      );
+      expect(tester.widget<CupertinoButton>(shuffleButton).onPressed, isNull);
+      expect(
+        find.descendant(
+          of: repeat,
+          matching: find.byIcon(CupertinoIcons.repeat),
+        ),
+        findsOneWidget,
+      );
+      room.guestControls = true;
+      room.changed();
+      await tester.pumpAndSettle();
+
+      await tester.tap(shuffle);
+      await tester.pumpAndSettle();
+      expect(modeLabel('Shuffle on'), findsOneWidget);
+      verify(
+        () =>
+            room.jam.roomCommand(JamAction.setShuffle, data: {'enabled': true}),
+      ).called(1);
+      await tester.tap(repeat);
+      await tester.pumpAndSettle();
+      await tester.tap(modeLabel('Repeat all'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(CupertinoIcons.repeat_1), findsOneWidget);
+      await tester.tap(modeLabel('Repeat one'));
+      await tester.pumpAndSettle();
+      expect(repeat, findsOneWidget);
+      verifyInOrder([
+        () => room.jam.roomCommand(JamAction.setRepeat, data: {'mode': 'all'}),
+        () => room.jam.roomCommand(JamAction.setRepeat, data: {'mode': 'one'}),
+        () => room.jam.roomCommand(JamAction.setRepeat, data: {'mode': 'off'}),
+      ]);
+    },
+  );
 
   testWidgets(
     'transport and song menus use the confirmed entry and permissions',

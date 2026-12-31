@@ -740,6 +740,7 @@ void main() {
           position: any(named: 'position'),
           seek: any(named: 'seek'),
           playing: true,
+          replay: any(named: 'replay'),
           stillCurrent: any(named: 'stillCurrent'),
         ),
       ).thenAnswer((call) async {
@@ -1022,6 +1023,7 @@ void main() {
           position: any(named: 'position'),
           seek: any(named: 'seek'),
           playing: any(named: 'playing'),
+          replay: any(named: 'replay'),
           stillCurrent: any(named: 'stillCurrent'),
         ),
       ).thenAnswer((call) async {

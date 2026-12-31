@@ -667,6 +667,7 @@ void main() {
     when(() => jam.message).thenAnswer((_) => message);
     when(() => jam.connection).thenAnswer((_) => connection);
     when(() => jam.controlsPlayback).thenReturn(false);
+    when(() => jam.canChangePlaybackModes).thenReturn(false);
     when(() => jam.playbackPending(JamAction.play)).thenReturn(false);
     when(() => jam.playbackPending(JamAction.next)).thenReturn(false);
     when(() => jam.locallySuspended).thenReturn(false);
@@ -885,6 +886,7 @@ void main() {
       when(() => jam.photos).thenReturn(photos);
       when(() => jam.profiles).thenReturn(profiles);
       when(() => jam.controlsPlayback).thenReturn(false);
+      when(() => jam.canChangePlaybackModes).thenReturn(false);
       when(() => jam.guestControls).thenReturn(false);
       when(() => jam.locallySuspended).thenReturn(false);
       when(() => jam.seatFree).thenReturn(false);

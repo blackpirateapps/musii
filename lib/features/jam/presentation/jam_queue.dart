@@ -324,6 +324,11 @@ class _JamRoomState extends State<_JamRoom>
   Widget _queueHeader() {
     final room = widget.room;
     final canControl = jam.controlsPlayback && !_pending;
+    final supportsModes = room?.supportsPlaybackModes == true;
+    final canChangeModes =
+        supportsModes && canControl && jam.canChangePlaybackModes;
+    final shuffle = room?.shuffleMode ?? false;
+    final repeat = room?.repeatMode ?? AudioRepeatMode.off;
     final playing = room?.playing == true;
     final current = room?.current;
     return Padding(
@@ -368,8 +373,23 @@ class _JamRoomState extends State<_JamRoom>
               showMenu: _showTrackActions,
             ),
           Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+            key: const ValueKey('jam-transport'),
+            mainAxisAlignment: supportsModes
+                ? MainAxisAlignment.spaceEvenly
+                : MainAxisAlignment.center,
             children: [
+              if (supportsModes)
+                _JamIconButton(
+                  label: shuffle ? 'Shuffle on' : 'Shuffle off',
+                  icon: CupertinoIcons.shuffle,
+                  selected: shuffle,
+                  onPressed: canChangeModes
+                      ? () => _submit(
+                          JamAction.setShuffle,
+                          data: {'enabled': !shuffle},
+                        )
+                      : null,
+                ),
               _JamIconButton(
                 label: 'Previous',
                 icon: CupertinoIcons.backward_end_fill,
@@ -377,7 +397,7 @@ class _JamRoomState extends State<_JamRoom>
                     ? () => _submit(JamAction.previous)
                     : null,
               ),
-              const SizedBox(width: AppSpacing.lg),
+              if (!supportsModes) const SizedBox(width: AppSpacing.lg),
               _JamIconButton(
                 label: playing ? 'Pause' : 'Play',
                 icon: playing
@@ -392,7 +412,7 @@ class _JamRoomState extends State<_JamRoom>
                     ? () => _submit(playing ? JamAction.pause : JamAction.play)
                     : null,
               ),
-              const SizedBox(width: AppSpacing.lg),
+              if (!supportsModes) const SizedBox(width: AppSpacing.lg),
               _JamIconButton(
                 label: 'Next',
                 icon: CupertinoIcons.forward_end_fill,
@@ -400,6 +420,24 @@ class _JamRoomState extends State<_JamRoom>
                     ? () => _submit(JamAction.next)
                     : null,
               ),
+              if (supportsModes)
+                _JamIconButton(
+                  label: switch (repeat) {
+                    AudioRepeatMode.off => 'Repeat off',
+                    AudioRepeatMode.all => 'Repeat all',
+                    AudioRepeatMode.one => 'Repeat one',
+                  },
+                  icon: repeat == AudioRepeatMode.one
+                      ? CupertinoIcons.repeat_1
+                      : CupertinoIcons.repeat,
+                  selected: repeat != AudioRepeatMode.off,
+                  onPressed: canChangeModes
+                      ? () => _submit(
+                          JamAction.setRepeat,
+                          data: {'mode': repeat.next.value},
+                        )
+                      : null,
+                ),
             ],
           ),
           if (room?.supportsReactions == true)
@@ -648,6 +686,7 @@ class _JamIconButton extends StatelessWidget {
     required this.onPressed,
     this.focusNode,
     this.prominent = false,
+    this.selected,
     this.size = 22,
   });
 
@@ -656,6 +695,7 @@ class _JamIconButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final FocusNode? focusNode;
   final bool prominent;
+  final bool? selected;
   final double size;
 
   @override
@@ -663,6 +703,7 @@ class _JamIconButton extends StatelessWidget {
     return Semantics(
       container: true,
       label: label,
+      selected: selected,
       child: CupertinoButton(
         onPressed: onPressed,
         focusNode: focusNode,
@@ -683,7 +724,11 @@ class _JamIconButton extends StatelessWidget {
           child: Icon(
             icon,
             size: size,
-            color: onPressed == null ? const Color(0xFF9A8F93) : _foreground,
+            color: selected == true
+                ? _accent
+                : onPressed == null
+                ? const Color(0xFF9A8F93)
+                : _foreground,
           ),
         ),
       ),

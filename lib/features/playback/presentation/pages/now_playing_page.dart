@@ -108,6 +108,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
     final emptyJam = inJam && track == null;
     final locallySuspended = jam?.suspended ?? false;
     final sharedControls = !inJam || jam!.transport;
+    final canChangePlaybackModes = !inJam || jam!.playbackModes;
     final feedback = ref.watch(jamPlaybackFeedbackProvider).value;
     final playPending = feedback?.playPending == true;
     final nextPending = feedback?.nextPending == true;
@@ -604,13 +605,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Shuffle
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: inJam
-                                            ? null
-                                            : () => ref
+                                        onPressed: canChangePlaybackModes
+                                            ? () => ref
                                                   .read(
                                                     playbackRepositoryProvider,
                                                   )
-                                                  .toggleShuffle(),
+                                                  .toggleShuffle()
+                                            : null,
                                         child: Icon(
                                           CupertinoIcons.shuffle,
                                           semanticLabel: shuffleMode
@@ -755,13 +756,13 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage>
                                       // Repeat
                                       CupertinoButton(
                                         padding: EdgeInsets.zero,
-                                        onPressed: inJam
-                                            ? null
-                                            : () => ref
+                                        onPressed: canChangePlaybackModes
+                                            ? () => ref
                                                   .read(
                                                     playbackRepositoryProvider,
                                                   )
-                                                  .cycleRepeatMode(),
+                                                  .cycleRepeatMode()
+                                            : null,
                                         child: Icon(
                                           repeatMode == AudioRepeatMode.one
                                               ? CupertinoIcons.repeat_1

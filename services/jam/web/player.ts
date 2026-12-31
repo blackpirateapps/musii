@@ -146,7 +146,7 @@ export class IFramePlayer implements LocalPlayer {
           player.seekTo(seconds, true);
         }
         if (anchor.playing && seconds * 1000 < anchor.durationMs) {
-          if (force || !previous?.playing || this.state === 'Ended') player.playVideo();
+          if (force || anchor.replay || !previous?.playing || this.state === 'Ended') player.playVideo();
         } else if (force || previous?.playing) player.pauseVideo();
       }
     }

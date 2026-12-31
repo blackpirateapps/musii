@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:unorm_dart/unorm_dart.dart' as unicode;
 
 import '../../library/domain/entities/music_entities.dart';
+import '../../playback/domain/entities/playback_state.dart';
 
 const jamProtocol = 'musii-jam.v1';
 const jamMessageBytes = 8192;
@@ -101,6 +102,8 @@ enum JamAction {
   seek,
   next,
   previous,
+  setShuffle,
+  setRepeat,
   playNow,
   playNext,
   removeEntry,
@@ -120,6 +123,7 @@ enum JamAction {
   };
 
   bool get isSleepTimer => this == setSleepTimer || this == cancelSleepTimer;
+  bool get isPlaybackMode => this == setShuffle || this == setRepeat;
 
   bool get isCollection =>
       this == playCollection ||
@@ -145,7 +149,11 @@ enum JamConnection { connecting, connected, reconnecting, offline }
 
 abstract interface class JamPlaybackDelegate {
   bool get controlsPlayback;
+  bool get supportsPlaybackModes;
   bool get locallySuspended;
+  bool get shuffleMode;
+  AudioRepeatMode get repeatMode;
+  void setPlaybackMode({bool? shuffle, AudioRepeatMode? repeat});
   void intent(JamAction action, {Duration? position, Track? track});
   Future<void> playCollection(List<Track> tracks);
   Future<void> enqueueCollection(List<Track> tracks, {bool next = false});
@@ -289,6 +297,7 @@ class JamAnchor {
       positionMs = data['positionMs'] as int,
       effectiveAtMs = data['effectiveAtServerMs'] as int,
       playing = data['playing'] as bool,
+      replay = data['replay'] == true,
       durationMs = data['durationMs'] as int;
 
   final String id;
@@ -298,6 +307,7 @@ class JamAnchor {
   final int positionMs;
   final int effectiveAtMs;
   final bool playing;
+  final bool replay;
   final int durationMs;
 
   int project(int serverNow) => min(
@@ -394,6 +404,12 @@ class JamSnapshot {
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
       permanentInviteVersion = data['permanentInviteVersion'] as int?,
       canGoPrevious = data['canGoPrevious'] as bool?,
+      supportsPlaybackModes =
+          data['shuffle'] is bool && data['repeatMode'] is String,
+      shuffleMode = data['shuffle'] == true,
+      repeatMode = AudioRepeatMode.fromString(
+        data['repeatMode'] as String? ?? 'off',
+      ),
       supportsCollectionPlayback = data['collectionPlayback'] == true,
       supportsEnqueueNext = data['enqueueNext'] == true,
       collectionQueueLimit =
@@ -450,6 +466,9 @@ class JamSnapshot {
   final int inviteVersion;
   final int? permanentInviteVersion;
   final bool? canGoPrevious;
+  final bool supportsPlaybackModes;
+  final bool shuffleMode;
+  final AudioRepeatMode repeatMode;
   final bool supportsCollectionPlayback;
   final bool supportsEnqueueNext;
   final int collectionQueueLimit;
@@ -486,11 +505,15 @@ class JamSnapshot {
       pending!.playing != playing;
   bool get canPlay =>
       queue.isNotEmpty ||
-      (active != null && active!.positionMs < active!.durationMs);
+      (active != null &&
+          (active!.positionMs < active!.durationMs ||
+              repeatMode != AudioRepeatMode.off));
   bool get canAdvance =>
       queue.isNotEmpty ||
       (active != null &&
-          (active!.playing || active!.positionMs < active!.durationMs));
+          (active!.playing ||
+              active!.positionMs < active!.durationMs ||
+              repeatMode == AudioRepeatMode.all));
 
   static T? _optional<T>(Object? value, T Function(JamJson) parse) =>
       value == null ? null : parse(value as JamJson);

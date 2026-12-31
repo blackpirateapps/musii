@@ -320,6 +320,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     required Duration position,
     bool seek = true,
     required bool playing,
+    bool replay = false,
     required bool Function() stillCurrent,
   }) async {
     bool valid() =>
@@ -336,9 +337,29 @@ class MusiiAudioHandler extends BaseAudioHandler
         _jamCompletedEntry != entryId) {
       unawaited(_recordJamPosition(completed: false));
     }
-    if (seek) await _seekPlayer(position);
-    if (valid() && playing && !delegate.locallySuspended && !_player.playing) {
-      unawaited(_startPlayback());
+    if (replay) {
+      _updateListeningPlayback(playing: false);
+      listenBrainzCoordinator?.endSession();
+      _jamStartedEntry = _jamCompletedEntry = null;
+    }
+    if (seek || replay) await _seekPlayer(position, restartsTrack: replay);
+    if (valid() && playing && !delegate.locallySuspended) {
+      if (!_player.playing) {
+        unawaited(_startPlayback());
+      } else if (_currentTrack case final track? when replay && jamReady) {
+        _markJamTrackStarted(track);
+        _updateListeningPlayback(playing: true);
+      }
+    }
+  }
+
+  void _markJamTrackStarted(Track track) {
+    if (_jamEntryId == _jamStartedEntry) return;
+    _jamStartedEntry = _jamEntryId;
+    if (_lastFmCoordinator?.currentTrack?.id == track.id) {
+      _lastFmCoordinator?.onTrackReplayed(track);
+    } else {
+      _lastFmCoordinator?.onTrackStarted(track);
     }
   }
 
@@ -418,7 +439,9 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   AudioServiceShuffleMode get _mediaShuffleMode =>
-      _shuffleMode ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none;
+      (_jam?.shuffleMode ?? _shuffleMode)
+      ? AudioServiceShuffleMode.all
+      : AudioServiceShuffleMode.none;
 
   void _broadcastPlaybackState({
     bool isRestore = false,
@@ -467,7 +490,13 @@ class MusiiAudioHandler extends BaseAudioHandler
                 MediaAction.skipToQueueItem,
               }
             : jam.controlsPlayback
-            ? const {MediaAction.seek}
+            ? {
+                MediaAction.seek,
+                if (jam.supportsPlaybackModes) ...{
+                  MediaAction.setShuffleMode,
+                  MediaAction.setRepeatMode,
+                },
+              }
             : const {},
         androidCompactActionIndices: [
           for (var i = 0; i < min(controls.length, 3); i++) i,
@@ -484,6 +513,11 @@ class MusiiAudioHandler extends BaseAudioHandler
         speed: _player.speed,
         queueIndex: _currentIndex,
         shuffleMode: _mediaShuffleMode,
+        repeatMode: switch (jam?.repeatMode ?? _repeatMode) {
+          AudioRepeatMode.off => AudioServiceRepeatMode.none,
+          AudioRepeatMode.all => AudioServiceRepeatMode.all,
+          AudioRepeatMode.one => AudioServiceRepeatMode.one,
+        },
         updateTime: DateTime.now(),
       ),
     );
@@ -529,14 +563,8 @@ class MusiiAudioHandler extends BaseAudioHandler
       if (state.playing && track != null) {
         if (jam == null) {
           _lastFmCoordinator?.onTrackStarted(track);
-        } else if (state.processingState == ProcessingState.ready &&
-            _jamEntryId != _jamStartedEntry) {
-          _jamStartedEntry = _jamEntryId;
-          if (_lastFmCoordinator?.currentTrack?.id == track.id) {
-            _lastFmCoordinator?.onTrackReplayed(track);
-          } else {
-            _lastFmCoordinator?.onTrackStarted(track);
-          }
+        } else if (state.processingState == ProcessingState.ready) {
+          _markJamTrackStarted(track);
         }
       }
       if (state.processingState == ProcessingState.ready) {
@@ -624,6 +652,8 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   void _emitSnapshot(PlayerStateSnapshot snapshot) {
     _snapshot = snapshot.copyWith(
+      shuffleMode: _jam?.shuffleMode,
+      repeatMode: _jam?.repeatMode,
       canSeek:
           _loadedTrackId != null &&
           _loadedTrackId == snapshot.currentTrack?.id &&
@@ -1298,10 +1328,13 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
-    if (_jam != null) return;
     final enable =
         shuffleMode == AudioServiceShuffleMode.all ||
         shuffleMode == AudioServiceShuffleMode.group;
+    if (_jam case final jam?) {
+      if (jam.shuffleMode != enable) jam.setPlaybackMode(shuffle: enable);
+      return;
+    }
     if (_shuffleMode != enable) {
       toggleShuffle();
     }
@@ -1309,13 +1342,16 @@ class MusiiAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
-    if (_jam != null) return;
     final target = switch (repeatMode) {
       AudioServiceRepeatMode.none => AudioRepeatMode.off,
       AudioServiceRepeatMode.all => AudioRepeatMode.all,
       AudioServiceRepeatMode.one => AudioRepeatMode.one,
       AudioServiceRepeatMode.group => AudioRepeatMode.all,
     };
+    if (_jam case final jam?) {
+      if (jam.repeatMode != target) jam.setPlaybackMode(repeat: target);
+      return;
+    }
     if (_repeatMode != target) {
       _repeatMode = target;
       _emitSnapshot(_snapshot.copyWith(repeatMode: _repeatMode));
@@ -1334,7 +1370,10 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void toggleShuffle() {
-    if (_jam != null) return;
+    if (_jam case final jam?) {
+      jam.setPlaybackMode(shuffle: !jam.shuffleMode);
+      return;
+    }
     _shuffleMode = !_shuffleMode;
     if (_shuffleMode) {
       _shuffleQueue();
@@ -1368,18 +1407,11 @@ class MusiiAudioHandler extends BaseAudioHandler
   }
 
   void cycleRepeatMode() {
-    if (_jam != null) return;
-    switch (_repeatMode) {
-      case AudioRepeatMode.off:
-        _repeatMode = AudioRepeatMode.all;
-        break;
-      case AudioRepeatMode.all:
-        _repeatMode = AudioRepeatMode.one;
-        break;
-      case AudioRepeatMode.one:
-        _repeatMode = AudioRepeatMode.off;
-        break;
+    if (_jam case final jam?) {
+      jam.setPlaybackMode(repeat: jam.repeatMode.next);
+      return;
     }
+    _repeatMode = _repeatMode.next;
     _emitSnapshot(_snapshot.copyWith(repeatMode: _repeatMode));
     unawaited(_persistState());
   }

@@ -10,6 +10,12 @@ enum AudioRepeatMode {
   final String value;
   const AudioRepeatMode(this.value);
 
+  AudioRepeatMode get next => switch (this) {
+    off => all,
+    all => one,
+    one => off,
+  };
+
   static AudioRepeatMode fromString(String val) {
     return AudioRepeatMode.values.firstWhere(
       (e) => e.value == val,

@@ -615,6 +615,89 @@ test('editing the head retargets a scheduled natural transition and records the 
   assert.deepEqual(room.queue, [second]);
 });
 
+test('shuffle changes the shared next song and restores the remaining order around queue edits', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  const original = [second, ...['third', 'fourth', 'fifth'].map((entryId) => ({ ...second, entryId }))];
+  room.queue = original.slice();
+  advance(room, time + 3600);
+  const current = room.active;
+  const at = room.pending!.effectiveAtServerMs;
+  const shuffle = command(room, 'setShuffle', 'shuffle', { enabled: true });
+  assert.equal(commandOutcome(room, guest, shuffle, time + 3610).code, 'HOST_ONLY');
+  assert.equal(commandOutcome(room, host, shuffle, time + 3610).accepted, true);
+  assert.notDeepEqual(room.queue, original);
+  assert.deepEqual(new Set(room.queue), new Set(original));
+  assert.equal(room.active, current);
+  assert.equal(room.pending?.entryId, room.queue[0].entryId);
+  assert.equal(room.pending?.effectiveAtServerMs, at);
+  assert.equal(snapshot(room, guest.memberId).shuffle, true);
+
+  const promoted = room.queue.at(-1)!;
+  const removed = original.find((entry) => entry !== promoted)!;
+  commandOutcome(room, host, command(room, 'playNext', 'promote', { entryId: promoted.entryId }), time + 3620);
+  commandOutcome(room, host, command(room, 'removeEntry', 'remove', { entryId: removed.entryId }), time + 3630);
+  commandOutcome(room, guest, command(room, 'enqueue', 'enqueue', fixtures[1]), time + 3640);
+  const appended = room.queue.at(-1)!;
+  room.guestControls = true;
+  const restore = command(room, 'setShuffle', 'restore', { enabled: false });
+  assert.equal(commandOutcome(room, guest, restore, time + 3650).accepted, true);
+  assert.deepEqual(room.queue, [promoted, ...original.filter((entry) => entry !== promoted && entry !== removed), appended]);
+  assert.equal(snapshot(room).shuffle, false);
+  assert.equal(room.pending?.entryId, promoted.entryId);
+});
+
+test('repeat one restarts at the song boundary while Next still advances', () => {
+  const room = roomAt();
+  const [host, guest] = room.members;
+  room.queue = [second];
+  room.reactionRoundId = 'before-repeat';
+  advance(room, time + 3600);
+  const at = room.pending!.effectiveAtServerMs;
+  assert.ok(commandOutcome(room, host, command(room, 'setRepeat', 'one', { mode: 'one' }), time + 3610).accepted);
+  assert.ok(commandOutcome(room, guest, command(room, 'setSleepTimer', 'finish', { entryId: first.entryId }), time + 3620).accepted);
+  assert.equal(room.pending?.entryId, first.entryId);
+  assert.equal(room.pending?.replay, true);
+  assert.equal(room.pending?.effectiveAtServerMs, at);
+  const positionSync = room.active?.positionSyncId;
+  const departed = new Set<string>();
+  advance(room, at, departed);
+  assert.deepEqual([...departed], [guest.memberId]);
+  assert.equal(room.currentTrack, first);
+  assert.equal(room.active?.positionMs, 0);
+  assert.notEqual(room.active?.positionSyncId, positionSync);
+  assert.notEqual(room.reactionRoundId, 'before-repeat');
+  assert.deepEqual(room.queue, [second]);
+  assert.ok(commandOutcome(room, host, command(room, 'next', 'skip'), at + 10).accepted);
+  assert.equal(room.currentTrack, second);
+  assert.deepEqual(room.queue, []);
+});
+
+test('repeat all keeps a rotating queue and Previous reuses the queued occurrence', () => {
+  const room = roomAt();
+  const [host] = room.members;
+  const third = { ...second, entryId: 'third' };
+  room.queue = [second, third];
+  assert.ok(commandOutcome(room, host, command(room, 'setRepeat', 'all', { mode: 'all' }), time).accepted);
+  advance(room, time + 5000);
+  assert.equal(room.currentTrack, second);
+  assert.deepEqual(room.queue, [third, first]);
+  assert.ok(commandOutcome(room, host, command(room, 'previous', 'previous'), time + 10 + 5000).accepted);
+  assert.equal(room.currentTrack, first);
+  assert.deepEqual(room.queue, [second, third]);
+  assert.ok(commandOutcome(room, host, command(room, 'next', 'next'), time + 20 + 5000).accepted);
+  assert.equal(room.currentTrack, second);
+  assert.deepEqual(room.queue, [third, first]);
+  assert.ok(commandOutcome(room, host, command(room, 'clearUpNext', 'clear'), time + 6000).accepted);
+  advance(room, time + 11_000);
+  assert.equal(room.active?.replay, true);
+  assert.equal(room.currentTrack, second);
+  assert.deepEqual(room.queue, []);
+  assert.ok(commandOutcome(room, host, command(room, 'setRepeat', 'off', { mode: 'off' }), time + 11_100).accepted);
+  advance(room, time + 16_000);
+  assert.equal(room.active?.playing, false);
+});
+
 test('Clear Up Next preserves active playback and cancels the queued transition', () => {
   const room = roomAt();
   const [host, guest] = room.members;

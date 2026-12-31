@@ -17,6 +17,7 @@ import 'package:musii/features/jam/domain/jam_protocol.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
 import 'package:musii/features/listenbrainz/data/listenbrainz_playback_coordinator.dart';
 import 'package:musii/features/playback/data/repositories/playback_repository_impl.dart';
+import 'package:musii/features/playback/domain/entities/playback_state.dart';
 import 'package:musii/features/playback/domain/entities/sleep_timer.dart';
 import 'package:musii/features/recently_played/data/repositories/recently_played_repository_impl.dart';
 import 'package:musii/features/youtube_music/data/youtube_music_account_repository.dart';
@@ -55,6 +56,21 @@ class _ListenBrainz extends Mock implements ListenBrainzPlaybackCoordinator {}
 class _JamDelegate implements JamPlaybackDelegate {
   final actions = <JamAction>[];
   List<Track>? collection;
+
+  @override
+  bool shuffleMode = false;
+
+  @override
+  AudioRepeatMode repeatMode = AudioRepeatMode.off;
+
+  @override
+  bool get supportsPlaybackModes => true;
+
+  @override
+  void setPlaybackMode({bool? shuffle, AudioRepeatMode? repeat}) {
+    shuffleMode = shuffle ?? shuffleMode;
+    repeatMode = repeat ?? repeatMode;
+  }
 
   @override
   bool controlsPlayback = false;
@@ -814,6 +830,11 @@ void main() {
     expect(handler.currentSnapshot.currentTrack, isNull);
     await handler.loadAndPlayTrack(jamTrack);
     delegate.controlsPlayback = true;
+    handler.toggleShuffle();
+    handler.cycleRepeatMode();
+    handler.updateJamControls();
+    expect(handler.currentSnapshot.shuffleMode, isTrue);
+    expect(handler.currentSnapshot.repeatMode, AudioRepeatMode.all);
     handler.playLast(jamTrack);
     await handler.loadAndPlayTrack(jamTrack);
     expect(delegate.actions, [
@@ -901,6 +922,26 @@ void main() {
       ),
     ).called(1);
 
+    await handler.followJam(
+      delegate,
+      'new',
+      position: roomPosition,
+      seek: false,
+      playing: true,
+      replay: true,
+      stillCurrent: () => true,
+    );
+    verify(() => player.seek(roomPosition)).called(1);
+    playerStates.add(PlayerState(true, ProcessingState.ready));
+    playerStates.add(PlayerState(true, ProcessingState.completed));
+    verify(
+      () => recents.recordPlayback(
+        jamTrack.id,
+        soloPosition.inMilliseconds,
+        true,
+      ),
+    ).called(2);
+
     final saved = await database.select(database.playbackStates).getSingle();
     expect(saved.currentTrackId, solo.id);
     expect(saved.positionMs, soloPosition.inMilliseconds);
@@ -923,6 +964,8 @@ void main() {
 
     await handler.endJam(delegate);
     expect(handler.currentSnapshot.currentTrack?.id, solo.id);
+    expect(handler.currentSnapshot.shuffleMode, isFalse);
+    expect(handler.currentSnapshot.repeatMode, AudioRepeatMode.off);
     expect(handler.currentSnapshot.queue.map((track) => track.id), [
       solo.id,
       jamTrack.id,

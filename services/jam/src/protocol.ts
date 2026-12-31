@@ -51,6 +51,7 @@ export type SleepTimerView = SleepTimerData & {
 export type Anchor = {
   transitionId: string;
   positionSyncId?: string;
+  replay?: true;
   entryId: string;
   videoId: string;
   positionMs: number;
@@ -58,6 +59,7 @@ export type Anchor = {
   playing: boolean;
   durationMs: number;
 };
+export type RepeatMode = 'off' | 'all' | 'one';
 export type MemberView = { memberId: string; displayName: string; role: Role; connected: boolean; songTurn?: boolean };
 export type Snapshot = {
   type: 'room_snapshot';
@@ -69,6 +71,8 @@ export type Snapshot = {
   inviteVersion?: number;
   permanentInviteVersion?: number;
   canGoPrevious?: boolean;
+  shuffle?: boolean;
+  repeatMode?: RepeatMode;
   collectionPlayback?: boolean;
   enqueueNext?: true;
   collectionQueueLimit?: number;
@@ -106,13 +110,13 @@ export type CollectionData = { tracks: Track[]; largeQueue?: true; collectionId?
 export const isCollectionAction = (action: unknown): action is 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'appendCollection' =>
   action === 'playCollection' || action === 'enqueueCollection' || action === 'enqueueNext' || action === 'appendCollection';
 export type Action = 'enqueue' | 'playTrack' | 'playCollection' | 'enqueueCollection' | 'enqueueNext' | 'play' | 'pause' | 'seek' | 'next' | 'previous'
-  | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'finishCollection' | 'setSleepTimer' | 'cancelSleepTimer' | 'songMoment' | TurnAction;
+  | 'setShuffle' | 'setRepeat' | 'playNow' | 'playNext' | 'removeEntry' | 'moveEntry' | 'clearUpNext' | 'appendCollection' | 'finishCollection' | 'setSleepTimer' | 'cancelSleepTimer' | 'songMoment' | TurnAction;
 export type MomentCommand = {
   sequence: number; operation: 'jump' | 'now' | 'next' | 'append'; entryId?: string; resolvedDurationMs?: number;
 };
 export type Command = {
   type: 'command'; commandId: string; action: Action; expectedPlaybackRevision?: number;
-  data?: (Track & { initialPositionMs?: number }) | CollectionData | { collectionId: string } | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData | MomentCommand;
+  data?: (Track & { initialPositionMs?: number }) | CollectionData | { collectionId: string } | { positionMs: number } | { entryId: string } | QueueMove | TurnData | SleepTimerData | MomentCommand | { enabled: boolean } | { mode: RepeatMode };
 };
 export type Ack = {
   type: 'command_ack'; commandId: string; accepted: boolean; code?: string;
@@ -341,6 +345,17 @@ export function command(value: Record<string, unknown>, supportsLargeQueue = fal
     return { type: 'command', commandId, action, data: parsed };
   }
   if (action === 'enqueue') return { type: 'command', commandId, action, data: track(value.data) };
+  if (action === 'setShuffle' || action === 'setRepeat') {
+    const data = object(value.data);
+    const revision = whole(expectedPlaybackRevision, 'INVALID_COMMAND');
+    if (action === 'setShuffle' && typeof data.enabled === 'boolean') {
+      return { type: 'command', commandId, action, expectedPlaybackRevision: revision, data: { enabled: data.enabled } };
+    }
+    if (action === 'setRepeat' && (data.mode === 'off' || data.mode === 'all' || data.mode === 'one')) {
+      return { type: 'command', commandId, action, expectedPlaybackRevision: revision, data: { mode: data.mode } };
+    }
+    throw new RequestError('INVALID_COMMAND');
+  }
   if (action === 'clearUpNext') return { type: 'command', commandId, action };
   if (action === 'finishCollection') {
     return { type: 'command', commandId, action, data: { collectionId: turnId(object(value.data).collectionId) } };

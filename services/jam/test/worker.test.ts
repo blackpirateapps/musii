@@ -1291,6 +1291,46 @@ test('song reactions are independent, idempotent and limited to capable authenti
   assert.deepEqual(queued.songReactionState?.counts, { love: 1, fire: 1 });
 });
 
+test('room playback modes negotiate through snapshots and respect guest controls', async (t) => {
+  const mf = worker();
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {
+    displayName: 'Host', initialTrack: fixtures[0], initialQueue: [fixtures[1], fixtures[2]],
+  })).json() as Session;
+  const path = '/' + host.roomId;
+  const guest = await (await post(mf, path + '/join', {
+    displayName: 'Guest', invite: new URL(host.inviteUrl!).hash.split('invite=')[1],
+  })).json() as Session;
+  const leader = await attach(mf, host);
+  const listener = await attach(mf, guest);
+  const initial = await listener.until(snapshot);
+  const request = { type: 'command', expectedPlaybackRevision: initial.playbackRevision };
+  const ack = (commandId: string) => (event: ServerMessage): event is Ack =>
+    event.type === 'command_ack' && event.commandId === commandId;
+  assert.equal(initial.shuffle, false);
+  assert.equal(initial.repeatMode, 'off');
+  listener.send({ ...request, commandId: 'denied', action: 'setShuffle', data: { enabled: true } });
+  assert.equal((await listener.until(ack('denied'))).code, 'HOST_ONLY');
+  leader.send({ ...request, commandId: 'shuffle', action: 'setShuffle', data: { enabled: true } });
+  assert.ok((await leader.until(ack('shuffle'))).accepted);
+  const shuffled = await listener.until((event): event is Snapshot => snapshot(event) && event.shuffle === true);
+  assert.deepEqual(shuffled.queue.map((entry) => entry.entryId), initial.queue.map((entry) => entry.entryId).reverse());
+
+  assert.equal((await post(mf, path + '/settings', { guestControls: true }, host)).status, 200);
+  const shared = await listener.until((event): event is Snapshot => snapshot(event) && event.guestControls === true);
+  const repeat = { ...request, action: 'setRepeat', expectedPlaybackRevision: shared.playbackRevision };
+  listener.send({ ...repeat, commandId: 'bad-mode', data: { mode: 'loop' } });
+  assert.equal((await listener.until(ack('bad-mode'))).code, 'INVALID_COMMAND');
+  listener.send({ ...repeat, commandId: 'repeat', data: { mode: 'all' } });
+  assert.ok((await listener.until(ack('repeat'))).accepted);
+  await leader.until((event): event is Snapshot => snapshot(event) && event.repeatMode === 'all');
+  const reconnected = await attach(mf, guest);
+  const restored = await reconnected.until(snapshot);
+  assert.equal(restored.shuffle, true);
+  assert.equal(restored.repeatMode, 'all');
+  assert.deepEqual(restored.queue, shuffled.queue);
+});
+
 test('reaction rounds follow committed playback and reset on repeats and Previous', async (t) => {
   const mf = worker(undefined, true);
   t.after(() => mf.dispose());

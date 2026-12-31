@@ -1,7 +1,7 @@
 import { type RoomReactions, reactionView } from './reactions';
 import {
   type ActivityDraft, type RoomProfile, type Anchor, type Command, type Credit, type Entry, type Role, type Snapshot, type Ack, type QueueMove,
-  type MomentCommand, type SongMoment, type CollectionData, type SleepTimerData, type SleepTimerView, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
+  type MomentCommand, type SongMoment, type CollectionData, type RepeatMode, type SleepTimerData, type SleepTimerView, type SongTurn, type Track, type TurnData, type TurnAction, isTurnAction,
   coalescesTrackChange, encoder, maxMessageBytes, maxQueueEntries, maxLargeQueueEntries, graceMs, idleMs, maxRoomMs, terminalMs, project, id, trackChangeQuietMs,
 } from './protocol';
 
@@ -42,6 +42,8 @@ export type Room = {
   profileVersion?: number;
   active: Anchor | null; pending: Anchor | null; natural: boolean;
   currentTrack: Entry | null; queue: Entry[];
+  unshuffledQueue?: string[];
+  repeatMode?: RepeatMode;
   reactionRoundId?: string;
   largeQueue?: boolean;
   history?: Entry[];
@@ -75,6 +77,7 @@ export function playbackView(room: Room, memberId?: string): PlaybackView {
 export function snapshot(room: Room, memberId?: string, supportsTurns = false, supportsSleepTimers = false,
                          supportsLargeQueue = false, reactions?: RoomReactions | null): Snapshot {
   const view = playbackView(room, memberId);
+  const queue = view === room ? room.queue : room.queue.filter((entry) => entry.entryId !== view.currentTrack?.entryId);
   const viewSnapshot: Snapshot = {
     type: 'room_snapshot', roomId: room.roomId, clockEpoch: room.clockEpoch,
     revision: room.revision, playbackRevision: room.playbackRevision,
@@ -82,6 +85,8 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
     permanentInviteVersion: room.permanentInvite?.version ?? 0,
     canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
+    shuffle: room.unshuffledQueue !== undefined,
+    repeatMode: room.repeatMode ?? 'off',
     collectionPlayback: true,
     enqueueNext: true,
     ...(supportsLargeQueue ? { collectionQueueLimit: maxLargeQueueEntries } : {}),
@@ -118,14 +123,14 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     // Older clients still receive the playable head, within their original
     // limits. Reserve space for the credential envelope on HTTP joins.
     let bytes = encoder.encode(JSON.stringify(viewSnapshot)).length;
-    for (const entry of room.queue.slice(0, maxQueueEntries)) {
+    for (const entry of queue.slice(0, maxQueueEntries)) {
       const visible = supportsTurns ? entry : legacyEntry(entry);
       bytes += encoder.encode(JSON.stringify(visible)).length + 1;
       if (bytes > maxMessageBytes - 512) break;
       viewSnapshot.queue.push(visible);
     }
   } else {
-    viewSnapshot.queue = supportsTurns ? room.queue : room.queue.map(legacyEntry);
+    viewSnapshot.queue = supportsTurns ? queue : queue.map(legacyEntry);
   }
   return viewSnapshot;
 }
@@ -195,6 +200,10 @@ function startOccurrence(entry: Entry, at: number): Anchor {
   return anchor(entry, entry.initialPositionMs ?? 0, at, true);
 }
 
+function replayOccurrence(entry: Entry, at: number): Anchor {
+  return { ...anchor(entry, 0, at, true), replay: true };
+}
+
 function trackEnd(active: Anchor): number {
   return active.effectiveAtServerMs + active.durationMs - active.positionMs;
 }
@@ -260,11 +269,13 @@ function sleepSuccessor(room: Room, host: Member, at: number) {
 function naturalTransition(room: Room, at: number) {
   const host = room.members[0];
   const endsRoom = sleepDeadline(room, host.sleepTimer) <= at && !sleepSuccessor(room, host, at);
-  const head = endsRoom ? undefined : room.queue[0];
+  const replay = !endsRoom && (room.repeatMode === 'one' || (room.repeatMode === 'all' && !room.queue.length));
+  const head = endsRoom || replay ? undefined : room.queue[0];
   const target = head ?? room.currentTrack!;
   if (room.natural && room.pending?.entryId === target.entryId &&
-      room.pending.playing === !!head && room.pending.effectiveAtServerMs === at) return;
-  schedule(room, head ? startOccurrence(head, at) : anchor(room.currentTrack!, room.active!.durationMs, at, false), true);
+      room.pending.playing === (!!head || replay) && room.pending.effectiveAtServerMs === at) return;
+  schedule(room, head ? startOccurrence(head, at) : replay ? replayOccurrence(target, at) :
+    anchor(target, room.active!.durationMs, at, false), true);
 }
 
 function rememberCurrent(room: Room) {
@@ -272,6 +283,18 @@ function rememberCurrent(room: Room) {
   const history = room.history ??= [];
   history.push(room.currentTrack);
   if (history.length > 50) history.shift();
+}
+
+function rotatePlayedTrack(room: Room, played: Entry | null) {
+  if (room.repeatMode !== 'all' || !played) return;
+  room.queue.push(played);
+  if (!fitsQueue(room)) room.queue.pop();
+}
+
+function takeQueuedEntry(room: Room, index: number): Entry {
+  const [entry] = room.queue.splice(index, 1);
+  forgetOriginalPosition(room, entry.entryId);
+  return entry;
 }
 
 export function advance(room: Room, now: number, sleepDepartures = new Set<string>(), activities: ActivityDraft[] = []): Room | Terminal {
@@ -351,20 +374,28 @@ export function advance(room: Room, now: number, sleepDepartures = new Set<strin
     } else if (room.pending && room.pending.effectiveAtServerMs <= now) {
       const next = room.pending;
       const index = room.queue.findIndex(({ entryId }) => entryId === next.entryId);
+      const played = index === -1 ? null : room.currentTrack;
       if (index !== -1) {
         rememberCurrent(room);
-        room.currentTrack = room.queue.splice(index, 1)[0];
+        room.currentTrack = takeQueuedEntry(room, index);
+        room.reactionRoundId = next.transitionId;
+        activities.push(nowPlaying(room.currentTrack));
+      } else if (next.replay && room.currentTrack) {
         room.reactionRoundId = next.transitionId;
         activities.push(nowPlaying(room.currentTrack));
       }
       room.active = next;
       room.pending = null;
       room.natural = false;
+      rotatePlayedTrack(room, played);
       if (!next.playing) room.activityAt = Math.max(room.activityAt, next.effectiveAtServerMs);
       room.revision++;
       room.playbackRevision++;
     } else if (!room.pending && !room.trackChange && room.active?.playing && trackEnd(room.active) - 1500 <= now) {
-      naturalTransition(room, trackEnd(room.active));
+      const at = trackEnd(room.active);
+      // Bound repeat alarms for short tracks and skip catch-up cycles after a late wake.
+      naturalTransition(room, room.repeatMode && room.repeatMode !== 'off'
+        ? Math.max(now, at, room.active.effectiveAtServerMs + 1500) : at);
     } else {
       break;
     }
@@ -398,14 +429,14 @@ function changeTrack(room: Room, sender: Member, next: Anchor, entry: Entry, now
   }
   change.senderId = sender.memberId;
   change.publishAt = now + trackChangeQuietMs;
-  change.activity = entry.entryId !== change.shared.currentTrack?.entryId
+  change.activity = next.replay || entry.entryId !== change.shared.currentTrack?.entryId
     ? nowPlaying(entry, skipped ? sender.displayName : undefined) : undefined;
   if (room.currentTrack?.entryId !== entry.entryId) rememberCurrent(room);
   replacePlayback(room, next, entry);
 }
 
 function replacePlayback(room: Room, next: Anchor, entry: Entry) {
-  if (entry.entryId !== room.currentTrack?.entryId) room.reactionRoundId = next.transitionId;
+  if (next.replay || entry.entryId !== room.currentTrack?.entryId) room.reactionRoundId = next.transitionId;
   room.active = next;
   room.currentTrack = entry;
   room.pending = null;
@@ -428,12 +459,45 @@ function queueChanged(room: Room, oldHead: Entry | undefined) {
 
 function previousBlocked(room: Room): string | undefined {
   if (!room.currentTrack) return;
-  if (room.queue.length >= queueLimit(room)) return 'QUEUE_FULL';
+  const previous = room.history?.at(-1);
+  const queue = room.queue.filter((entry) => entry.entryId !== previous?.entryId);
+  if (queue.length >= queueLimit(room)) return 'QUEUE_FULL';
   // Compare the queue alone against the budget, reserving the remaining wire
   // space for the new current track, anchors and the roster.
   if (!room.largeQueue &&
-      encoder.encode(JSON.stringify([room.currentTrack, ...room.queue].map(legacyEntry))).length > queueBudget) {
+      encoder.encode(JSON.stringify([room.currentTrack, ...queue].map(legacyEntry))).length > queueBudget) {
     return 'QUEUE_METADATA_LIMIT';
+  }
+}
+
+function setShuffle(room: Room, enabled: boolean) {
+  const original = room.unshuffledQueue;
+  const head = room.queue[0];
+  if (enabled) {
+    if (original) return;
+    const order = room.unshuffledQueue = room.queue.map((entry) => entry.entryId);
+    for (let i = room.queue.length - 1; i > 0; i--) {
+      const other = Math.floor(Math.random() * (i + 1));
+      [room.queue[i], room.queue[other]] = [room.queue[other], room.queue[i]];
+    }
+    if (room.queue.length > 1 && room.queue.every((entry, i) => entry.entryId === order[i])) {
+      [room.queue[0], room.queue[1]] = [room.queue[1], room.queue[0]];
+    }
+  } else if (original) {
+    // Restore surviving entries in their original order while keeping new and manually moved entries in place.
+    const queued = new Map(room.queue.map((entry) => [entry.entryId, entry]));
+    const positions = new Set(original);
+    const restored = original.flatMap((entryId) => queued.get(entryId) ?? []);
+    let index = 0;
+    room.queue = room.queue.map((entry) => positions.has(entry.entryId) ? restored[index++] : entry);
+    delete room.unshuffledQueue;
+  } else return;
+  queueChanged(room, head);
+}
+
+function forgetOriginalPosition(room: Room, entryId: string) {
+  if (room.unshuffledQueue) {
+    room.unshuffledQueue = room.unshuffledQueue.filter((id) => id !== entryId);
   }
 }
 
@@ -444,6 +508,7 @@ function editQueue(room: Room, sender: Member, cmd: Command, activities: Activit
     if (head) {
       activities.push({ kind: 'queue', text: `${sender.displayName} cleared ${songCount(room.queue.length)} from Up Next` });
       room.queue = [];
+      if (room.unshuffledQueue) room.unshuffledQueue = [];
       queueChanged(room, head);
     }
     return;
@@ -470,6 +535,7 @@ function editQueue(room: Room, sender: Member, cmd: Command, activities: Activit
       break;
     }
   }
+  forgetOriginalPosition(room, entryId);
   if (cmd.action === 'removeEntry') {
     activities.push({ kind: 'queue', text: `${sender.displayName} removed “${entry.title}” from Up Next` });
   } else if (index > 0 && room.queue[0] === entry) {
@@ -530,17 +596,19 @@ function pickTurn(room: Room, sender: Member, track: Track, now: number): string
   const queue = room.queue.slice();
   if (existing) queue.splice(index, 1);
   queue.unshift(entry);
-  if (!existing && !room.largeQueue &&
-      encoder.encode(JSON.stringify(snapshot({ ...room, queue }))).length > queueBudget) {
+  if (!existing && !fitsQueue({ ...room, queue })) {
     return 'QUEUE_METADATA_LIMIT';
   }
   room.queue = queue;
+  if (existing) forgetOriginalPosition(room, existing.entryId);
   queueChanged(room, head);
 }
 
 function fitsQueue(room: Room) {
-  // Leave room for pending playback, current track metadata, and additional members.
-  return room.largeQueue || encoder.encode(JSON.stringify(snapshot(room, room.trackChange?.senderId))).length <= queueBudget;
+  if (room.largeQueue) return true;
+  // Playback modes fit in the allowance reserved for metadata outside the queue.
+  const { shuffle, repeatMode, ...legacy } = snapshot(room, room.trackChange?.senderId);
+  return encoder.encode(JSON.stringify(legacy)).length <= queueBudget;
 }
 
 function queueLimit(room: Room) {
@@ -767,12 +835,23 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
     const at = now + 750;
     const pos = active ? project(active, now) : 0;
     switch (cmd.action) {
+      case 'setShuffle':
+        setShuffle(room, (cmd.data as { enabled: boolean }).enabled);
+        break;
+      case 'setRepeat': {
+        const { mode } = cmd.data as { mode: RepeatMode };
+        if (mode === (room.repeatMode ?? 'off')) return;
+        room.repeatMode = mode;
+        room.revision++;
+        if (room.natural && room.pending) naturalTransition(room, room.pending.effectiveAtServerMs);
+        break;
+      }
       case 'playNow': {
         const { entryId } = cmd.data as { entryId: string };
         const index = room.queue.findIndex((entry) => entry.entryId === entryId);
         if (index === -1) return 'STALE_QUEUE';
         cancelPlayingCollections(room, activities);
-        const entry = room.queue.splice(index, 1)[0];
+        const entry = takeQueuedEntry(room, index);
         rememberCurrent(room);
         delete room.trackChange;
         replacePlayback(room, startOccurrence(entry, now), entry);
@@ -784,6 +863,8 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
         if (!entry) return 'HISTORY_EMPTY';
         const blocked = previousBlocked(room);
         if (blocked) return blocked;
+        const queued = room.queue.findIndex(({ entryId }) => entryId === entry.entryId);
+        if (queued !== -1) takeQueuedEntry(room, queued);
         if (current) room.queue.unshift(current);
         room.history!.pop();
         delete room.trackChange;
@@ -799,8 +880,11 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
       }
       case 'next':
         if (head) {
-          room.queue.shift();
+          takeQueuedEntry(room, 0);
           changeTrack(room, sender, startOccurrence(head, now), head, now, true);
+          rotatePlayedTrack(room, current);
+        } else if (current && room.repeatMode === 'all') {
+          changeTrack(room, sender, replayOccurrence(current, now), current, now, true);
         } else if (current) {
           if (active?.playing || pos < current.durationMs) {
             changeTrack(room, sender, anchor(current, current.durationMs, now, false), current, now, true);
@@ -813,6 +897,7 @@ export function applyCommand(room: Room, sender: Member, cmd: Command, now: numb
           schedule(room, anchor(current, startPosition, at, true, active?.positionSyncId ?? active?.transitionId));
         }
         else if (head) schedule(room, startOccurrence(head, now + 1500));
+        else if (current && room.repeatMode && room.repeatMode !== 'off') schedule(room, replayOccurrence(current, at));
         else return 'QUEUE_EMPTY';
         break;
       case 'pause':

@@ -11,6 +11,7 @@ import '../../library/domain/entities/music_entities.dart';
 import '../../musii_profile/data/musii_account_controller.dart';
 import '../../musii_profile/domain/musii_profile.dart';
 import '../../playback/data/repositories/playback_repository_impl.dart';
+import '../../playback/domain/entities/playback_state.dart';
 import '../../youtube_music/data/youtube_music_client.dart';
 import '../../youtube_music/data/youtube_music_repository.dart';
 import '../domain/jam_protocol.dart';
@@ -196,6 +197,30 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       !locallySuspended &&
       !_leaving;
   JamSnapshot? get snapshot => _snapshot;
+  @override
+  bool get shuffleMode => _snapshot?.shuffleMode ?? false;
+  @override
+  AudioRepeatMode get repeatMode =>
+      _snapshot?.repeatMode ?? AudioRepeatMode.off;
+  @override
+  bool get supportsPlaybackModes => _snapshot?.supportsPlaybackModes == true;
+  bool get canChangePlaybackModes =>
+      controlsPlayback && supportsPlaybackModes && _sheetCommands.isEmpty;
+
+  @override
+  void setPlaybackMode({bool? shuffle, AudioRepeatMode? repeat}) {
+    if (!canChangePlaybackModes || (shuffle == null && repeat == null)) return;
+    final session = _session;
+    unawaited(() async {
+      final error = await (shuffle != null
+          ? roomCommand(JamAction.setShuffle, data: {'enabled': shuffle})
+          : roomCommand(JamAction.setRepeat, data: {'mode': repeat!.value}));
+      if (error == null || session != _session) return;
+      _transportNotice = jamStatusMessage(error);
+      _changed();
+    }());
+  }
+
   String? get activeRoomId => _finishing ? null : roomId;
   String? get localPlaybackEntryId => _entry;
 
@@ -662,6 +687,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           }
           final reconnected = _connection != JamConnection.connected;
           final hadControls = controlsPlayback;
+          final modesChanged =
+              room.shuffleMode != shuffleMode || room.repeatMode != repeatMode;
           _connection = JamConnection.connected;
           if (room.active?.entryId != _snapshot?.active?.entryId) {
             _guestDiagnostic = null;
@@ -672,7 +699,9 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           }
           _snapshot = room;
           reactions.sync(room, connected: !_leaving);
-          if (hadControls != controlsPlayback) _audio.updateJamControls();
+          if (hadControls != controlsPlayback || modesChanged) {
+            _audio.updateJamControls();
+          }
           if (reconnected) {
             if (_profileRoom case final access?) account?.attachRoom(access);
             chat.connect(
@@ -747,6 +776,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           }
           if (sheetCommand != null) {
             sheetCommand.complete(error);
+            _changed();
           } else if (wasSubmitted && error != null) {
             _report(jamStatusMessage(error));
           }
@@ -1217,7 +1247,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       return 'HOST_ONLY';
     }
     if ((action == JamAction.clearUpNext && !room.supportsClearUpNext) ||
-        (action == JamAction.enqueueNext && !room.supportsEnqueueNext)) {
+        (action == JamAction.enqueueNext && !room.supportsEnqueueNext) ||
+        (action.isPlaybackMode && !room.supportsPlaybackModes)) {
       return 'INVALID_COMMAND';
     }
     if (_sheetCommands.isNotEmpty || _duplicatePlay(action)) {
@@ -1240,7 +1271,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         ? _beginPlaybackRequest(action)
         : null;
     request?.commandId = id;
-    if (_message != null) _report(null);
+    if (action.isPlaybackMode) _transportNotice = null;
+    _report(null);
     _send({
       'type': 'command',
       'commandId': id,
@@ -1903,6 +1935,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
         sleepAt <= now &&
         (sleep?.entryId == null ||
             sleep?.entryId != anchor?.entryId ||
+            (anchor?.replay == true && room.active?.id != anchor?.id) ||
             anchor!.project(now) >= anchor.durationMs);
     if (due != _sleepStopped) {
       _sleepStopped = due;
@@ -2104,6 +2137,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
               !offsetBeyondRecording &&
               current.playing &&
               projected < current.durationMs,
+          replay:
+              !changingEntry &&
+              current.replay &&
+              current.positionSyncId != _appliedPositionSync,
           stillCurrent: () => desired()?.id == current.id,
         );
       } else {

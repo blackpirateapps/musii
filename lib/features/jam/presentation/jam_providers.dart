@@ -37,25 +37,31 @@ final jamChatPreviewEnabledProvider = StreamProvider.autoDispose<bool>((ref) {
   return ref.watch(settingsRepositoryProvider).watchJamChatPreviewEnabled();
 });
 
-final jamControlsProvider =
-    StreamProvider<({bool joined, bool transport, bool suspended})>((ref) {
-      final controller = ref.watch(jamControllerProvider);
-      if (controller == null) return const Stream.empty();
-      final updates =
-          StreamController<({bool joined, bool transport, bool suspended})>();
-      void refresh() => updates.add((
-        joined: controller.joined,
-        transport: controller.controlsPlayback,
-        suspended: controller.locallySuspended,
-      ));
-      controller.addListener(refresh);
-      refresh();
-      ref.onDispose(() {
-        controller.removeListener(refresh);
-        unawaited(updates.close());
-      });
-      return updates.stream.distinct();
-    });
+typedef _JamControls = ({
+  bool joined,
+  bool transport,
+  bool suspended,
+  bool playbackModes,
+});
+
+final jamControlsProvider = StreamProvider<_JamControls>((ref) {
+  final controller = ref.watch(jamControllerProvider);
+  if (controller == null) return const Stream.empty();
+  final updates = StreamController<_JamControls>();
+  void refresh() => updates.add((
+    joined: controller.joined,
+    transport: controller.controlsPlayback,
+    suspended: controller.locallySuspended,
+    playbackModes: controller.canChangePlaybackModes,
+  ));
+  controller.addListener(refresh);
+  refresh();
+  ref.onDispose(() {
+    controller.removeListener(refresh);
+    unawaited(updates.close());
+  });
+  return updates.stream.distinct();
+});
 
 typedef _PlaybackFeedback = ({
   JamPlaybackFeedback? catalog,
