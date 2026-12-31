@@ -95,6 +95,8 @@ class _Fixture {
 
   Future<void> mount({
     TrackLyrics? lyrics,
+    TrackLyrics? onlineLyrics,
+    Track track = _track,
     bool follow = true,
     int position = 7500,
     double scale = 1,
@@ -140,7 +142,10 @@ class _Fixture {
                   })
                 : Stream.value(_lyrics(_second, 'A road runs east.')),
           ),
-          onlineLyricsProvider.overrideWith((_, _) async => null),
+          onlineLyricsProvider.overrideWith(
+            (_, request) async =>
+                request.track.id == track.id ? onlineLyrics : null,
+          ),
           if (exporter != null)
             lyricImageExporterProvider.overrideWithValue(exporter),
         ],
@@ -178,11 +183,8 @@ class _Fixture {
                 ),
                 child: Center(
                   child: CupertinoButton(
-                    onPressed: () => showLyricsSheet(
-                      context,
-                      _track,
-                      followPlayback: follow,
-                    ),
+                    onPressed: () =>
+                        showLyricsSheet(context, track, followPlayback: follow),
                     child: const Text('Open Lyrics'),
                   ),
                 ),
@@ -192,7 +194,7 @@ class _Fixture {
         ),
       ),
     );
-    advance(follow ? _track : _second, position: position, occurrence: 'first');
+    advance(follow ? track : _second, position: position, occurrence: 'first');
     await tester.pump();
     await tester.tap(find.text('Open Lyrics'));
     await settle();
@@ -354,10 +356,121 @@ void main() {
         isNull,
       );
       await fixture.tap(find.text('Cancel'));
+      await fixture.tap(_shareLyrics);
+      expect(find.text('0 of 5 lines'), findsOneWidget);
+      expect(find.text('Online lyric fixture.'), findsOneWidget);
+    },
+  );
+
+  for (final source in [
+    LyricSource.youtubeMusic,
+    LyricSource.lrclib,
+    LyricSource.netease,
+    LyricSource.qqMusic,
+  ]) {
+    testWidgets('${source.name} lyrics open selection via both entry points', (
+      tester,
+    ) async {
+      final fixture = _Fixture(tester);
+      final track = source == LyricSource.youtubeMusic
+          ? _track.copyWith(youtubeVideoId: 'fixture-only')
+          : _track;
+      await fixture.mount(
+        track: track,
+        onlineLyrics: _lyrics(track, _timed, source: source),
+      );
+      await fixture.tap(_shareLyrics);
+      expect(find.text('1 of 5 lines'), findsOneWidget);
+      await fixture.back();
+
+      await tester.longPress(find.text('The last bell rings'));
+      await fixture.settle();
+      expect(find.text('1 of 5 lines'), findsOneWidget);
+      final row = find.byKey(const ValueKey(('image-share-line', 2)));
       expect(
-        find.bySemanticsLabel('Share lyrics. Unavailable for this source'),
+        tester
+            .widgetList<Semantics>(
+              find.ancestor(of: row, matching: find.byType(Semantics)),
+            )
+            .any((semantics) => semantics.properties.selected == true),
+        isTrue,
+      );
+      verifyNever(() => fixture.playback.seek(any()));
+
+      await fixture.preview();
+      expect(find.text('Confirm Sharing Rights'), findsNothing);
+      expect(find.byKey(const ValueKey('lyric-card-preview')), findsOneWidget);
+      expect(
+        tester
+            .widget<CupertinoButton>(
+              find.widgetWithText(CupertinoButton, 'Share'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      if (source == LyricSource.lrclib) {
+        fixture.advance(_second, occurrence: 'next');
+        await fixture.settle();
+        expect(
+          find.byKey(const ValueKey('lyric-card-preview')),
+          findsOneWidget,
+        );
+        fixture.changes.add(_lyrics(track, 'The lyrics were updated.'));
+        await fixture.settle();
+        expect(
+          find.textContaining('These lyrics have changed'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('lyric-card-preview')), findsNothing);
+      }
+    });
+  }
+
+  testWidgets(
+    'online lyrics show both entry-point messages when a credit is missing',
+    (tester) async {
+      final fixture = _Fixture(tester);
+      final track = _track.copyWith(artistName: '');
+      await fixture.mount(
+        track: track,
+        onlineLyrics: _lyrics(track, _timed, source: LyricSource.lrclib),
+      );
+      await fixture.tap(_shareLyrics);
+      expect(
+        find.textContaining('require the song title and artist name'),
         findsOneWidget,
       );
+      await fixture.tap(find.text('OK'));
+      await tester.longPress(find.text('Paper kites drift'));
+      await fixture.settle();
+      expect(find.textContaining('credits are missing'), findsOneWidget);
+      expect(find.text('Select Lyrics'), findsNothing);
+      expect(find.text('Use Library Lyrics'), findsNothing);
+      verifyNever(() => fixture.playback.seek(any()));
+    },
+  );
+
+  testWidgets(
+    'from an incomplete online credit, eligible library lyrics open a new selection',
+    (tester) async {
+      final fixture = _Fixture(tester);
+      final track = _track.copyWith(artistName: '');
+      await fixture.mount(
+        track: track,
+        lyrics: _lyrics(track, 'The wind moves.'),
+        onlineLyrics: _lyrics(track, _timed, source: LyricSource.lrclib),
+      );
+      // Model a provider that was already selected as its metadata changed.
+      final context = tester.element(find.byType(LyricsSheet));
+      ProviderScope.containerOf(context)
+          .read(lyricsSourceSelectionProvider.notifier)
+          .select(LyricSource.lrclib);
+      await fixture.settle();
+      await fixture.tap(_shareLyrics);
+      await fixture.tap(find.text('Use Library Lyrics'));
+      expect(find.text('0 of 5 lines'), findsOneWidget);
+      expect(find.text('The wind moves.'), findsOneWidget);
+      expect(find.text('Paper kites drift'), findsNothing);
     },
   );
 

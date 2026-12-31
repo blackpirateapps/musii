@@ -4,7 +4,7 @@ import '../../../library/domain/entities/music_entities.dart';
 import '../entities/lyric_model.dart';
 import 'lrc_parser.dart';
 
-enum LyricImageEligibility { library, unverified, unavailable }
+enum LyricImageEligibility { library, creditedOnline, unavailable }
 
 class LyricImagePolicy {
   const LyricImagePolicy({this.maxLines = 5, this.maxCharacters = 1800})
@@ -18,9 +18,22 @@ class LyricImagePolicy {
     LyricSource.embeddedSynced ||
     LyricSource.embeddedPlain ||
     LyricSource.sidecarLrc => LyricImageEligibility.library,
+    LyricSource.youtubeMusic ||
+    LyricSource.lrclib ||
+    LyricSource.netease ||
+    LyricSource.qqMusic => LyricImageEligibility.creditedOnline,
     LyricSource.none => LyricImageEligibility.unavailable,
-    _ => LyricImageEligibility.unverified,
   };
+
+  bool allowsLyrics(Track track, LyricSource provenance) =>
+      switch (source(provenance)) {
+        LyricImageEligibility.library => true,
+        LyricImageEligibility.creditedOnline =>
+          track.title.trim().isNotEmpty &&
+              (track.artistName?.trim().isNotEmpty ?? false) &&
+              track.artistName!.trim().toLowerCase() != 'unknown artist',
+        LyricImageEligibility.unavailable => false,
+      };
 
   bool allowsArtwork(Track track) =>
       track.youtubeVideoId == null && (track.artworkPath?.isNotEmpty ?? false);
@@ -273,9 +286,11 @@ class LyricImageSelection {
     required bool confirmed,
   }) {
     final first = _first;
-    if (!confirmed ||
-        first == null ||
-        policy.source(snapshot.source) != LyricImageEligibility.library) {
+    final needsConfirmation =
+        policy.source(snapshot.source) == LyricImageEligibility.library;
+    if (first == null ||
+        !policy.allowsLyrics(snapshot.track, snapshot.source) ||
+        (needsConfirmation && !confirmed)) {
       return null;
     }
     final lines = <String>[];
@@ -295,7 +310,8 @@ class LyricImageSelection {
       snapshot,
       List.unmodifiable(lines),
       count,
-      time != null && time >= 0 && time < duration
+      requiresFullCredits: !needsConfirmation,
+      timing: time != null && time >= 0 && time < duration
           ? (positionMs: time, durationMs: duration)
           : null,
     );
@@ -306,12 +322,14 @@ class LyricImageExcerpt {
   const LyricImageExcerpt._(
     this.snapshot,
     this.lines,
-    this.lineCount,
-    this.timing,
-  );
+    this.lineCount, {
+    required this.requiresFullCredits,
+    required this.timing,
+  });
 
   final LyricImageSnapshot snapshot;
   final List<String> lines;
   final int lineCount;
+  final bool requiresFullCredits;
   final ({int positionMs, int durationMs})? timing;
 }

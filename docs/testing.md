@@ -133,6 +133,7 @@ The tests cover lyric occurrences and stanza gaps, source invalidation, selectio
 
 Use the existing GitHub Actions APK workflow for Android checks. Prepare music, artwork and lyrics you have permission to share.
 
+- Open a song with lyrics from YouTube Music, LRCLIB, NetEase, and QQ Music. Try the share icon and a line long press for each provider. Check that the preview and PNG contain the full song title and artist. Try a song with a missing credit and switch to the library lyrics when offered.
 - Play a library song and check that normal timed rows seek, auto-follow and the source menu still work. Use the Share button before the first line, during an active line and during an instrumental break. Long-press a synced, word-synced and plain line. Repeat from a nonplaying library preview and offline with local assets.
 - Select one and five lines, try a sixth, trim both ends, clear the range, and press system Back from both steps. Scroll manually before entering selection and verify position and follow behavior on return. Change the playback track while selecting and again during preview. Check the draft's captured song, then cancel back to the current lyrics. Repeat during background/resume and automatic advancement.
 - Verify all three PNG dimensions in Pictures/Musii. Compare them to the preview and inspect small-screen, large-font and TalkBack focus order, selection announcements, back navigation, gesture insets, and both app themes. Try each style, artwork consent, missing artwork and a long multilingual excerpt.

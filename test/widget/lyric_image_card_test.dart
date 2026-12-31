@@ -23,12 +23,16 @@ const _track = Track(
   durationMs: 20000,
 );
 
-LyricImageExcerpt excerpt(String content) {
+LyricImageExcerpt excerpt(
+  String content, {
+  LyricSource source = LyricSource.sidecarLrc,
+  Track track = _track,
+}) {
   final parsed = LrcParser.parse(content);
   final lyrics = TrackLyrics(
     id: 'lyrics',
-    trackId: _track.id,
-    source: LyricSource.sidecarLrc,
+    trackId: track.id,
+    source: source,
     isSynchronized: parsed.isSynchronized,
     rawText: content,
     lines: parsed.lines,
@@ -36,7 +40,7 @@ LyricImageExcerpt excerpt(String content) {
   final rows = lyricImageRows(lyrics);
   const policy = LyricImagePolicy();
   final selection = LyricImageSelection(
-    LyricImageSnapshot(track: _track, lyrics: lyrics, rows: rows),
+    LyricImageSnapshot(track: track, lyrics: lyrics, rows: rows),
   );
   selection.toggle(0, policy);
   if (rows.length > 1) selection.toggle(rows.length - 1, policy);
@@ -53,6 +57,44 @@ Future<void> main() async {
         )..addFont(File(artifactFont).readAsBytes().then(ByteData.sublistView)))
         .load();
   }
+
+  testWidgets('online credits wrap and an oversized credit blocks rendering', (
+    tester,
+  ) async {
+    final track = _track.copyWith(
+      title: 'Paper Kites and the Far Side of the Valley Studio Sessions',
+      artistName: 'The Cloud Surveyors and the Evening Choir of the North',
+    );
+    const square = LyricImageOptions(format: LyricImageFormat.square);
+    final card = LyricCard.layout(
+      LyricCardSpec(
+        excerpt('Kites rise.', source: LyricSource.youtubeMusic, track: track),
+        square,
+        LyricCardAssets.fallback,
+        const Locale('en'),
+      ),
+    )!;
+    expect(card.footerBounds.height, greaterThan(124));
+    expect(card.lyricBounds.bottom, lessThan(card.footerBounds.top));
+    card.dispose();
+    expect(
+      () => LyricCard.layout(
+        LyricCardSpec(
+          excerpt(
+            'Kites rise.',
+            source: LyricSource.qqMusic,
+            track: track.copyWith(
+              artistName: List.filled(300, 'A long artist credit').join(' '),
+            ),
+          ),
+          square,
+          LyricCardAssets.fallback,
+          const Locale('en'),
+        ),
+      ),
+      throwsA(isA<LyricCardCreditsDoNotFit>()),
+    );
+  });
 
   testWidgets('every format and style fits mixed scripts above the footer', (
     tester,

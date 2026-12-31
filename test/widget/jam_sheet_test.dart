@@ -538,6 +538,13 @@ void main() {
       await tester.longPress(find.text('Paper windows'));
       await tester.pumpAndSettle();
       expect(find.text('Share This Line'), findsOneWidget);
+      await tester.tap(find.text('Share Lyrics Image'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 5 lines'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Paper windows'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Select Multiple Lines'));
       await tester.pumpAndSettle();
       expect(find.text('Select Lyrics'), findsOneWidget);
