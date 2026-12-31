@@ -124,9 +124,6 @@ export default {
         }] : []);
       }
       if (url.pathname === '/join') {
-        if (url.searchParams.get('web') === '1') {
-          return env.ASSETS.fetch(new Request(new URL('/', url), request));
-        }
         const asset = await env.ASSETS.fetch(new Request(new URL('/invite', url), request));
         const response = new Response(asset.body, asset);
         response.headers.set('Referrer-Policy', 'no-referrer');

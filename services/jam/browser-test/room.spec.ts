@@ -20,12 +20,14 @@ async function create(page: Page): Promise<string> {
 }
 
 async function join(page: Page, invite: string, name: string) {
-  await page.goto(invite);
-  await page.getByRole('button', { name: 'Join the Jam', exact: true }).click();
-  await page.getByRole('link', { name: 'Continue in browser' }).click();
-  await expect.poll(() => new URL(page.url()).hash === '', { message: 'Invite fragment was cleared' }).toBe(true);
+  await page.goto('/');
   await page.getByLabel('Display name').fill(name);
+  await page.getByLabel('Invite link', { exact: true }).fill(invite);
+  const admission = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/join'),
+  );
   await page.getByRole('button', { name: 'Join room' }).click();
+  await admission;
 }
 
 const action = (page: Page, name: string) => page.getByRole('button', { name, exact: true });

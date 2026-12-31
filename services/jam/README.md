@@ -20,7 +20,7 @@ The checked-in Wrangler config targets Musii production. If you are deploying a 
    npm run deploy
    ```
 
-3. Copy the HTTPS origin Wrangler prints, which has the form `https://musii.<your-subdomain>.workers.dev`. Open that origin to create a simulated room. Open its invite in an independent browser tab and choose **Join the Jam** → **Continue in browser**. Invites use `/join#room=…&invite=…`, and browser rooms use `wss://` on the deployed origin.
+3. Copy the HTTPS origin Wrangler prints, which has the form `https://musii.<your-subdomain>.workers.dev`. Open that origin to create a simulated room. To test joining, open the same origin in an independent browser session and paste the invite into **Invite link**. Invites use `/join#room=…&invite=…`, and browser rooms use `wss://` on the deployed origin.
 4. In GitHub Actions, run **Build Musii Android APK** for the branch that contains the desired commit and supply that HTTPS origin in the **Optional HTTPS Jam Worker URL for this APK build** input. To use the same origin by default for future builds, set the Actions repository variable `MUSII_JAM_BASE_URL`. A build with an empty URL hides Jam. Download the APK for the device's ABI from `musii-release-apks`.
 
 Wrangler creates the `ROOMS` binding and SQLite migration on first deploy and uploads the Vite build as Workers Static Assets. The rate limiting bindings come from the same configuration. The host, guest, and invite credentials are generated on demand. Deployment credentials stay in Wrangler's local account session.
@@ -33,7 +33,7 @@ Updated clients advertise `largeQueue: true` on their socket tickets. They can s
 
 ## Invite links
 
-When a browser opens an invitation, `/join` shows the Musii landing page with Android APKs and interactive Jam previews. After installing, guests can reopen or copy the original invite. **Join the Jam** → **Continue in browser** opens the browser join form. Visiting the landing page leaves room admission to the app or browser join form.
+When a browser opens an invitation, `/join` shows the Musii invite poster with Android APK download links. After installing, guests can reopen the original invitation with Musii or copy it and paste it under **Join a Jam**.
 
 Temporary links from `/invite` or `/rotate-invite` belong to the member who issues them. Each works once within 30 minutes and requires an available seat. Copying reuses the current link. **New invite** replaces it. Removing a guest revokes outstanding temporary links.
 
@@ -169,7 +169,7 @@ Use the local Wrangler origin or the deployed HTTPS origin for both participants
 
 ### Song Turn smoke tests
 
-1. Start Wrangler as above. In browser A, create a room and use **Copy invite**. In an independent browser session B, open the link and choose **Join the Jam** → **Continue in browser**. Enter a name and select **Join room**. Keep **Simulated player** selected. In A, open **Song Turn**, choose **Cancel**, and verify the switch is still off. Reopen and choose **Turn on**, then select B in **Give a turn**.
+1. Start Wrangler as above. In browser A, create a room and use **Copy invite**. In an independent browser session B, open the service root, paste the invite, enter a name, and select **Join room**. Keep **Simulated player** selected. In A, open **Song Turn**, choose **Cancel**, and verify the switch is still off. Reopen and choose **Turn on**, then select B in **Give a turn**.
 2. In B, dismiss **You’re up!** with **Not now**. Check **Your turn to pick** in B and the headphones badge on B in both sessions. In B, open **Diagnostics**, choose **Drop connection**, then **Reconnect** within 60 seconds. Confirm the popup stays dismissed. Choose **Pass my turn** and select A. Confirm only A has the new prompt and the queue matches across both sessions.
 3. With a third session available, share a fresh invite from either member and join as C. Use **Pass my turn** in A to forward the turn to C. Before picking, use **Add to queue** with different fixtures in A and B and start a track. In C, choose **Choose a song** and select a recently played track or use **Search test songs** to select a fixture already up next. Check the current track keeps playing, the chosen occurrence moves to the head, its **Added by** stays intact, and **Picked by** names C whenever the original adder differs. Check that only C gets the pick confirmation and every client clears the badge.
 4. Give another turn, open the picker, and turn off **Let guests control playback** from A. Check that the picker, reminder, and badge disappear. Re-enable with the switch and verify no assignment returns. Test **Give to someone else** and **End turn** from the host menu, including canceling the confirmation.
