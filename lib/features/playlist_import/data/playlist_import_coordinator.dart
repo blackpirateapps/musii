@@ -612,8 +612,9 @@ class PlaylistImportCoordinator {
         for (final job in jobs.where(shouldClear)) {
           if (_worker == job.id) _stop = true;
           if (job.phase == ImportState.completed && job.playlistId != null) {
-            if (_repairing.contains(job.playlistId))
+            if (_repairing.contains(job.playlistId)) {
               _cancelledRepairs.add(job.playlistId!);
+            }
             await (_db.delete(_db.playlistUnavailableEntries)..where(
                   (row) =>
                       row.playlistId.equals(job.playlistId!) &
