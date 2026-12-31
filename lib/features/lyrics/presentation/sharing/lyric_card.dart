@@ -71,6 +71,15 @@ class LyricCardSpec {
   final Locale locale;
 }
 
+class LyricCardCreditsDoNotFit implements Exception {
+  const LyricCardCreditsDoNotFit();
+}
+
+const _thumbnailSize = 124.0;
+const _thumbnailSpace = 150.0;
+const _brandWidth = 120.0;
+const _brandGap = 24.0;
+
 /// A single recorded card at export coordinates. The preview scales the
 /// recording and PNG encoding rasterizes that same recording at native size.
 class LyricCard {
@@ -105,7 +114,19 @@ class LyricCard {
     final timing = options.style == LyricImageStyle.nowPlaying
         ? spec.excerpt.timing
         : null;
-    final footerHeight = timing == null ? 124.0 : 208.0;
+    final creditWidth =
+        contentWidth -
+        (options.thumbnail ? _thumbnailSpace : 0) -
+        _brandWidth -
+        _brandGap;
+    final credits = _CardCredits.measure(
+      spec,
+      creditWidth,
+      height * 0.28,
+      foreground,
+      secondary,
+    );
+    final footerHeight = credits.height + (timing == null ? 0 : 84);
     final footer = Rect.fromLTWH(
       margin,
       height - bottom - footerHeight,
@@ -159,7 +180,7 @@ class LyricCard {
         );
         final top = lyrics.top + (lyrics.height - measured.height) / 2;
         measured.paint(canvas, Offset(lyrics.left, top));
-        _footer(canvas, footer, spec, foreground, secondary, timing);
+        _footer(canvas, footer, spec, credits, foreground, secondary, timing);
         return LyricCard._(
           recorder.endRecording(),
           Size(width, height),
@@ -173,6 +194,7 @@ class LyricCard {
       }
     } finally {
       measured?.dispose();
+      credits.dispose();
     }
   }
 
@@ -219,6 +241,73 @@ TextPainter _text(
   maxLines: maxLines,
   ellipsis: maxLines == null ? null : '…',
 )..layout(maxWidth: width);
+
+class _CardCredits {
+  _CardCredits(this.title, this.artist);
+
+  final TextPainter title;
+  final TextPainter? artist;
+  static const _creditGap = 8.0;
+
+  double get _textHeight =>
+      title.height + (artist == null ? 0 : _creditGap + artist!.height);
+  double get height => math.max(_thumbnailSize, _textHeight + 26);
+  double get _widest => [
+    ...title.computeLineMetrics(),
+    ...?artist?.computeLineMetrics(),
+  ].fold(0, (width, line) => math.max(width, line.width));
+
+  static _CardCredits measure(
+    LyricCardSpec spec,
+    double width,
+    double heightLimit,
+    Color foreground,
+    Color secondary,
+  ) {
+    final track = spec.excerpt.snapshot.track;
+    final requireFull = spec.excerpt.requiresFullCredits;
+    final artist = track.artistName;
+    for (final scale in [1.0, 0.88, 0.8]) {
+      final titleText = _text(
+        track.title,
+        locale: spec.locale,
+        size: 41 * scale,
+        color: foreground,
+        width: width,
+        weight: FontWeight.w700,
+        maxLines: requireFull ? null : 1,
+      );
+      final artistText = artist == null || artist.trim().isEmpty
+          ? null
+          : _text(
+              artist,
+              locale: spec.locale,
+              size: 32 * scale,
+              color: secondary,
+              width: width,
+              maxLines: requireFull ? null : 1,
+            );
+      final credits = _CardCredits(titleText, artistText);
+      if (!requireFull ||
+          credits.height <= heightLimit && credits._widest <= width + 0.1) {
+        return credits;
+      }
+      credits.dispose();
+    }
+    throw const LyricCardCreditsDoNotFit();
+  }
+
+  void paint(Canvas canvas, Offset origin) {
+    final top = origin.translate(0, (height - _textHeight) / 2);
+    title.paint(canvas, top);
+    artist?.paint(canvas, top.translate(0, title.height + _creditGap));
+  }
+
+  void dispose() {
+    title.dispose();
+    artist?.dispose();
+  }
+}
 
 class _MeasuredLyrics {
   _MeasuredLyrics(LyricCardSpec spec, Rect area, this.fontSize, Color color) {
@@ -376,6 +465,7 @@ void _footer(
   Canvas canvas,
   Rect area,
   LyricCardSpec spec,
+  _CardCredits credits,
   Color foreground,
   Color secondary,
   ({int positionMs, int durationMs})? timing,
@@ -383,11 +473,17 @@ void _footer(
   final track = spec.excerpt.snapshot.track;
   final locale = spec.locale;
   final options = spec.options;
-  final metadataTop = area.bottom - 124;
+  final metadataTop = area.bottom - credits.height;
+  final metadataCenter = area.bottom - credits.height / 2;
   var x = area.left;
   if (options.thumbnail) {
     final tile = RRect.fromRectAndRadius(
-      Rect.fromLTWH(x, metadataTop, 124, 124),
+      Rect.fromLTWH(
+        x,
+        metadataCenter - _thumbnailSize / 2,
+        _thumbnailSize,
+        _thumbnailSize,
+      ),
       const Radius.circular(21),
     );
     final artwork = spec.assets.artwork?.image;
@@ -421,7 +517,7 @@ void _footer(
         initial.dispose();
       }
     }
-    x += 150;
+    x += _thumbnailSpace;
   }
 
   void label(
@@ -448,31 +544,12 @@ void _footer(
     }
   }
 
-  const brandWidth = 120.0;
-  final metadataWidth = area.right - x - brandWidth - 24;
-  final artist = track.artistName;
-  final hasArtist = artist != null && artist.trim().isNotEmpty;
-  label(
-    track.title,
-    Offset(x, metadataTop + (hasArtist ? 15 : 37)),
-    41,
-    metadataWidth,
-    weight: FontWeight.w700,
-  );
-  if (hasArtist) {
-    label(
-      artist,
-      Offset(x, metadataTop + 70),
-      32,
-      metadataWidth,
-      color: secondary,
-    );
-  }
+  credits.paint(canvas, Offset(x, metadataTop));
   label(
     'Musii',
-    Offset(area.right - brandWidth, metadataTop + 42),
+    Offset(area.right - _brandWidth, metadataCenter - 22),
     42,
-    brandWidth,
+    _brandWidth,
     weight: FontWeight.w800,
   );
 

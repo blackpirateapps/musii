@@ -155,17 +155,9 @@ void main() {
       expect(selection.excerpt(tighter, confirmed: false), isNull);
       selection.toggle(1, _policy);
       expect(selection.excerpt(tighter, confirmed: true), isNull);
-      for (final source in [
-        LyricSource.lrclib,
-        LyricSource.youtubeMusic,
-        LyricSource.netease,
-        LyricSource.qqMusic,
-        LyricSource.none,
-      ]) {
-        final other = _session(_lyrics('Rain', source: source));
-        other.toggle(0, _policy);
-        expect(other.excerpt(_policy, confirmed: true), isNull);
-      }
+      final unknown = _session(_lyrics('Rain', source: LyricSource.none));
+      unknown.toggle(0, _policy);
+      expect(unknown.excerpt(_policy, confirmed: true), isNull);
       expect(_policy.allowsArtwork(_track), isTrue);
       expect(
         _policy.allowsArtwork(_track.copyWith(youtubeVideoId: 'video')),
@@ -173,6 +165,33 @@ void main() {
       );
     },
   );
+
+  test('all approved online sources require a real title and artist', () {
+    final credited = _track.copyWith(artistName: 'The Cloud Surveyors');
+    for (final source in [
+      LyricSource.lrclib,
+      LyricSource.youtubeMusic,
+      LyricSource.netease,
+      LyricSource.qqMusic,
+    ]) {
+      final lyrics = _lyrics('Rain comes softly.', source: source);
+      final selection = _session(lyrics, track: credited);
+      selection.toggle(0, _policy);
+      final excerpt = selection.excerpt(_policy, confirmed: false)!;
+      expect(excerpt.requiresFullCredits, isTrue);
+      expect(excerpt.snapshot.track.title, 'Paper Kites');
+      expect(excerpt.snapshot.track.artistName, 'The Cloud Surveyors');
+      for (final missing in [
+        _track,
+        _track.copyWith(artistName: 'Unknown Artist'),
+        credited.copyWith(title: '   '),
+      ]) {
+        final missingCredit = _session(lyrics, track: missing);
+        missingCredit.toggle(0, _policy);
+        expect(missingCredit.excerpt(_policy, confirmed: true), isNull);
+      }
+    }
+  });
 
   test(
     'edits to the lyric revision and live track cannot mutate a snapshot',

@@ -125,19 +125,26 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
     }
     setState(() => _opening = true);
     try {
-      if (!_confirmed) {
-        final artwork = widget.policy.allowsArtwork(
-          widget.selection.snapshot.track,
-        );
+      final snapshot = widget.selection.snapshot;
+      final requiresConfirmation =
+          widget.policy.source(snapshot.source) ==
+          LyricImageEligibility.library;
+      final artwork = widget.policy.allowsArtwork(snapshot.track);
+      if (!_confirmed && (requiresConfirmation || artwork)) {
         final consent = await showCupertinoDialog<bool>(
           context: context,
           builder: (context) => CupertinoAlertDialog(
-            title: const Text('Confirm Sharing Rights'),
-            content: Text(
-              artwork
-                  ? 'Continue only if you have permission to share these lyrics. Include the album artwork only if you also have permission to share it.'
-                  : 'Continue only if you have permission to share these lyrics.',
+            title: Text(
+              requiresConfirmation
+                  ? 'Confirm Sharing Rights'
+                  : 'Include Album Artwork?',
             ),
+            content: Text(switch ((requiresConfirmation, artwork)) {
+              (true, true) => 'Continue only if you have permission to share these lyrics. Include the album artwork only if you also have permission to share it.',
+              (true, false) =>
+                'Continue only if you have permission to share these lyrics.',
+              _ => 'Include the album artwork only if you have permission to share it.',
+            }),
             actions: [
               CupertinoDialogAction(
                 onPressed: () => Navigator.pop(context),
@@ -211,6 +218,8 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
       _exportFeedback = _card == null
           ? 'This excerpt doesn’t fit. Choose a taller format or select fewer lines.'
           : null;
+    } on LyricCardCreditsDoNotFit {
+      _exportFeedback = 'The full song title and artist don’t fit. Try a taller format or hide the album thumbnail.';
     } catch (_) {
       _exportFeedback =
           'Couldn’t prepare the card. Change a setting to try again.';
