@@ -716,6 +716,8 @@ void main() {
       when(() => catalog.saveTracks(any(), preserveExisting: true))
           .thenAnswer((_) async {});
       registerFallbackValue(selection);
+      when(() => audio.cacheUpcomingJamTrack(jam, any()))
+          .thenAnswer((_) async {});
       registerFallbackValue(Duration.zero);
       registerFallbackValue(() => true);
       Track? joinedTrack;
@@ -1132,6 +1134,58 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
       expect(jam.controlsPlayback, isTrue);
+
+      final queued = List.generate(
+        7,
+        (index) => <String, dynamic>{
+          'entryId': 'preload-$index',
+          'videoId': 'jamCACHE00$index',
+          'title': 'Upcoming song $index',
+          'durationMs': 228000,
+        },
+      );
+      void updateQueue(List<JamJson> queue) {
+        snapshot['queue'] = queue;
+        snapshot['revision'] = (snapshot['revision'] as int) + 1;
+        socket!.add(jsonEncode(snapshot));
+      }
+
+      final cacheRequests = <String>[];
+      final firstFive = Completer<void>();
+      final newHeadStarted = Completer<void>();
+      final releaseNewHead = Completer<void>();
+      when(() => audio.cacheUpcomingJamTrack(jam, any())).thenAnswer((
+        call,
+      ) async {
+        final videoId = (call.positionalArguments[1] as Track).youtubeVideoId!;
+        cacheRequests.add(videoId);
+        if (cacheRequests.length == 5) firstFive.complete();
+        if (videoId == queued.last['videoId']) {
+          newHeadStarted.complete();
+          await releaseNewHead.future;
+        }
+      });
+      updateQueue([
+        queued.first,
+        {...queued.first, 'entryId': 'duplicate'},
+        ...queued.skip(1),
+      ]);
+      await firstFive.future.timeout(const Duration(seconds: 3));
+      expect(cacheRequests, queued.take(5).map((entry) => entry['videoId']));
+
+      updateQueue(queued.reversed.toList());
+      await newHeadStarted.future.timeout(const Duration(seconds: 3));
+      updateQueue([]);
+      for (var i = 0; i < 150 && jam.snapshot!.queue.isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(jam.snapshot!.queue, isEmpty);
+      releaseNewHead.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(cacheRequests, [
+        ...queued.take(5).map((entry) => entry['videoId']),
+        queued.last['videoId'],
+      ]);
 
       holdSelections = true;
       final beforeBurst = received.length;

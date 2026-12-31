@@ -195,6 +195,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     );
     final savedPosition = _persistState();
     _jam = delegate;
+    _cacheRepository.setJamCacheWindow(const []);
     if (continueTrack) {
       _jamEntryId = anchor?.entryId;
       if (_player.playing) _jamStartedEntry = _jamEntryId;
@@ -226,6 +227,7 @@ class MusiiAudioHandler extends BaseAudioHandler
   Future<void> endJam(JamPlaybackDelegate delegate) async {
     final solo = _solo;
     if (solo == null || _jam != delegate) return;
+    _cacheRepository.setJamCacheWindow(null);
     _updateListeningPlayback(playing: false);
     listenBrainzCoordinator?.endSession();
     youtubeMusicHistory?.endSession();
@@ -238,6 +240,7 @@ class MusiiAudioHandler extends BaseAudioHandler
     } catch (_) {
       // Restore the solo selection even if the local player was interrupted.
     }
+    _cacheRepository.setCurrentlyPlayingTrackId(null);
     _jam = null;
     _solo = null;
     _currentQueue = List.of(solo.snapshot.queueItems);
@@ -260,8 +263,26 @@ class MusiiAudioHandler extends BaseAudioHandler
     _broadcastPlaybackState();
   }
 
-  Future<YouTubeAudioStream?> prefetchJamTrack(String videoId) async {
+  void setJamCacheWindow(JamPlaybackDelegate delegate, List<String> trackIds) {
+    if (_jam == delegate) _cacheRepository.setJamCacheWindow(trackIds);
+  }
+
+  Future<void> cacheUpcomingJamTrack(
+    JamPlaybackDelegate delegate,
+    Track track,
+  ) async {
+    if (_jam == delegate) await _cacheRepository.cacheUpcomingJamTrack(track);
+  }
+
+  Future<YouTubeAudioStream?> prefetchJamTrack(
+    String videoId, {
+    bool skipCached = false,
+  }) async {
     try {
+      if (skipCached &&
+          await _cacheRepository.isTrackCached('youtube_$videoId')) {
+        return null;
+      }
       return await _youtubeMusic.resolveAudio(videoId);
     } catch (_) {
       return null;

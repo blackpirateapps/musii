@@ -208,7 +208,7 @@ Located in `lib/core/services/connectivity_service.dart`, `lib/features/cache/`,
 - **Wi-Fi Pre-Caching Engine**:
   - When connected to Wi-Fi/Ethernet, automatically pre-fetches the next up to 3 upcoming queue tracks sequentially in background without interrupting playback.
   - In-flight download deduplication (`_inFlightDownloads`) in `CacheRepositoryImpl` prevents duplicate network downloads and concurrency race conditions.
-- **Automatic audio cache.** Playback reuses validated local files before resolving a stream. The byte limit applies to temporary audio from both sources, with a separate five-track cap for temporary YouTube Music audio. New files make room by dropping the least recently accessed temporary songs. The active song is protected, and pinned downloads use a separate storage budget. An explicit download can pin an already cached track or join a transfer.
+- **Automatic audio cache.** Playback reuses validated local files before resolving a stream. The byte limit applies to temporary audio from both sources. Solo playback also applies a five-track cap to temporary YouTube Music audio. New files make room by dropping the least recently accessed eligible songs. The active song is protected, and pinned downloads use a separate storage budget. An explicit download can pin an already cached track or join a transfer.
 - **In-Memory Artwork Retention**:
   - `AlbumArtwork` calculates target thumbnail dimensions via `cacheWidth` and `cacheHeight` (clamped to 64–800px) with `gaplessPlayback: true`.
   - `PaintingBinding.instance.imageCache` is expanded to 256MB capacity (2,000 textures) to eliminate pop-in re-decoding during fast scrolling.
@@ -562,6 +562,8 @@ Jam is enabled by the build-time `MUSII_JAM_BASE_URL`. The app-scoped controller
 The Start and Join setup sheet keeps both drafts in the open modal. Incoming links prefill Join, and typed and pasted links use the shared invite parser. The Jam controller saves the submitted display name and drives the transition to the room. [Setup sheet](../lib/features/jam/presentation/jam_setup_sheet.dart)
 
 Jam playback retains known artwork and album names from the on-device catalog or the solo selection. An uncataloged cover uses the same YouTube thumbnail as the Jam queue. Now Playing and the Android media item share the resolved artwork.
+
+Android downloads the next five distinct recordings from the confirmed Jam queue into the shared temporary audio cache. The scheduled next song goes first. The storage limit applies to the current song and the preloaded songs. When space is tight, the cache evicts the least recently accessed eligible files and gives nearer queue entries priority. Queue edits and playback transitions update the download order. Downloads started solely for old queue entries are dropped when those entries leave the preload window. [Jam controller](../lib/features/jam/data/jam_controller.dart) · [Audio cache](../lib/features/cache/data/repositories/cache_repository_impl.dart)
 
 Android shows pending feedback for Jam catalog selection, Next, and Play before a room acknowledgement arrives. The feedback follows accepted commands through the room timeline and yields to local audio loading when the player takes over. Now Playing and the catalog dock announce results through live regions.
 

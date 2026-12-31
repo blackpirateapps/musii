@@ -797,8 +797,9 @@ void main() {
     ).thenAnswer((_) async {});
     final listenBrainz = _ListenBrainz();
     registerFallbackValue(jamTrack);
+    final cache = _DriveCache();
     final handler = MusiiAudioHandler(
-      cacheRepository: _DriveCache(),
+      cacheRepository: cache,
       recentlyPlayedRepository: recents,
       listenBrainzCoordinator: listenBrainz,
       database: database,
@@ -903,6 +904,23 @@ void main() {
     final saved = await database.select(database.playbackStates).getSingle();
     expect(saved.currentTrackId, solo.id);
     expect(saved.positionMs, soloPosition.inMilliseconds);
+
+    const cachedPath = '/cached-jam-track.webm';
+    when(() => cache.getCachedAudioFile(jamTrack.id))
+        .thenAnswer((_) async => File(cachedPath));
+    when(() => player.setFilePath(cachedPath, initialPosition: roomPosition))
+        .thenAnswer((_) async => const Duration(seconds: 23));
+    await handler.prepareJamTrack(
+      delegate,
+      'cached',
+      jamTrack,
+      position: roomPosition,
+      stillCurrent: () => true,
+    );
+    verify(() => player.setFilePath(cachedPath, initialPosition: roomPosition))
+        .called(1);
+    expect(resolves, 2);
+
     await handler.endJam(delegate);
     expect(handler.currentSnapshot.currentTrack?.id, solo.id);
     expect(handler.currentSnapshot.queue.map((track) => track.id), [

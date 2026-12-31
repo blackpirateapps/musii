@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -124,6 +125,115 @@ void main() {
       expect(await cache.isTrackCached(tracks[0].id), isTrue);
       expect(await cache.isTrackCached(tracks[7].id), isTrue);
       expect(await cache.getOfflinePinnedCount(), 1);
+    },
+  );
+
+  test(
+    'Jam keeps five songs ahead and evicts old audio within the byte limit',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      Future<void> setBudget(int bytes) => database.customStatement(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+        ['cache_limit_bytes', '$bytes'],
+      );
+      await setBudget(14);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final started = Completer<void>();
+      final finishResponse = Completer<void>();
+      var holdOldTrack = false;
+      server.listen((request) async {
+        if (holdOldTrack && request.uri.path.endsWith('1')) {
+          started.complete();
+          await finishResponse.future;
+        }
+        request.response
+          ..headers.contentType = ContentType('audio', 'webm')
+          ..add([1, 2]);
+        await request.response.close();
+      });
+      final client = _Catalog();
+      YouTubeAudioStream audio(String videoId) => (
+        uri: Uri.http('127.0.0.1:${server.port}', '/$videoId'),
+        format: 'webm',
+        fileSize: 2,
+        bitrate: null,
+        channels: null,
+        sampleRate: null,
+      );
+      when(() => client.resolveAudio(any())).thenAnswer(
+        (call) async => audio(call.positionalArguments.single as String),
+      );
+      final catalog = YouTubeMusicRepository(
+        database,
+        client,
+        YouTubeMusicAccountRepository(InMemoryCredentialStore(), client),
+      );
+      final cache = CacheRepositoryImpl(
+        database: database,
+        driveRepository: _Drive(),
+        youtubeMusic: client,
+        fileSystem: fs,
+      );
+      final tracks = List.generate(
+        10,
+        (index) => Track(
+          id: 'youtube_jamCACHE00$index',
+          youtubeVideoId: 'jamCACHE00$index',
+          sourceId: 'source_youtube_music',
+          title: 'Song $index',
+          normalizedTitle: 'song $index',
+        ),
+      );
+      await catalog.saveTracks(tracks);
+      for (final index in [1, 2, 0]) {
+        final track = tracks[index];
+        await cache.cacheYouTubeStream(track, audio(track.youtubeVideoId!));
+      }
+      expect((await cache.pinTrackOffline(tracks[9].id)).isSuccess, isTrue);
+      cache.setCurrentlyPlayingTrackId(tracks[0].id);
+      void setWindow(List<int> indexes) => cache.setJamCacheWindow([
+        tracks[0].id,
+        for (final index in indexes) tracks[index].id,
+      ]);
+      Future<List<int>> cachedIndexes() async => [
+        for (final (index, track) in tracks.indexed)
+          if (await cache.isTrackCached(track.id)) index,
+      ];
+
+      const upcoming = [3, 4, 5, 6, 7];
+      setWindow(upcoming);
+      for (final index in upcoming) {
+        await cache.cacheUpcomingJamTrack(tracks[index]);
+      }
+      expect(await cachedIndexes(), [0, 2, 3, 4, 5, 6, 7, 9]);
+
+      await database.customStatement(
+        'UPDATE cache_entries SET last_accessed_at = 1 WHERE track_id = ?',
+        [tracks[4].id],
+      );
+      setWindow([8, 4, 5, 6, 7]);
+      await cache.cacheUpcomingJamTrack(tracks[8]);
+      expect(await cachedIndexes(), [0, 3, 4, 5, 6, 7, 8, 9]);
+
+      holdOldTrack = true;
+      setWindow([1, 8, 4, 5, 6]);
+      final removed = cache.cacheUpcomingJamTrack(tracks[1]);
+      await started.future.timeout(const Duration(seconds: 3));
+      setWindow([]);
+      holdOldTrack = false;
+      finishResponse.complete();
+      await removed;
+      expect(await cachedIndexes(), [0, 3, 4, 5, 6, 7, 8, 9]);
+      expect(await fs.audioCacheDir.list().length, 8);
+
+      await cache.getCachedAudioFile(tracks[8].id);
+      await setBudget(4);
+      await cache.evictLruCache();
+      setWindow([8, 1]);
+      await cache.cacheUpcomingJamTrack(tracks[1]);
+      expect(await cachedIndexes(), [0, 8, 9]);
     },
   );
 

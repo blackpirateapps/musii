@@ -15,8 +15,9 @@ const _incomplete = CacheFailure(
 Future<int> downloadYouTubeAudio(
   YouTubeAudioStream audio,
   File destination,
-  void Function(double) onProgress,
-) async {
+  void Function(double) onProgress, {
+  bool Function()? stillNeeded,
+}) async {
   final transport = http.Client();
   try {
     final output = await destination.open(mode: FileMode.write);
@@ -24,6 +25,9 @@ Future<int> downloadYouTubeAudio(
       var received = 0;
       var total = audio.fileSize;
       do {
+        if (stillNeeded?.call() == false) {
+          throw const CacheFailure('Audio download cancelled.');
+        }
         final end = received + _chunkSize - 1;
         final request = http.Request('GET', audio.uri)
           ..headers['Range'] = 'bytes=$received-$end'
@@ -65,6 +69,9 @@ Future<int> downloadYouTubeAudio(
         }
 
         await for (final bytes in response.stream.timeout(_timeout)) {
+          if (stillNeeded?.call() == false) {
+            throw const CacheFailure('Audio download cancelled.');
+          }
           received += bytes.length;
           if (responseEnd != null && received > responseEnd) throw _incomplete;
           await output.writeFrom(bytes);

@@ -173,6 +173,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   String? _reportedDurationEntry;
   Track? _soloTrack;
   ({String entryId, Future<YouTubeAudioStream?> result})? _prefetch;
+  static const _upcomingCacheCount = 5;
+  List<Track> _cacheQueue = const [];
+  String? _cacheCurrentTrackId;
+  bool _cachingQueue = false;
   JamConnection _connection = JamConnection.offline;
 
   bool get joined => _membership != null;
@@ -1797,6 +1801,8 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _inviteUrl = null;
     _inviteVersion = 0;
     _prefetch = null;
+    _cacheQueue = const [];
+    _cacheCurrentTrackId = null;
     _soloTrack = null;
     _localStop = false;
     _sleepStopped = false;
@@ -1880,10 +1886,12 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     _transition?.cancel();
     final now = _serverNow;
     final room = _snapshot;
-    if (now == null || room == null || _leaving) return;
+    if (room == null || _leaving || _disposed) return;
+    final anchor = now == null ? room.active : room.anchorAt(now);
+    _updateCacheQueue(room, anchor);
+    if (now == null) return;
     // The Worker owns departure. Stop following locally at our deadline,
     // including when the server's departure event is delayed by reconnecting.
-    final anchor = room.anchorAt(now);
     if (anchor?.id != _effectiveAnchorId) {
       _effectiveAnchorId = anchor?.id;
       _changed();
@@ -1922,7 +1930,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
           pending.entryId != _prefetch?.entryId) {
         _prefetch = (
           entryId: pending.entryId,
-          result: _audio.prefetchJamTrack(pending.videoId),
+          result: _audio.prefetchJamTrack(pending.videoId, skipCached: true),
         );
       }
     }
@@ -1931,6 +1939,49 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
     if (_entry != anchor.entryId || _applied != anchor.id || _resync) {
       unawaited(_follow(anchor));
+    }
+  }
+
+  void _updateCacheQueue(JamSnapshot room, JamAnchor? current) {
+    final currentTrackId = current == null
+        ? null
+        : 'youtube_${current.videoId}';
+    final videos = <String>{?current?.videoId};
+    final upcoming = [?room.nextEntry(current), ...room.queue]
+        .where((entry) => videos.add(entry.videoId))
+        .take(_upcomingCacheCount)
+        .map((entry) => entry.toTrack())
+        .toList();
+    final ids = upcoming.map((track) => track.id).toList();
+    if (currentTrackId == _cacheCurrentTrackId &&
+        listEquals(ids, _cacheQueue.map((track) => track.id).toList())) {
+      return;
+    }
+    _cacheCurrentTrackId = currentTrackId;
+    _cacheQueue = upcoming;
+    _audio.setJamCacheWindow(this, [?currentTrackId, ...ids]);
+    if (!_cachingQueue && upcoming.isNotEmpty) unawaited(_cacheUpcoming());
+  }
+
+  Future<void> _cacheUpcoming() async {
+    _cachingQueue = true;
+    try {
+      while (_cacheQueue.isNotEmpty) {
+        final tracks = _cacheQueue;
+        for (final track in tracks) {
+          if (!identical(tracks, _cacheQueue)) break;
+          try {
+            await _catalog.saveTracks([track], preserveExisting: true);
+            if (!identical(tracks, _cacheQueue)) break;
+            await _audio.cacheUpcomingJamTrack(this, track);
+          } catch (_) {
+            _log('Could not pre-cache a queued track');
+          }
+        }
+        if (identical(tracks, _cacheQueue)) return;
+      }
+    } finally {
+      _cachingQueue = false;
     }
   }
 
@@ -2147,6 +2198,10 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
   @override
   void dispose() {
     _disposed = true;
+    if (_cacheQueue.isNotEmpty) {
+      _cacheQueue = const [];
+      _audio.setJamCacheWindow(this, const []);
+    }
     _catalogNoticeTimer?.cancel();
     _cancelTimersAndSocket();
     _completeSheetCommands('ROOM_ENDED');

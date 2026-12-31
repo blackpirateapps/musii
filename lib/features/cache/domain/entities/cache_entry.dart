@@ -62,6 +62,10 @@ abstract class CacheRepository {
 
   Future<void> cacheYouTubeStream(Track track, YouTubeAudioStream audio);
 
+  /// Protects Jam tracks in playback order. A null window restores solo policy.
+  void setJamCacheWindow(List<String>? trackIds);
+  Future<void> cacheUpcomingJamTrack(Track track);
+
   Future<Result<void, AppFailure>> pinTrackOffline(String trackId);
   Future<Result<void, AppFailure>> unpinTrackOffline(String trackId);
   Future<Result<void, AppFailure>> evictLruCache({int? targetSizeBytes});

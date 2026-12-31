@@ -28,6 +28,7 @@ class CacheRepositoryImpl implements CacheRepository {
   static const _youtubeCacheLimit = 5;
 
   String? _currentlyPlayingTrackId;
+  List<String>? _jamCacheWindow;
   final _pendingOfflineRemovals = <String>{};
   final Map<String, StreamController<double?>> _progressControllers = {};
   final Map<String, Future<Result<File, AppFailure>>> _inFlightDownloads = {};
@@ -328,10 +329,21 @@ class CacheRepositoryImpl implements CacheRepository {
     await _getYouTubeAudio(track.id, videoId, pin: false, audio: audio);
   }
 
+  @override
+  void setJamCacheWindow(List<String>? trackIds) => _jamCacheWindow = trackIds;
+
+  @override
+  Future<void> cacheUpcomingJamTrack(Track track) async {
+    final videoId = track.youtubeVideoId;
+    if (videoId == null || _jamCacheWindow?.contains(track.id) != true) return;
+    await _getYouTubeAudio(track.id, videoId, pin: false, upcoming: true);
+  }
+
   Future<Result<File, AppFailure>> _getYouTubeAudio(
     String trackId,
     String videoId, {
     required bool pin,
+    bool upcoming = false,
     YouTubeAudioStream? audio,
     void Function(double)? onProgress,
   }) async {
@@ -349,6 +361,7 @@ class CacheRepositoryImpl implements CacheRepository {
       return download;
     });
     if (pin) pending.pin = true;
+    if (!upcoming && !pin) pending.forPlayback = true;
     if (onProgress != null) pending.listeners.add(onProgress);
 
     try {
@@ -382,6 +395,11 @@ class CacheRepositoryImpl implements CacheRepository {
     YouTubeAudioStream? resolved,
   }) async {
     File? staging;
+    bool stillNeeded() =>
+        pending.pin ||
+        pending.forPlayback ||
+        _jamCacheWindow?.contains(trackId) == true;
+    const noLongerNeeded = CacheFailure('The Jam queue changed.');
     try {
       if (!isYouTubeVideoId(videoId) ||
           trackId != 'youtube_$videoId' ||
@@ -396,6 +414,7 @@ class CacheRepositoryImpl implements CacheRepository {
         return file;
       });
       if (existing != null) return Result.success(existing);
+      if (!stillNeeded()) return const Result.failure(noLongerNeeded);
 
       void progress(double value) {
         for (final listener in pending.listeners) {
@@ -406,6 +425,7 @@ class CacheRepositoryImpl implements CacheRepository {
 
       progress(0);
       final audio = resolved ?? await _youtubeMusic.resolveAudio(videoId);
+      if (!stillNeeded()) return const Result.failure(noLongerNeeded);
       final format = audio.format;
       if (format != 'm4a' && format != 'webm') {
         return const Result.failure(
@@ -414,7 +434,12 @@ class CacheRepositoryImpl implements CacheRepository {
       }
       final target = _fileSystem.getAudioCacheFile(trackId, format!);
       staging = _fileSystem.getPartialAudioCacheFile(trackId, format);
-      final size = await downloadYouTubeAudio(audio, staging, progress);
+      final size = await downloadYouTubeAudio(
+        audio,
+        staging,
+        progress,
+        stillNeeded: stillNeeded,
+      );
 
       await _database.transaction(() async {
         if ((await _findTrack(trackId))?.youtubeVideoId != videoId) {
@@ -425,14 +450,24 @@ class CacheRepositoryImpl implements CacheRepository {
         final pinned = pending.pin;
         if (!pinned) {
           final budget = await _settings.getCacheLimitBytes() - size;
+          final jamWindow = _jamCacheWindow;
+          if (!stillNeeded()) throw noLongerNeeded;
           if (budget < 0 ||
-              await _evictTo(budget, replacingTrackId: trackId) > budget) {
+              await _evictTo(
+                    budget,
+                    replacingTrackId: trackId,
+                    jamWindow: jamWindow ?? const [],
+                  ) >
+                  budget) {
             throw const CacheFailure('The automatic audio cache is full.');
           }
-          await _trimYouTubeCache(
-            limit: _youtubeCacheLimit - 1,
-            incomingTrackId: trackId,
-          );
+          if (jamWindow == null) {
+            await _trimYouTubeCache(
+              limit: _youtubeCacheLimit - 1,
+              incomingTrackId: trackId,
+            );
+          }
+          if (!stillNeeded()) throw noLongerNeeded;
         }
         await staging!.rename(target.path);
         final now = DateTime.now();
@@ -592,7 +627,11 @@ class CacheRepositoryImpl implements CacheRepository {
     }
   }
 
-  Future<int> _evictTo(int maxAllowedBytes, {String? replacingTrackId}) async {
+  Future<int> _evictTo(
+    int maxAllowedBytes, {
+    String? replacingTrackId,
+    List<String> jamWindow = const [],
+  }) async {
     final candidates =
         await (_database.select(_database.cacheEntries)
               ..where(
@@ -618,8 +657,29 @@ class CacheRepositoryImpl implements CacheRepository {
     }
     if (currentTotal <= maxAllowedBytes) return currentTotal;
 
-    for (final MapEntry(key: entry, value: size) in sizes.entries) {
-      if (entry.trackId == _currentlyPlayingTrackId) continue;
+    final priority = replacingTrackId == null
+        ? -1
+        : jamWindow.indexOf(replacingTrackId);
+    final protected = jamWindow
+        .take(priority < 0 ? jamWindow.length : priority)
+        .toSet();
+    final upcoming = jamWindow.toSet();
+    final oldestFirst = sizes.entries;
+    // Keep already cached queue entries when older playback can make room.
+    final evictionOrder = upcoming.isEmpty
+        ? oldestFirst
+        : oldestFirst
+              .where((entry) => !upcoming.contains(entry.key.trackId))
+              .followedBy(
+                oldestFirst.where(
+                  (entry) => upcoming.contains(entry.key.trackId),
+                ),
+              );
+    for (final MapEntry(key: entry, value: size) in evictionOrder) {
+      if (entry.trackId == _currentlyPlayingTrackId ||
+          protected.contains(entry.trackId)) {
+        continue;
+      }
       await _discardEntry(entry);
       currentTotal -= size;
       if (currentTotal <= maxAllowedBytes) break;
@@ -774,6 +834,7 @@ class CacheRepositoryImpl implements CacheRepository {
 
 class _YouTubeDownload {
   bool pin = false;
+  bool forPlayback = false;
   late final Future<Result<File, AppFailure>> result;
   final listeners = <void Function(double)>{};
 }
