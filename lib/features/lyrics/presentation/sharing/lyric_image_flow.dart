@@ -280,10 +280,10 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
       if (!popped) _back();
     },
     child: CupertinoTheme(
-      data: const CupertinoThemeData(
+      data: CupertinoTheme.of(context).copyWith(
         brightness: Brightness.dark,
         primaryColor: _accent,
-        primaryContrastingColor: Color(0xff231333),
+        primaryContrastingColor: const Color(0xff231333),
       ),
       child: IndexedStack(
         index: _excerpt == null ? 0 : 1,

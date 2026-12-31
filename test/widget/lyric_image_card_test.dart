@@ -90,7 +90,7 @@ Future<void> main() async {
     expect(
       LyricCard.layout(
         LyricCardSpec(
-          excerpt(List.filled(150, 'kite').join()),
+          excerpt(List.filled(440, 'kite').join()),
           const LyricImageOptions(format: LyricImageFormat.square),
           LyricCardAssets.fallback,
           const Locale('en'),

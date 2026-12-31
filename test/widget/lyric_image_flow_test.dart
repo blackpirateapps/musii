@@ -64,6 +64,7 @@ TrackLyrics _lyrics(
 final _shareLyrics = find.bySemanticsLabel('Share lyrics');
 final _continue = find.widgetWithText(CupertinoButton, 'Continue');
 final _artifacts = Platform.environment['MUSII_LYRIC_IMAGE_SCREENSHOTS'];
+final _font = Platform.environment['MUSII_LYRIC_IMAGE_FONT'];
 final _screen = GlobalKey();
 
 Future<void> _capture(WidgetTester tester, String name) async {
@@ -146,7 +147,25 @@ class _Fixture {
         child: RepaintBoundary(
           key: _screen,
           child: CupertinoApp(
-            theme: CupertinoThemeData(brightness: brightness),
+            debugShowCheckedModeBanner: false,
+            theme: CupertinoThemeData(
+              brightness: brightness,
+              textTheme: _font == null
+                  ? null
+                  : const CupertinoTextThemeData(
+                      textStyle: TextStyle(fontFamily: 'Roboto', fontSize: 17),
+                      actionTextStyle: TextStyle(
+                        fontFamily: 'Roboto',
+                        fontSize: 17,
+                        color: Color(0xffeccaff),
+                      ),
+                      navTitleTextStyle: TextStyle(
+                        fontFamily: 'Roboto',
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+            ),
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context)
                   .copyWith(textScaler: TextScaler.linear(scale)),
@@ -217,11 +236,19 @@ class _Fixture {
 void main() {
   setUpAll(() async {
     registerFallbackValue(Duration.zero);
-    final font = Platform.environment['MUSII_LYRIC_IMAGE_FONT'];
+    final font = _font;
     if (font == null) return;
     final bytes = ByteData.sublistView(await File(font).readAsBytes());
-    for (final family in ['Roboto', '.SF Pro Text', '.SF Pro Display']) {
-      await (FontLoader(family)..addFont(Future.value(bytes))).load();
+    await (FontLoader('Roboto')..addFont(Future.value(bytes))).load();
+    try {
+      await (FontLoader('packages/cupertino_icons/CupertinoIcons')..addFont(
+            rootBundle.load(
+              'packages/cupertino_icons/assets/CupertinoIcons.ttf',
+            ),
+          ))
+          .load();
+    } on FlutterError {
+      // Some Flutter test runners already resolve the icon font.
     }
   });
 
