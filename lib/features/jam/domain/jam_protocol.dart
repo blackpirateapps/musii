@@ -57,6 +57,8 @@ String? normalizeJamName(String value) {
 
 typedef JamJson = Map<String, dynamic>;
 
+enum JamInviteKind { temporary, permanent }
+
 class JamInvite {
   const JamInvite(this.roomId, this.secret);
 
@@ -390,6 +392,7 @@ class JamSnapshot {
       playbackRevision = data['playbackRevision'] as int,
       guestControls = data['guestControls'] == true,
       inviteVersion = (data['inviteVersion'] as int?) ?? 0,
+      permanentInviteVersion = data['permanentInviteVersion'] as int?,
       canGoPrevious = data['canGoPrevious'] as bool?,
       supportsCollectionPlayback = data['collectionPlayback'] == true,
       supportsEnqueueNext = data['enqueueNext'] == true,
@@ -445,6 +448,7 @@ class JamSnapshot {
   final int playbackRevision;
   final bool guestControls;
   final int inviteVersion;
+  final int? permanentInviteVersion;
   final bool? canGoPrevious;
   final bool supportsCollectionPlayback;
   final bool supportsEnqueueNext;

@@ -33,6 +33,8 @@ export type Room = {
   createdAt: number; activityAt: number;
   invite: Invite | null;
   inviteVersion?: number;
+  // The room keeps the secret so authenticated members can copy the same link after reconnecting.
+  permanentInvite?: { secret: string; hash: string; version: number };
   guestControls?: boolean;
   songTurn?: SongTurn | null;
   songTurnRevision?: number;
@@ -78,6 +80,7 @@ export function snapshot(room: Room, memberId?: string, supportsTurns = false, s
     revision: room.revision, playbackRevision: room.playbackRevision,
     guestControls: room.guestControls ?? false,
     inviteVersion: inviteVersion(room, room.members.find((item) => item.memberId === memberId)),
+    permanentInviteVersion: room.permanentInvite?.version ?? 0,
     canGoPrevious: view === room && !!room.history?.length && !previousBlocked(room),
     collectionPlayback: true,
     enqueueNext: true,

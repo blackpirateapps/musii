@@ -236,58 +236,22 @@ class _JamRoomState extends State<_JamRoom>
     },
   );
 
-  Future<String?> _useInvite({bool copy = false, bool rotate = false}) async {
-    final url = await jam.shareLink(rotate: rotate);
-    if (!mounted) return null;
-    if (url == null) {
-      return jam.message ?? 'Could not get an invite link. Try again.';
-    }
+  Future<void> _showInvite() async {
+    if (_popupOpen) return;
+    _setSwiped(null);
+    _popupOpen = true;
+    final route = CupertinoModalPopupRoute<void>(
+      barrierColor: const Color(0x80000000),
+      semanticsDismissible: true,
+      builder: (_) => _JamInviteSheet(jam: jam),
+    );
     try {
-      if (copy) {
-        await Clipboard.setData(ClipboardData(text: url));
-        if (mounted) _showNotice('Invite copied.', brief: true);
-      } else {
-        await jamPlatform.invokeMethod<void>('share', url);
-      }
-    } on PlatformException {
-      return copy
-          ? 'Could not copy the link. Try again.'
-          : 'Sharing is unavailable. Try Copy link.';
-    } on MissingPluginException {
-      return copy
-          ? 'Could not copy the link. Try again.'
-          : 'Sharing is unavailable. Try Copy link.';
+      await Navigator.of(context, rootNavigator: true).push(route);
+      await route.completed;
+    } finally {
+      _popupOpen = false;
     }
-    return null;
   }
-
-  Future<void> _showInvite() => _openActions(
-    header: const Text('Invite to Jam', style: _actionStyle),
-    explanation: () => jam.seatFree ? null : 'Room full',
-    actions: () {
-      final enabled =
-          jam.seatFree &&
-          jam.connection == JamConnection.connected &&
-          !jam.busy;
-      return [
-        _JamSheetAction(
-          'Share link',
-          CupertinoIcons.square_arrow_up,
-          enabled ? _useInvite : null,
-        ),
-        _JamSheetAction(
-          'Copy link',
-          CupertinoIcons.link,
-          enabled ? () => _useInvite(copy: true) : null,
-        ),
-        _JamSheetAction(
-          'New invite',
-          CupertinoIcons.arrow_clockwise,
-          enabled ? () => _useInvite(rotate: true) : null,
-        ),
-      ];
-    },
-  );
 
   Widget _header(List<JamMember> members) {
     final canManage =
@@ -632,9 +596,10 @@ class _JamRoomState extends State<_JamRoom>
                     icon: CupertinoIcons.person_badge_plus,
                     primary: true,
                     onPressed:
-                        !jam.seatFree ||
-                            jam.busy ||
-                            jam.connection != JamConnection.connected
+                        jam.busy ||
+                            jam.connection != JamConnection.connected ||
+                            (!jam.seatFree &&
+                                jam.snapshot?.permanentInviteVersion == null)
                         ? null
                         : _showInvite,
                   ),

@@ -110,7 +110,9 @@ class _JamSheetState extends State<_JamSheet> {
   Future<void> _removeGuest(JamMember member) async {
     if (await _confirm(
           'Remove ${member.name}?',
-          'They will leave this Jam and existing invite links will expire.',
+          (jam.snapshot?.permanentInviteVersion ?? 0) > 0
+              ? 'Temporary invites will expire. They can rejoin with the permanent link until you reset it.'
+              : 'They will leave this Jam and existing invite links will expire.',
           'Remove guest',
         ) &&
         mounted) {

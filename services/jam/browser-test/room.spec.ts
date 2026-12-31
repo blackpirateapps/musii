@@ -28,6 +28,40 @@ async function join(page: Page, invite: string, name: string) {
 
 const action = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
+test('participants can copy and reuse a permanent invite until the host resets it', async ({ context, page }) => {
+  await create(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.bringToFront();
+  await action(page, 'Copy permanent link').click();
+  await expect(page.getByRole('status')).toContainText('Permanent link copied.');
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  const guest = await context.newPage();
+  await join(guest, link, 'Guest');
+  await expect(guest.getByRole('status')).toHaveText('Connected');
+  await expect(action(guest, 'Reset permanent link')).toBeHidden();
+  await guest.bringToFront();
+  await action(guest, 'Copy permanent link').click();
+  await expect(guest.getByRole('status')).toHaveText('Connected · Permanent link copied.');
+  expect(await guest.evaluate(() => navigator.clipboard.readText())).toBe(link);
+
+  await action(guest, 'Leave').click();
+  await expect(guest.getByRole('status')).toHaveText('You left the room.');
+  await join(guest, link, 'Returning guest');
+  await expect(guest.getByRole('status')).toHaveText('Connected');
+  await action(page, 'Reset permanent link').click();
+  await expect(page.getByRole('status')).toContainText('Permanent link reset.');
+  const third = await context.newPage();
+  await join(third, link, 'Old link');
+  await expect(third.getByRole('status')).toContainText('invite expired');
+  await page.bringToFront();
+  await action(page, 'Copy permanent link').click();
+  await expect(page.getByRole('status')).toContainText('Permanent link copied.');
+  const replacement = await page.evaluate(() => navigator.clipboard.readText());
+  expect(replacement).not.toBe(link);
+  await join(third, replacement, 'New link');
+  await expect(third.getByRole('status')).toHaveText('Connected');
+});
+
 test('room creation and joining work when browser storage is unavailable', async ({ context, page }) => {
   const errors: Error[] = [];
   page.on('pageerror', (error) => errors.push(error));

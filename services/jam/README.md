@@ -1,6 +1,6 @@
 # Musii Jam
 
-Musii Jam supports up to five participants across Android and the browser, including the host. Each client plays the same public, on-demand YouTube video locally. Any member can enqueue tracks and invite others while space is available. The host can enable **Let guests control playback** to share transport, direct song selection, and queue editing. Only the host can remove guests.
+Musii Jam supports up to five participants across Android and the browser, including the host. Each client plays the same public, on-demand YouTube video locally. Any member can enqueue tracks and share invites. The host can enable **Let guests control playback** to share transport, direct song selection, and queue editing. Only the host can remove guests.
 
 Ordinary playback leaves offsets below five seconds alone. A track change or explicit seek brings listeners to the room position. The browser shows elapsed and total time and lets participants with playback controls drag the seekbar to seek for the room. Rapid Next and catalog selections update the requester immediately and other listeners switch to the final track after 900 ms without another change. Playing a queued occurrence immediately broadcasts the new current song and removes only that occurrence. **Previous** walks room history and places the displaced song at the front of Up next when the queue has space. The Worker stores room state in a SQLite-backed Durable Object and serves the browser harness from the same origin.
 
@@ -30,6 +30,12 @@ Workers Free allows 100,000 Worker requests per day. SQLite-backed Durable Objec
 Each member can request 10 socket tickets and send 60 ordinary playback or queue commands per rolling minute. Valid commands count even when rejected, such as adding to a full queue. Authorized `next` and `playTrack` commands are exempt.
 
 Updated clients advertise `largeQueue: true` on their socket tickets. They can start a collection with its first song and send the rest with `appendCollection`. The Worker preserves the order and acknowledges each batch. Clear Up Next cancels pending imports. Expanded rooms hold up to 200 upcoming entries. Older clients receive a preview containing up to 50 entries within the legacy snapshot size. Rooms using the legacy queue retain the 50-entry and metadata size limits until an updated client submits a collection.
+
+## Invite links
+
+Temporary links from `/invite` or `/rotate-invite` belong to the member who issues them. Each works once within 30 minutes and requires an available seat. Copying reuses the current link. **New invite** replaces it. Removing a guest revokes outstanding temporary links.
+
+An authenticated member can copy the room-wide link with `POST /api/v1/rooms/{roomId}/permanent-invite`. It admits multiple guests as seats become available, survives a host handoff, and expires when the room ends. Only the host can revoke and replace it with `POST /api/v1/rooms/{roomId}/reset-permanent-invite`. Reset affects future joins. A guest who has been removed can still rejoin with the permanent link until the host resets it. The snapshot's optional `permanentInviteVersion` field advertises support and lets clients refresh after a reset. Both types use the existing `/join` fragment and join endpoint. This feature uses the existing room storage and needs no new Worker bindings or migrations.
 
 ## Song Turn
 
@@ -175,7 +181,7 @@ Switch to **YouTube player** for an audible test, keep the tab foregrounded, and
 
 ## Diagnose a room
 
-- **Invite expired or room full**. Any participant can share an invite when there is a free seat. Copying reuses that member's valid link. **New invite** replaces it. Each invite can be used once and expires after 30 minutes. Removing a guest expires outstanding links. A dropped or never-connected guest has up to 60 seconds to reconnect. A dropped host has the same grace period before the room ends.
+- **Invite expired or room full**. A used or expired temporary link requires a fresh invite. A permanent link works when a seat opens, as long as the room is active and the host has not reset the link. A dropped or never-connected guest has up to 60 seconds to reconnect. A dropped host has the same grace period before the room ends.
 - **Creation or joining could not be confirmed**. Wait for the initial connection window to expire before asking for a replacement invite. A link preview and a request to `/join` do not redeem the invite.
 - **Local track unavailable**. Try the other fixture or ask the host to skip. Check the actual local player state, buffering, autoplay, and the difference between measured and queued duration.
 - **Browser capture looks healthy but App Links open in the browser**. Check the exact APK signer, manifest hostname, website association output, and Android verification state.

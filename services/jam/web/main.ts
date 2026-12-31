@@ -40,6 +40,8 @@ let membership: Membership | undefined;
 let inviteUrl: string | undefined;
 let inviteExpires = 0;
 let inviteVersion = 0;
+let permanentInviteRequest: Membership | undefined;
+let permanentCopyVersion: number | undefined;
 let snapshot: Snapshot | undefined;
 let socket: WebSocket | undefined;
 let attempt = 0;
@@ -437,7 +439,9 @@ function receive(message: ServerMessage) {
         inviteVersion = version;
         inviteUrl = undefined;
       }
-      if (!inviteUrl || message.members.length >= maxMembers) {
+      if (permanentCopyVersion !== undefined
+        ? (message.permanentInviteVersion ?? 0) > permanentCopyVersion
+        : !inviteUrl || message.members.length >= maxMembers) {
         showCopyFallback();
       }
       const reconnected = connection !== 'Connected';
@@ -676,7 +680,10 @@ function renderMembers() {
       remove.setAttribute('aria-label', 'Remove ' + displayName);
       remove.disabled = !online || updatingRoom;
       remove.onclick = () => {
-        if (confirm('Remove ' + displayName + '? Existing invite links will expire.')) {
+        const notice = (snapshot?.permanentInviteVersion ?? 0) > 0
+          ? 'Temporary invites will expire. They can rejoin with the permanent link until you reset it.'
+          : 'Existing invite links will expire.';
+        if (confirm('Remove ' + displayName + '? ' + notice)) {
           void updateRoom('remove', { memberId: m.memberId });
         }
       };
@@ -711,6 +718,12 @@ function render() {
   element('rotate-invite').hidden = !seatFree();
   element<HTMLButtonElement>('rotate-invite').disabled = !online;
   element<HTMLButtonElement>('copy-invite').disabled = !online && (!inviteUrl || performance.now() >= inviteExpires);
+  element('permanent-invites').hidden = snapshot?.permanentInviteVersion === undefined;
+  const permanentUnavailable = !online || leaving || permanentInviteRequest === membership;
+  element<HTMLButtonElement>('copy-permanent-invite').disabled = permanentUnavailable;
+  const resetInvite = element<HTMLButtonElement>('reset-permanent-invite');
+  resetInvite.hidden = !host;
+  resetInvite.disabled = permanentUnavailable;
   for (const id of ['play', 'pause', 'next', 'play-track']) element<HTMLButtonElement>(id).disabled = !canControl() || !online;
   renderSeekbar();
   element<HTMLButtonElement>('enqueue').disabled = !online;
@@ -789,7 +802,8 @@ function updateDiagnostics() {
   return { active, drift, duration, mismatch };
 }
 
-function showCopyFallback(url?: string) {
+function showCopyFallback(url?: string, version?: number) {
+  permanentCopyVersion = version;
   const input = element<HTMLInputElement>('copy-fallback');
   input.hidden = !url;
   input.value = url ?? '';
@@ -818,15 +832,47 @@ async function share(rotate: boolean) {
       return;
     }
   }
+  await copyInvite(link, () => membership === session && inviteUrl === link);
+}
+
+async function copyInvite(link: string, current: () => boolean, version?: number) {
   try {
     await navigator.clipboard.writeText(link);
-    if (membership !== session || inviteUrl !== link) return;
+    if (!current()) return;
     showCopyFallback();
-    report('Invite copied.');
+    report(version === undefined ? 'Invite copied.' : 'Permanent link copied.');
   } catch {
-    if (membership !== session || inviteUrl !== link || !seatFree()) return;
-    showCopyFallback(link);
+    if (!current() || (version === undefined && !seatFree())) return;
+    showCopyFallback(link, version);
     report('Select and copy the invite link.');
+  }
+}
+
+async function permanentInvite(reset: boolean) {
+  const session = membership;
+  if (!session || !connected() || leaving || permanentInviteRequest === session ||
+      snapshot?.permanentInviteVersion === undefined || (reset && ownMember()?.role !== 'host')) return;
+  permanentInviteRequest = session;
+  render();
+  try {
+    const result = await post<{ inviteUrl: string; permanentInviteVersion: number }>(
+      '/' + session.roomId + (reset ? '/reset-permanent-invite' : '/permanent-invite'), undefined, session);
+    const current = () => membership === session && !leaving &&
+      (snapshot?.permanentInviteVersion ?? 0) <= result.permanentInviteVersion;
+    if (!current()) return;
+    if (reset) {
+      showCopyFallback();
+      report('Permanent link reset.');
+    } else {
+      await copyInvite(result.inviteUrl, current, result.permanentInviteVersion);
+    }
+  } catch (error) {
+    if (membership === session) report(error instanceof ApiError ? describe(error) : 'Could not get an invite link.');
+  } finally {
+    if (permanentInviteRequest === session) {
+      permanentInviteRequest = undefined;
+      render();
+    }
   }
 }
 
@@ -899,6 +945,8 @@ element('create').onclick = () => void enter(true);
 element('leave').onclick = () => void leave();
 element('copy-invite').onclick = () => void share(false);
 element('rotate-invite').onclick = () => void share(true);
+element('copy-permanent-invite').onclick = () => void permanentInvite(false);
+element('reset-permanent-invite').onclick = () => void permanentInvite(true);
 element<HTMLInputElement>('guest-controls').onchange = (event) => {
   void updateRoom('settings', { guestControls: (event.target as HTMLInputElement).checked });
 };

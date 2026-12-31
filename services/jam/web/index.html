@@ -32,6 +32,10 @@
       <div><h2 id="track">Queue is empty</h2><p id="pending" hidden></p></div>
       <div class="row"><button id="copy-invite">Copy invite</button><button id="rotate-invite">New invite</button><button id="chat-toggle" aria-controls="room-chat" aria-expanded="false">Chat <span id="chat-unread" aria-hidden="true" hidden></span></button><button id="leave">Leave</button></div>
     </div>
+    <div id="permanent-invites" class="row" hidden>
+      <button id="copy-permanent-invite" title="Reusable until the Jam ends">Copy permanent link</button>
+      <button id="reset-permanent-invite" title="Replaces the link for everyone">Reset permanent link</button>
+    </div>
     <input id="copy-fallback" type="text" aria-label="Invite link to copy" readonly hidden>
     <section id="room-chat" aria-labelledby="chat-title" hidden>
       <div class="room-heading">

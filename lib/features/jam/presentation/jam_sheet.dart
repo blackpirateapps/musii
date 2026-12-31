@@ -34,6 +34,7 @@ import 'jam_moment_sheet.dart';
 import '../domain/jam_moment.dart';
 
 part 'jam_queue.dart';
+part 'jam_invite_sheet.dart';
 part 'jam_setup_sheet.dart';
 part 'jam_chat_sheet.dart';
 part 'jam_chat_photos.dart';

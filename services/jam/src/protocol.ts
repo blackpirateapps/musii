@@ -67,6 +67,7 @@ export type Snapshot = {
   playbackRevision: number;
   guestControls?: boolean;
   inviteVersion?: number;
+  permanentInviteVersion?: number;
   canGoPrevious?: boolean;
   collectionPlayback?: boolean;
   enqueueNext?: true;

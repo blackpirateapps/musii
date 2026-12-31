@@ -139,7 +139,7 @@ export default {
       if (url.pathname.startsWith('/api/v1/profiles/')) return await profileApi(request, env, ctx);
       const create = request.method === 'POST' && url.pathname === '/api/v1/rooms';
       const media = /^\/api\/v1\/rooms\/([\w-]+)\/media(?:\/([\w-]{22})(?:\/(finalize))?)?$/.exec(url.pathname);
-      const match = media ?? /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|rotate-invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
+      const match = media ?? /^\/api\/v1\/rooms\/([\w-]+)\/(join|invite|rotate-invite|permanent-invite|reset-permanent-invite|leave|settings|remove|socket-ticket|ws)$/.exec(url.pathname);
       if (media && !imagesEnabled(env)) throw new RequestError('MEDIA_UNAVAILABLE', 404);
       if (!create && (!match || !roomPattern.test(match[1]))) throw new RequestError('NOT_FOUND', 404);
       const methods = media ? !media[2] ? ['POST', 'DELETE'] : media[3] ? ['POST'] : ['PUT', 'GET', 'DELETE']
@@ -594,6 +594,22 @@ export class JamRoom extends DurableObject<Env> {
     });
   }
 
+  private async sharePermanentInvite(request: Request, room: Room, reset: boolean) {
+    if (!room.permanentInvite || reset) {
+      const secret = id(32);
+      room.permanentInvite = {
+        secret, hash: await digest(secret), version: (room.permanentInvite?.version ?? 0) + 1,
+      };
+      room.revision++;
+      await this.commit(room);
+      this.publish(room);
+    }
+    return json({
+      inviteUrl: this.inviteUrl(request, room, room.permanentInvite.secret),
+      permanentInviteVersion: room.permanentInvite.version,
+    });
+  }
+
   private async join(request: Request, room: Room, now: number) {
     if (room.members.length >= maxMembers) throw new RequestError('ROOM_FULL', 409);
     const { displayName: rawName, invite } = await body(request);
@@ -612,7 +628,9 @@ export class JamRoom extends DurableObject<Env> {
       } else if (room.invite && sameHash(room.invite.hash, hashed)) {
         room.invite = null;
         bumpInviteVersion(room, room.members[0]);
-      } else throw new RequestError('INVITE_EXPIRED', 410);
+      } else if (!room.permanentInvite || !sameHash(room.permanentInvite.hash, hashed)) {
+        throw new RequestError('INVITE_EXPIRED', 410);
+      }
     }
     const credential = id(32);
     const guest = member('guest', name, await digest(credential), now);
@@ -739,6 +757,11 @@ export class JamRoom extends DurableObject<Env> {
         if (operation === 'invite' || operation === 'rotate-invite') {
           return await this.shareInvite(request, state, sender, credential, now, operation === 'rotate-invite');
         }
+        if (operation === 'permanent-invite' || operation === 'reset-permanent-invite') {
+          const reset = operation === 'reset-permanent-invite';
+          if (reset && sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
+          return await this.sharePermanentInvite(request, state, reset);
+        }
         if (operation === 'settings') {
           if (sender.role !== 'host') throw new RequestError('HOST_ONLY', 403);
           const { guestControls } = await body(request);
@@ -762,7 +785,7 @@ export class JamRoom extends DurableObject<Env> {
           if (!removed) throw new RequestError('GUEST_NOT_FOUND', 404);
           const activities: ActivityDraft[] = [];
           removeMembers(state, [removed], activities);
-          // Existing links may have been shared with the removed guest.
+          // Temporary links may have been shared with the removed guest.
           state.invite = null;
           for (const item of state.members) {
             delete item.invite;

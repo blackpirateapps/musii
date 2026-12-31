@@ -466,6 +466,68 @@ test('five seats, guest invitations and shared playback, and host-only moderatio
   assert.equal((await joinWith(await inviteFrom(guest), 'New guest')).status, 200);
 });
 
+test('a permanent invite survives joins, a full room and temporary expiry until reset or room end', async (t) => {
+  const mf = worker(undefined, true);
+  t.after(() => mf.dispose());
+  const host = await (await post(mf, '', {
+    displayName: 'Host', initialTrack: { ...fixtures[0], durationMs: 3_600_000 }, initialPlaying: true,
+  })).json() as Session;
+  const now = host.snapshot.active!.effectiveAtServerMs;
+  const room = '/' + host.roomId;
+  const read = async (sender: Session, reset = false) => {
+    const response = await post(mf, room + (reset ? '/reset-permanent-invite' : '/permanent-invite'), undefined, sender);
+    assert.equal(response.status, 200);
+    return await response.json() as { inviteUrl: string; permanentInviteVersion: number };
+  };
+  const join = (link: string, displayName: string) => post(mf, room + '/join', {
+    displayName, invite: new URLSearchParams(new URL(link).hash.slice(1)).get('invite'),
+  });
+  assert.equal(host.snapshot.permanentInviteVersion, 0);
+  assert.equal((await post(mf, room + '/permanent-invite')).status, 401);
+  const leader = await attach(mf, host);
+  const [first, concurrent] = await Promise.all([read(host), read(host)]);
+  assert.deepEqual(concurrent, first);
+  assert.equal(first.permanentInviteVersion, 1);
+  const advertised = await leader.until((msg): msg is Snapshot => snapshot(msg) && msg.permanentInviteVersion === 1);
+  assert.ok(!JSON.stringify(advertised).includes(new URL(first.inviteUrl).hash.split('invite=')[1]));
+  const guestResponse = await join(first.inviteUrl, 'Guest');
+  assert.equal(guestResponse.status, 200);
+  const guest = await guestResponse.json() as Session;
+  assert.deepEqual(await read(guest), first);
+  assert.equal((await post(mf, room + '/reset-permanent-invite', undefined, guest)).status, 403);
+  for (const name of ['Third', 'Fourth', 'Fifth']) assert.equal((await join(first.inviteUrl, name)).status, 200);
+  assert.equal((await join(first.inviteUrl, 'Overflow')).status, 409);
+  assert.deepEqual(await read(guest), first);
+  assert.equal((await post(mf, room + '/leave', undefined, guest)).status, 200);
+  assert.equal((await join(first.inviteUrl, 'Guest')).status, 200);
+
+  // Keep the host online while the temporary invite and disconnected guests expire.
+  for (let elapsed = 50_000; elapsed <= 1_850_000; elapsed += 50_000) {
+    await setClock(mf, host, now + elapsed);
+    await heartbeat(leader, now + elapsed);
+  }
+  assert.equal((await join(host.inviteUrl!, 'Expired temporary')).status, 410);
+  assert.deepEqual(await read(host), first);
+  const returning = await join(first.inviteUrl, 'Returning guest');
+  assert.equal(returning.status, 200);
+  const participant = await returning.json() as Session;
+  const peer = await attach(mf, participant);
+  const temporary = await (await post(mf, room + '/invite', undefined, host)).json() as { inviteUrl: string };
+  const replacement = await read(host, true);
+  assert.notEqual(replacement.inviteUrl, first.inviteUrl);
+  assert.equal(replacement.permanentInviteVersion, 2);
+  await peer.until((msg): msg is Snapshot => snapshot(msg) && msg.permanentInviteVersion === 2);
+  assert.equal((await join(first.inviteUrl, 'Old link')).status, 410);
+  assert.deepEqual(await read(participant), replacement);
+  assert.equal((await join(temporary.inviteUrl, 'Temporary link')).status, 200);
+  assert.equal((await post(mf, room + '/remove', { memberId: participant.memberId }, host)).status, 200);
+  assert.equal((await join(replacement.inviteUrl, 'New link')).status, 200);
+  assert.equal((await post(mf, room + '/leave', undefined, host)).status, 200);
+  const expired = await join(replacement.inviteUrl, 'Ended room');
+  assert.equal(expired.status, 410);
+  assert.equal((await expired.json() as { code: string }).code, 'ROOM_ENDED');
+});
+
 test('copying an invite preserves it across other joins and a temporarily full room', async (t) => {
   const mf = worker();
   t.after(() => mf.dispose());

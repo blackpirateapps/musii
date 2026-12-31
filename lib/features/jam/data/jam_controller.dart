@@ -1603,19 +1603,47 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
     }
   }
 
-  Future<String?> shareLink({bool rotate = false}) async {
+  Future<String?> shareLink({
+    bool rotate = false,
+    JamInviteKind kind = JamInviteKind.temporary,
+  }) async {
     final membership = _membership;
-    if (membership == null || !seatFree || _leaving) return null;
+    final permanent = kind == JamInviteKind.permanent;
+    if (membership == null || _leaving) return null;
+    if (permanent) {
+      if (_snapshot?.permanentInviteVersion == null || (rotate && !host)) {
+        return null;
+      }
+    } else if (!seatFree) {
+      return null;
+    }
     final requestedAt = _now;
-    if (!rotate && _inviteUrl != null && requestedAt < _inviteExpires) {
+    if (!permanent &&
+        !rotate &&
+        _inviteUrl != null &&
+        requestedAt < _inviteExpires) {
       return _inviteUrl;
     }
+    final operation = switch ((kind, rotate)) {
+      (JamInviteKind.temporary, false) => 'invite',
+      (JamInviteKind.temporary, true) => 'rotate-invite',
+      (JamInviteKind.permanent, false) => 'permanent-invite',
+      (JamInviteKind.permanent, true) => 'reset-permanent-invite',
+    };
     try {
       final result = await transport.post(
-        '/${membership.roomId}/${rotate ? 'rotate-invite' : 'invite'}',
+        '/${membership.roomId}/$operation',
         credential: membership,
       );
-      if (_membership != membership || !seatFree) return null;
+      if (_membership != membership || _leaving) return null;
+      if (permanent) {
+        final current = _snapshot?.permanentInviteVersion;
+        final version = result['permanentInviteVersion'] as int;
+        return current != null && version >= current
+            ? result['inviteUrl'] as String
+            : null;
+      }
+      if (!seatFree) return null;
       final version = (result['inviteVersion'] as int?) ?? 0;
       if (version < _inviteVersion) return null;
       _inviteVersion = version;
@@ -1623,6 +1651,7 @@ class JamController extends ChangeNotifier implements JamPlaybackDelegate {
       _inviteExpires = requestedAt + ttlMs - 60_000;
       return _inviteUrl = result['inviteUrl'] as String;
     } catch (error) {
+      if (_membership != membership || _leaving) return null;
       _report(
         error is JamApiError
             ? jamStatusMessage(error.code)

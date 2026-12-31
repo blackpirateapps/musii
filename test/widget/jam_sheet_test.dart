@@ -156,6 +156,7 @@ class _Room {
         'clearUpNext': supportsClearUpNext,
         'enqueueNext': true,
         'guestControls': guestControls,
+        'permanentInviteVersion': ?permanentInviteVersion,
         if (supportsSongTurn) 'songTurn': songTurn,
         'sleepTimers': sleepTimers,
         'sleepTimerFinishesSong': true,
@@ -249,6 +250,7 @@ class _Room {
   final _members = [0];
   bool guestControls = false;
   bool host = true;
+  int? permanentInviteVersion;
   bool canGoPrevious = false;
   bool supportsSongTurn = false;
   bool supportsReactions = false;
@@ -2118,19 +2120,79 @@ void main() {
     when(() => room.jam.shareLink(rotate: true))
         .thenAnswer((_) async => '$link-new');
     await _openJam(tester, room);
-    for (final label in ['Share link', 'Copy link', 'New invite']) {
-      await tester.tap(find.text('Invite'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
-      if (label == 'Copy link') {
-        expect(find.text('Invite copied.'), findsOneWidget);
-      }
-    }
+    await tester.tap(find.text('Invite'));
+    await tester.pumpAndSettle();
+    expect(find.text('Permanent'), findsNothing);
+    await tester.tap(find.text('Share invite link'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(CupertinoIcons.doc_on_doc));
+    await tester.pumpAndSettle();
+    expect(find.text('Invite copied.'), findsOneWidget);
+    await tester.tap(find.text('New invite'));
+    await tester.pumpAndSettle();
     expect(shared, [link, '$link-new']);
     expect(copied, [link]);
-    await tester.pump(const Duration(seconds: 4));
   });
+
+  testWidgets('the permanent tab shares, copies and resets the room link', (
+    tester,
+  ) async {
+    final room = _Room()..permanentInviteVersion = 1;
+    const temporary = 'https://example.test/join#room=room&invite=temporary';
+    const original = 'https://example.test/join#room=room&invite=permanent';
+    const replacement = '$original-new';
+    var permanent = original;
+    final shared = <String>[];
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(jamPlatform, (call) async {
+      shared.add(call.arguments as String);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(jamPlatform, null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    when(() => room.jam.shareLink()).thenAnswer((_) async => temporary);
+    when(() => room.jam.shareLink(kind: JamInviteKind.permanent))
+        .thenAnswer((_) async => permanent);
+    when(() => room.jam.shareLink(kind: JamInviteKind.permanent, rotate: true))
+        .thenAnswer((_) async {
+          permanent = replacement;
+          room.permanentInviteVersion = 2;
+          room.changed();
+          return replacement;
+        });
+    await _openJam(tester, room);
+    await tester.tap(find.text('Invite'));
+    await tester.pumpAndSettle();
+    expect(find.text('Temporary link'), findsOneWidget);
+    await tester.tap(find.text('Permanent'));
+    await tester.pumpAndSettle();
+    expect(find.text('Until the Jam ends'), findsOneWidget);
+    expect(find.text('example.test/join…'), findsOneWidget);
+    expect(find.text(original), findsNothing);
+    await tester.tap(find.text('Share invite link'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset permanent link'));
+    await tester.pumpAndSettle();
+    expect(find.text('Permanent link reset.'), findsOneWidget);
+    await tester.tap(find.byIcon(CupertinoIcons.doc_on_doc));
+    await tester.pumpAndSettle();
+    expect(shared, [original]);
+    expect(copied, [replacement]);
+    room.host = false;
+    room.changed();
+    await tester.pumpAndSettle();
+    expect(find.text('Reset permanent link'), findsNothing);
+  });
+
   testWidgets(
     'accessible reorder uses the same move and revocation cancels a drag',
     (tester) async {
