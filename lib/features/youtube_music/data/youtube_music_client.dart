@@ -15,6 +15,7 @@ typedef YouTubeTrackInfo = ({
   String? artist,
   String? albumName,
   int durationMs,
+  bool? explicit,
   String? artworkUrl,
 });
 
@@ -483,13 +484,18 @@ class YouTubeMusicClient {
         .toList();
   }
 
-  Future<YouTubeSongPage> searchSongs(String query, {String? nextPage}) async {
+  Future<YouTubeSongPage> searchSongs(
+    String query, {
+    String? nextPage,
+    bool importEligibleOnly = false,
+  }) async {
     if (query.trim().isEmpty) {
       return (tracks: const <YouTubeTrackInfo>[], nextPage: null);
     }
     final response = await _request('searchSongs', {
       'query': query,
       'nextPage': ?nextPage,
+      if (importEligibleOnly) 'importEligibleOnly': true,
     });
     return (
       tracks: _tracks(response['tracks']),
@@ -557,6 +563,7 @@ class YouTubeMusicClient {
       artist: _nonEmptyText(data['artist']),
       albumName: _nonEmptyText(data['albumName']),
       durationMs: _positiveInt(data['durationMs']) ?? 0,
+      explicit: data['explicit'] is bool ? data['explicit'] as bool : null,
       artworkUrl: _httpsUri(data['artworkUrl'])?.toString(),
     );
   }

@@ -1682,29 +1682,18 @@ class MusicLibraryRepositoryImpl implements MusicLibraryRepository {
             }
             continue;
           }
-          affectedPlaylists.addAll(await _deleteTrack(track.id));
+          affectedPlaylists.addAll(await _deleteTrack(track));
           removedTracks.add(track);
         }
         for (final playlistId in affectedPlaylists) {
-          final remaining =
-              await (_database.select(_database.playlistTracks)
-                    ..where((row) => row.playlistId.equals(playlistId))
-                    ..orderBy([(row) => OrderingTerm.asc(row.sortOrder)]))
-                  .get();
-          await _database.batch((batch) {
-            for (final (order, entry) in remaining.indexed) {
-              batch.update(
-                _database.playlistTracks,
-                PlaylistTracksCompanion(sortOrder: Value(order)),
-                where: (row) => row.id.equals(entry.id),
-              );
-            }
-          });
+          final remaining = await _database.compactPlaylistTrackOrder(
+            playlistId,
+          );
           await (_database.update(
             _database.playlists,
           )..where((row) => row.id.equals(playlistId))).write(
             PlaylistsCompanion(
-              trackCount: Value(remaining.length),
+              trackCount: Value(remaining),
               updatedAt: Value(DateTime.now()),
             ),
           );
@@ -2257,10 +2246,44 @@ class MusicLibraryRepositoryImpl implements MusicLibraryRepository {
     );
   }
 
-  Future<Set<String>> _deleteTrack(String trackId) async {
+  Future<Set<String>> _deleteTrack(TrackRow track) async {
+    final trackId = track.id;
     final memberships = await (_database.select(
       _database.playlistTracks,
     )..where((row) => row.trackId.equals(trackId))).get();
+    if (memberships.isNotEmpty) {
+      final imported = _database.playlistImportJobs;
+      final playlistIds = memberships.map((row) => row.playlistId).toSet();
+      final importedPlaylists =
+          (await (_database.select(
+                imported,
+              )..where((row) => row.playlistId.isIn(playlistIds))).get())
+              .map((row) => row.playlistId)
+              .toSet();
+      await _database.batch((batch) {
+        for (final entry in memberships) {
+          if (!importedPlaylists.contains(entry.playlistId) ||
+              !entry.id.startsWith('import_')) {
+            continue;
+          }
+          batch.insert(
+            _database.playlistUnavailableEntries,
+            PlaylistUnavailableEntriesCompanion.insert(
+              id: entry.id,
+              playlistId: entry.playlistId,
+              sortOrder: entry.sortOrder,
+              song: jsonEncode({
+                'title': track.title,
+                'artists': track.artistName ?? '',
+                'album': track.albumName ?? '',
+                'duration': track.durationMs,
+              }),
+              reason: 'Removed from the indexed Google Drive library',
+            ),
+          );
+        }
+      });
+    }
     await (_database.delete(
       _database.playlistTracks,
     )..where((row) => row.trackId.equals(trackId))).go();

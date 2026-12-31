@@ -107,9 +107,11 @@ class _CollectionQueueButtonState extends ConsumerState<CollectionQueueButton> {
                   : CupertinoIcons.text_badge_plus,
             ),
           const SizedBox(width: 8),
-          Semantics(
-            liveRegion: true,
-            child: Text(_added ? 'Added to Queue' : 'Add to Queue'),
+          Flexible(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(_added ? 'Added to Queue' : 'Add to Queue'),
+            ),
           ),
         ],
       ),

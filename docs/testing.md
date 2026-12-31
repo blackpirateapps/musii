@@ -138,3 +138,18 @@ Use the existing GitHub Actions APK workflow for Android checks. Prepare music, 
 - Select one and five lines, try a sixth, trim both ends, clear the range, and press system Back from both steps. Scroll manually before entering selection and verify position and follow behavior on return. Change the playback track while selecting and again during preview. Check the draft's captured song, then cancel back to the current lyrics. Repeat during background/resume and automatic advancement.
 - Verify all three PNG dimensions in Pictures/Musii. Compare them to the preview and inspect small-screen, large-font and TalkBack focus order, selection announcements, back navigation, gesture insets, and both app themes. Try each style, artwork consent, missing artwork and a long multilingual excerpt.
 - On Android 10 or newer, verify scoped gallery save. On Android 7–9, deny the storage request, grant it on retry, and confirm the actual gallery copy. Cancel the Android Sharesheet, then retry with available targets such as Instagram, Facebook or WhatsApp. Check that a target can open the PNG and the draft survives. On a low-memory device, try repeated export, returning from the chooser and backgrounding without audio interruption. Verify solo playback and repeat eligible and gated cases as Jam host and guest when available.
+
+## Playlist import
+
+Run targeted verification from the repository root.
+
+```sh
+flutter analyze --no-pub
+flutter test --no-pub test/unit/playlist_import_test.dart test/integration/playlist_import_flow_test.dart test/integration/spotify_playlist_source_test.dart test/integration/database_migration_test.dart test/integration/library_database_flow_test.dart test/integration/google_drive_sync_regression_test.dart test/unit/youtube_music_account_test.dart test/widget/playlist_import_widget_test.dart test/widget/youtube_music_discovery_test.dart
+```
+
+The fixtures use fictional metadata and fake destination providers. They exercise the 120-song review flow, pause and database reopen at 77 of 120, queue filtering, duplicate and mixed-source behavior, a v19 database with repeated memberships, repair after ordinary playlist edits, linked-playlist rollback and ambiguous writes, loopback PKCE, owner checks, and the file flow at 360dp in light and dark themes.
+
+Use an APK from the existing GitHub Actions workflow for device checks. Without Spotify configuration, open Library → Playlists → + and use a file exported from an account you control or the documented CSV format. Test picker cancellation, interrupted reads, Android Back, background/resume and force-stop, paused and active playback, and matching while connected to Jam. Check enlarged text, TalkBack, keyboard insets, and both themes. Capture the nine approved states on the device as applicable and compare with the mockups.
+
+With the approved Spotify app configured, test the browser callback, cancellation, owned private and non-owned playlist links, multiple playlist selection, account switch and an expired authorization. With an active YouTube Music account, verify a private linked playlist, including ordering after the initial 50 songs. Exercise local fallback with a mixed playlist. The automated checks do not verify real provider access or Android rendering. [Configuration and recovery](playlist-import.md)

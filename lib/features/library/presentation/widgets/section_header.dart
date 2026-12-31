@@ -25,13 +25,15 @@ class SectionHeader extends StatelessWidget {
     final titleWidget = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
-            color: isDark ? CupertinoColors.white : CupertinoColors.black,
+        Flexible(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.4,
+              color: isDark ? CupertinoColors.white : CupertinoColors.black,
+            ),
           ),
         ),
         if (showTitleChevron) ...[
@@ -58,42 +60,52 @@ class SectionHeader extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          if (onTitleTap != null)
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              minSize: 0,
-              onPressed: onTitleTap,
-              child: titleWidget,
-            )
-          else
-            titleWidget,
+          Expanded(
+            flex: 3,
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: onTitleTap == null
+                  ? titleWidget
+                  : CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 0),
+                      onPressed: onTitleTap,
+                      child: titleWidget,
+                    ),
+            ),
+          ),
           if (onSeeAll != null)
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              minSize: 0,
-              onPressed: onSeeAll,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    actionLabel,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
+            Flexible(
+              flex: 2,
+              child: CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 0),
+                onPressed: onSeeAll,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        actionLabel,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: isDark
+                              ? CupertinoColors.white.withOpacity(0.60)
+                              : CupertinoColors.secondaryLabel,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 13,
                       color: isDark
                           ? CupertinoColors.white.withOpacity(0.60)
                           : CupertinoColors.secondaryLabel,
                     ),
-                  ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    CupertinoIcons.chevron_right,
-                    size: 13,
-                    color: isDark
-                        ? CupertinoColors.white.withOpacity(0.60)
-                        : CupertinoColors.secondaryLabel,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
         ],

@@ -321,11 +321,23 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
   Future<void> _appendTracks(String playlistId, List<String> trackIds) =>
       _database.transaction(() async {
         final entries = _database.playlistTracks;
-        final count = entries.id.count();
-        final query = _database.selectOnly(entries)
-          ..addColumns([count])
-          ..where(entries.playlistId.equals(playlistId));
-        final start = (await query.getSingle()).read(count) ?? 0;
+        final placeholders = _database.playlistUnavailableEntries;
+        final highestTrack = entries.sortOrder.max();
+        final highestUnavailable = placeholders.sortOrder.max();
+        final lastTrack =
+            await (_database.selectOnly(entries)
+                  ..addColumns([highestTrack])
+                  ..where(entries.playlistId.equals(playlistId)))
+                .getSingle();
+        final lastUnavailable =
+            await (_database.selectOnly(placeholders)
+                  ..addColumns([highestUnavailable])
+                  ..where(placeholders.playlistId.equals(playlistId)))
+                .getSingle();
+        final trackOrder = lastTrack.read(highestTrack) ?? -1;
+        final unavailableOrder = lastUnavailable.read(highestUnavailable) ?? -1;
+        final start =
+            (trackOrder > unavailableOrder ? trackOrder : unavailableOrder) + 1;
         for (final (index, trackId) in trackIds.indexed) {
           await _appendTrack(playlistId, trackId, start + index);
         }
@@ -375,12 +387,19 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
             addedAt: Value(now),
           ),
         );
+    final entries = _database.playlistTracks;
+    final count = entries.id.count();
+    final membership =
+        await (_database.selectOnly(entries)
+              ..addColumns([count])
+              ..where(entries.playlistId.equals(playlistId)))
+            .getSingle();
     final updated =
         await (_database.update(
           _database.playlists,
         )..where((tbl) => tbl.id.equals(playlistId))).write(
           PlaylistsCompanion(
-            trackCount: Value(order + 1),
+            trackCount: Value(membership.read(count) ?? 0),
             updatedAt: Value(now),
           ),
         );
@@ -415,24 +434,13 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
             ))
             .go();
 
-        // Re-index sort order
-        final remaining =
-            await (_database.select(_database.playlistTracks)
-                  ..where((tbl) => tbl.playlistId.equals(playlistId))
-                  ..orderBy([(tbl) => OrderingTerm.asc(tbl.sortOrder)]))
-                .get();
-
-        for (int i = 0; i < remaining.length; i++) {
-          await (_database.update(_database.playlistTracks)
-                ..where((tbl) => tbl.id.equals(remaining[i].id)))
-              .write(PlaylistTracksCompanion(sortOrder: Value(i)));
-        }
+        final remaining = await _database.compactPlaylistTrackOrder(playlistId);
 
         await (_database.update(
           _database.playlists,
         )..where((tbl) => tbl.id.equals(playlistId))).write(
           PlaylistsCompanion(
-            trackCount: Value(remaining.length),
+            trackCount: Value(remaining),
             updatedAt: Value(DateTime.now()),
           ),
         );
@@ -471,9 +479,11 @@ class PlaylistRepositoryImpl implements PlaylistRepository {
         mutableList.insert(newIndex, item);
 
         for (int i = 0; i < mutableList.length; i++) {
-          await (_database.update(_database.playlistTracks)
-                ..where((tbl) => tbl.id.equals(mutableList[i].id)))
-              .write(PlaylistTracksCompanion(sortOrder: Value(i)));
+          await (_database.update(
+            _database.playlistTracks,
+          )..where((tbl) => tbl.id.equals(mutableList[i].id))).write(
+            PlaylistTracksCompanion(sortOrder: Value(items[i].sortOrder)),
+          );
         }
 
         await (_database.update(_database.playlists)

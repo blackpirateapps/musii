@@ -475,3 +475,64 @@ class ScrobbleHistory extends Table {
   @override
   Set<Column> get primaryKey => {id};
 }
+
+@DataClassName('ImportJobRow')
+class PlaylistImportJobs extends Table {
+  TextColumn get id => text()();
+  TextColumn get sourceKey => text()();
+  TextColumn get spotifyId => text().nullable()();
+  TextColumn get sourceAccount => text().nullable()();
+  TextColumn get name => text()();
+  TextColumn get status => text()();
+  TextColumn get options => text()();
+  DateTimeColumn get updatedAt => dateTime()();
+  TextColumn get playlistId => text().nullable().references(
+    Playlists,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
+  TextColumn get remotePlaylistId => text().nullable()();
+  TextColumn get remoteOperation => text().nullable()();
+  TextColumn get remoteSession => text().nullable()();
+  IntColumn get added => integer().withDefault(const Constant(0))();
+  IntColumn get retained => integer().withDefault(const Constant(0))();
+  IntColumn get skipped => integer().withDefault(const Constant(0))();
+  IntColumn get duplicates => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DataClassName('ImportEntryRow')
+class PlaylistImportEntries extends Table {
+  TextColumn get jobId =>
+      text().references(PlaylistImportJobs, #id, onDelete: KeyAction.cascade)();
+  IntColumn get ordinal => integer()();
+  TextColumn get song => text()();
+  TextColumn get status => text()();
+  TextColumn get candidates => text().withDefault(const Constant('[]'))();
+  TextColumn get selected => text().nullable()();
+  TextColumn get failure => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {jobId, ordinal};
+}
+
+@DataClassName('UnavailablePlaylistRow')
+class PlaylistUnavailableEntries extends Table {
+  TextColumn get id => text()();
+  TextColumn get playlistId =>
+      text().references(Playlists, #id, onDelete: KeyAction.cascade)();
+  IntColumn get sortOrder => integer()();
+  TextColumn get song => text()();
+  TextColumn get reason => text()();
+  BoolColumn get spotify => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {playlistId, sortOrder},
+  ];
+}

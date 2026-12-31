@@ -1,8 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../playlist_import/presentation/playlist_import_page.dart';
 import '../../../playlists/domain/entities/playlist.dart';
 import '../../../playlists/presentation/new_playlist_form.dart';
 import '../../../playlists/presentation/pages/playlist_detail_page.dart';
@@ -84,8 +86,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       ? SliverFillRemaining(child: child)
       : SliverToBoxAdapter(child: child);
 
-  void _showNewPlaylistDialog() {
-    showNewPlaylistForm(context);
+  Future<void> _showAddPlaylist() async {
+    final action = await showAddPlaylistSheet(context);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case PlaylistAddAction.create:
+        await showNewPlaylistForm(context);
+      case PlaylistAddAction.import:
+        final id = await showPlaylistImport(context);
+        if (mounted && id != null) {
+          await context.push('/library/playlist/$id');
+        }
+    }
   }
 
   Widget _buildTab(LibraryCategory category, bool isDark) {
@@ -233,30 +245,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Text(
-                          'Library',
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -1.0,
-                            color: isDark
-                                ? CupertinoColors.white
-                                : CupertinoColors.black,
-                          ),
-                        ),
-                        if (showLocal &&
-                            playlists &&
-                            !widget.drivePlaylistsOnly)
-                          CupertinoButton(
-                            padding: EdgeInsets.zero,
-                            minSize: 0,
-                            onPressed: _showNewPlaylistDialog,
-                            child: Icon(
-                              CupertinoIcons.add,
-                              size: 24,
+                        Expanded(
+                          child: Text(
+                            playlists ? 'Playlists' : 'Library',
+                            style: TextStyle(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -1.0,
                               color: isDark
                                   ? CupertinoColors.white
                                   : CupertinoColors.black,
+                            ),
+                          ),
+                        ),
+                        if (playlists)
+                          CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            onPressed: _showAddPlaylist,
+                            child: const Icon(
+                              CupertinoIcons.add,
+                              size: 24,
+                              semanticLabel: 'Add Playlist',
                             ),
                           ),
                       ],
@@ -566,8 +575,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ? 'No Google Drive Playlists'
                           : 'No Playlists Yet',
                       subtitle: driveScope ? null : 'Create a playlist to organize your favorite songs.',
-                      actionLabel: driveScope ? null : 'Create Playlist',
-                      onAction: driveScope ? null : _showNewPlaylistDialog,
+                      actionLabel: 'Add Playlist',
+                      onAction: _showAddPlaylist,
                     ),
                   );
                 }

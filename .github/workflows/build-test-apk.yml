@@ -40,7 +40,15 @@ jobs:
       - name: Build test APK
         env:
           ORG_GRADLE_PROJECT_musiiTestApk: 'true'
-        run: flutter build apk --debug
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_PLAYLIST_IMPORT_APPROVED: ${{ vars.SPOTIFY_PLAYLIST_IMPORT_APPROVED }}
+        run: |
+          build_args=()
+          if [[ "$SPOTIFY_PLAYLIST_IMPORT_APPROVED" == true && -n "$SPOTIFY_CLIENT_ID" ]]; then
+            build_args+=("--dart-define=SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID")
+            build_args+=("--dart-define=SPOTIFY_PLAYLIST_IMPORT_APPROVED=true")
+          fi
+          flutter build apk --debug "${build_args[@]}"
 
       - name: Verify the APK package name
         shell: bash

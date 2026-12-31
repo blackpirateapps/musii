@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 
@@ -15,6 +16,11 @@ class YouTubeMusicAccountRepository {
   final YouTubeMusicClient _client;
   ({YouTubeMusicAccount account, String cookie})? _session;
 
+  static String _newSessionId() {
+    final random = Random.secure();
+    return base64Url.encode(List.generate(18, (_) => random.nextInt(256)));
+  }
+
   Future<YouTubeMusicAccount?> restore() async {
     final String? saved;
     try {
@@ -27,9 +33,19 @@ class YouTubeMusicAccountRepository {
       final data = jsonDecode(saved);
       if (data is Map && data['name'] is String && data['cookie'] is String) {
         final photoUrl = data['photoUrl'];
+        final sessionId = data['sessionId'] is String
+            ? data['sessionId'] as String
+            : _newSessionId();
+        if (data['sessionId'] == null) {
+          await _store.write(
+            _key,
+            jsonEncode({...data, 'sessionId': sessionId}),
+          );
+        }
         final account = YouTubeMusicAccount(
           data['name'] as String,
           photoUrl: photoUrl is String ? photoUrl : null,
+          sessionId: sessionId,
         );
         _session = (account: account, cookie: data['cookie'] as String);
         return account;
@@ -44,10 +60,20 @@ class YouTubeMusicAccountRepository {
     final result = await _client.signIn();
     if (result == null) return null;
     final (:name, :cookie, :photoUrl) = result;
-    final account = YouTubeMusicAccount(name, photoUrl: photoUrl);
+    final sessionId = _newSessionId();
+    final account = YouTubeMusicAccount(
+      name,
+      photoUrl: photoUrl,
+      sessionId: sessionId,
+    );
     await _store.write(
       _key,
-      jsonEncode({'name': name, 'cookie': cookie, 'photoUrl': ?photoUrl}),
+      jsonEncode({
+        'name': name,
+        'cookie': cookie,
+        'photoUrl': ?photoUrl,
+        'sessionId': sessionId,
+      }),
     );
     _session = (account: account, cookie: cookie);
     return account;
