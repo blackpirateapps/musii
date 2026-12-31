@@ -61,3 +61,11 @@ Word-timed highlighting renders paused seeks directly from the audio position. I
 Inline lyrics skip lyric subscriptions on compact screens or when the setting is disabled. The per-track stream is released when the inline reel and full lyrics view have both stopped watching it.
 
 The lyrics panel skips automatic scroll animation, row transitions, and clock extrapolation when the platform requests reduced motion. Timed highlighting still follows the reported audio position.
+
+## 6. Lyrics image sharing
+
+The Lyrics sheet can make a PNG from one to five consecutive logical lines in eligible library lyrics. **Share lyrics** uses the active synced line when one is available. A long press starts with the pressed line. Blank stanza rows preserve spacing and count as zero lines. An instrumental or excluded row blocks extension. Tapping a selected endpoint removes it. Tapping an interior row keeps the nearer side, with ties keeping the earlier side.
+
+Embedded and sidecar lyrics require a per-draft rights confirmation. Local album artwork has a separate opt-in when a cached file is available. An image falls back to the app's palette and an initial tile when the artwork isn't authorized or can't be loaded. Album colors come from the same extractor as the Lyrics sheet. The visual reference's invented waveform is represented by the text-only Musii mark.
+
+LRCLIB, YouTube Music, NetEase and QQ Music remain ineligible for image export, including from offline caches. The app has no recorded permission to redistribute their lyrics or artwork, and the adapters have no per-track rights or attribution capability. Adding an online source requires verified permission and support for its excerpt and credit rules. [LRCLIB terms](https://lrclib.net/terms) · [YouTube terms](https://www.youtube.com/t/terms)

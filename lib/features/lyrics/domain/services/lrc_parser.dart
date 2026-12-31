@@ -8,6 +8,7 @@ class ParsedLyricsResult {
   final int offsetMs;
   final Map<String, String> metadataTags;
   final String rawText;
+  final Map<int, int> stanzaBreaksBefore;
 
   const ParsedLyricsResult({
     required this.lines,
@@ -15,6 +16,7 @@ class ParsedLyricsResult {
     required this.offsetMs,
     required this.metadataTags,
     required this.rawText,
+    this.stanzaBreaksBefore = const {},
   });
 }
 
@@ -57,7 +59,10 @@ class LrcParser {
   }
 
   /// Parses an LRC string, v1 word-synced format, or plain text lyrics.
-  static ParsedLyricsResult parse(String? rawContent) {
+  static ParsedLyricsResult parse(
+    String? rawContent, {
+    bool preserveSpacing = false,
+  }) {
     if (rawContent == null || rawContent.trim().isEmpty) {
       return const ParsedLyricsResult(
         lines: [],
@@ -76,12 +81,15 @@ class LrcParser {
     final List<_RawLineWithWords> timedLines = [];
     final List<String> plainLines = [];
     bool foundAnyTimestamp = false;
-    var plainStanzaBreak = false;
+    var blankLines = 0;
+    var physicalIndex = -1;
+    final plainBreaks = <int, int>{};
 
     for (final line in rawLines) {
+      physicalIndex++;
       final trimmed = line.trim();
       if (trimmed.isEmpty) {
-        plainStanzaBreak = plainLines.isNotEmpty;
+        blankLines++;
         continue;
       }
 
@@ -100,9 +108,13 @@ class LrcParser {
       // 2. Check for word-level synchronization (<mm:ss.xxx> or v1:<...>)
       if (_hasWordTimestamps(trimmed)) {
         foundAnyTimestamp = true;
-        final wordLine = _parseWordSyncedLine(trimmed);
+        final wordLine = _parseWordSyncedLine(
+          preserveSpacing ? line : trimmed,
+          preserveSpacing: preserveSpacing,
+        );
         if (wordLine != null) {
-          timedLines.add(wordLine);
+          timedLines.add(wordLine.atRow(physicalIndex, blankLines));
+          blankLines = 0;
           continue;
         }
       }
@@ -112,10 +124,10 @@ class LrcParser {
       if (bracketMatches.isNotEmpty) {
         foundAnyTimestamp = true;
         // Strip all leading bracket timestamps to get the line text
-        final lyricText = trimmed
+        final clean = (preserveSpacing ? line : trimmed)
             .replaceAll(_bracketTimestampPattern, '')
-            .replaceAll(_bracketHourTimestampPattern, '')
-            .trim();
+            .replaceAll(_bracketHourTimestampPattern, '');
+        final lyricText = preserveSpacing ? clean : clean.trim();
 
         for (final timeMs in bracketMatches) {
           timedLines.add(
@@ -123,15 +135,20 @@ class LrcParser {
               timestampMs: timeMs,
               text: lyricText,
               words: const [],
-            ),
+            ).atRow(physicalIndex, blankLines),
           );
         }
       } else {
         // 4. Plain text line
-        if (plainStanzaBreak) plainLines.add('');
-        plainStanzaBreak = false;
-        plainLines.add(trimmed);
+        if (blankLines > 0 && plainLines.isNotEmpty) {
+          if (preserveSpacing && blankLines > 1) {
+            plainBreaks[plainLines.length] = blankLines - 1;
+          }
+          plainLines.add('');
+        }
+        plainLines.add(preserveSpacing ? line : trimmed);
       }
+      blankLines = 0;
     }
 
     if (foundAnyTimestamp && timedLines.isNotEmpty) {
@@ -140,8 +157,15 @@ class LrcParser {
 
       // Apply offset (bounded to >= 0)
       final List<LyricLine> finalLines = [];
+      final breaks = <int, int>{};
       for (int i = 0; i < timedLines.length; i++) {
         final item = timedLines[i];
+        if (preserveSpacing &&
+            i > 0 &&
+            item.blankLines > 0 &&
+            item.row - timedLines[i - 1].row == item.blankLines + 1) {
+          breaks[i] = item.blankLines;
+        }
         final adjustedLineTime = max(0, item.timestampMs + offsetMs);
 
         final adjustedWords = item.words.map((w) {
@@ -168,6 +192,7 @@ class LrcParser {
       return ParsedLyricsResult(
         lines: finalLines,
         isSynchronized: true,
+        stanzaBreaksBefore: breaks,
         offsetMs: offsetMs,
         metadataTags: tags,
         rawText: raw,
@@ -184,6 +209,7 @@ class LrcParser {
       return ParsedLyricsResult(
         lines: finalLines,
         isSynchronized: false,
+        stanzaBreaksBefore: plainBreaks,
         offsetMs: 0,
         metadataTags: tags,
         rawText: raw,
@@ -197,15 +223,19 @@ class LrcParser {
         _angleHourTimestampPattern.hasMatch(line);
   }
 
-  static _RawLineWithWords? _parseWordSyncedLine(String rawLine) {
+  static _RawLineWithWords? _parseWordSyncedLine(
+    String rawLine, {
+    required bool preserveSpacing,
+  }) {
     // Strip leading v1: prefix if present
-    String content = rawLine.replaceFirst(_v1PrefixPattern, '').trim();
+    String content = rawLine.replaceFirst(_v1PrefixPattern, '');
+    if (!preserveSpacing) content = content.trim();
 
     // Strip optional leading bracket timestamp e.g. [00:18.812]<00:18.812>
     content = content
         .replaceAll(_bracketTimestampPattern, '')
-        .replaceAll(_bracketHourTimestampPattern, '')
-        .trim();
+        .replaceAll(_bracketHourTimestampPattern, '');
+    if (!preserveSpacing) content = content.trim();
 
     // Find all <mm:ss.xxx> or <hh:mm:ss.xxx> timestamp occurrences
     final matches = <_TimestampToken>[];
@@ -271,7 +301,17 @@ class LrcParser {
       return null;
     }
 
-    final lineText = words.map((w) => w.text).join(' ');
+    var lineText = words.map((w) => w.text).join(' ');
+    if (preserveSpacing) {
+      final buffer = StringBuffer();
+      var end = 0;
+      for (final token in matches) {
+        buffer.write(content.substring(end, token.startIndex));
+        end = token.endIndex;
+      }
+      buffer.write(content.substring(end));
+      lineText = buffer.toString();
+    }
     final lineStartMs = words.first.startMs;
 
     return _RawLineWithWords(
@@ -389,10 +429,22 @@ class _RawLineWithWords {
   final int timestampMs;
   final String text;
   final List<LyricWord> words;
+  final int row;
+  final int blankLines;
 
   _RawLineWithWords({
     required this.timestampMs,
     required this.text,
     required this.words,
+    this.row = 0,
+    this.blankLines = 0,
   });
+
+  _RawLineWithWords atRow(int row, int blankLines) => _RawLineWithWords(
+    timestampMs: timestampMs,
+    text: text,
+    words: words,
+    row: row,
+    blankLines: blankLines,
+  );
 }
