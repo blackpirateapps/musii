@@ -124,7 +124,14 @@ export default {
         }] : []);
       }
       if (url.pathname === '/join') {
-        return env.ASSETS.fetch(new Request(new URL('/', url), request));
+        if (url.searchParams.get('web') === '1') {
+          return env.ASSETS.fetch(new Request(new URL('/', url), request));
+        }
+        const asset = await env.ASSETS.fetch(new Request(new URL('/invite', url), request));
+        const response = new Response(asset.body, asset);
+        response.headers.set('Referrer-Policy', 'no-referrer');
+        response.headers.set('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+        return response;
       }
       if (url.pathname.startsWith('/song/')) {
         const match = /^\/song\/([A-Za-z0-9_-]{11})$/.exec(url.pathname);

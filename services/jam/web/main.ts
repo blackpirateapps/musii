@@ -138,7 +138,7 @@ function parseInvite(url: URL): Invite | undefined {
 function readInviteFragment() {
   if (location.pathname !== '/join' || !location.hash) return;
   inviteFromFragment = parseInvite(new URL(location.href));
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + location.search);
   element('invite-loaded').hidden = !inviteFromFragment;
   if (inviteFromFragment && membership && inviteFromFragment.roomId !== membership.roomId) {
     report('Leave the current room before joining the new invite.');
