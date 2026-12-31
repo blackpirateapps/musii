@@ -22,11 +22,13 @@ class LyricsGlass extends StatelessWidget {
     required this.radius,
     required this.child,
     this.menu = false,
+    this.blur = true,
   });
 
   final double radius;
   final Widget child;
   final bool menu;
+  final bool blur;
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +57,7 @@ class LyricsGlass extends StatelessWidget {
     );
     return ClipRRect(
       borderRadius: border,
-      child: opaque
+      child: opaque || !blur
           ? surface
           : BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 13, sigmaY: 13),

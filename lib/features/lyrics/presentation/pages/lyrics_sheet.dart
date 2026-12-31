@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
@@ -14,6 +15,8 @@ import '../../../library/domain/entities/music_entities.dart';
 import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../data/online_lyrics_client.dart';
 import '../../domain/entities/lyric_model.dart';
+import '../../domain/services/lyric_image_selection.dart';
+import '../sharing/lyric_image_flow.dart';
 import '../widgets/lyric_line_widget.dart';
 import '../widgets/lyrics_artwork_backdrop.dart';
 import '../widgets/lyrics_source_picker.dart';
@@ -48,8 +51,8 @@ void showLyricsSheet(
                   track
             : track;
         return LyricsSheet(
-          key: ValueKey(displayedTrack.id),
           track: displayedTrack,
+          preview: !followPlayback,
           initialPosition: initialPosition,
           readOnly: readOnly,
         );
@@ -66,10 +69,12 @@ class LyricsSheet extends ConsumerStatefulWidget {
     required this.track,
     this.initialPosition,
     this.readOnly = false,
+    this.preview = false,
   });
 
   final int? initialPosition;
   final bool readOnly;
+  final bool preview;
 
   @override
   ConsumerState<LyricsSheet> createState() => _LyricsSheetState();
@@ -80,7 +85,14 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   static const _followAnchor = 0.45;
   static const _thumbnailSize = 48.0;
   static const _secondaryText = Color(0xffd8cbe3);
-  final _scrollController = ScrollController(keepScrollOffset: false);
+  ScrollController _scrollController = ScrollController(
+    keepScrollOffset: false,
+  );
+  static const _imagePolicy = LyricImagePolicy();
+  final _imageRows = Expando<List<LyricImageRow>>();
+  LyricImageSelection? _imageSelection;
+  ({String? trackId, String? itemId})? _normalPlaybackItem;
+  double _normalOffset = 0;
   final _dragDistance = ValueNotifier(0.0);
   final GlobalKey _viewportKey = GlobalKey();
   final Map<int, GlobalKey> _lineKeys = {};
@@ -106,7 +118,11 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   @override
   void didUpdateWidget(LyricsSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.track.id != widget.track.id) _previewSource = null;
+    if (oldWidget.track.id != widget.track.id) {
+      _previewSource = null;
+      _locatingSharedLine = false;
+      _showingSharedLine = false;
+    }
   }
 
   void _resetPosition() {
@@ -133,7 +149,8 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
 
   void _alignActiveLine({required bool animate}) {
     final index = _activeIndex;
-    if ((_userScrolledManually && !_locatingSharedLine) ||
+    if (_imageSelection != null ||
+        (_userScrolledManually && !_locatingSharedLine) ||
         !_scrollController.hasClients ||
         index < 0) {
       return;
@@ -206,6 +223,22 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
     String text,
     Widget child,
   ) {
+    final shareRows = _shareRows(lyrics);
+    if (shareRows != null &&
+        index < shareRows.length &&
+        shareRows[index].selectable) {
+      void select() => _startImageSelection(lyrics, line: index);
+      return Semantics(
+        customSemanticsActions: {
+          const CustomSemanticsAction(label: 'Select lyrics to share'): select,
+        },
+        child: GestureDetector(
+          onLongPress: select,
+          behavior: HitTestBehavior.opaque,
+          child: child,
+        ),
+      );
+    }
     final jam = ref.read(jamControllerProvider);
     if (widget.readOnly ||
         jam == null ||
@@ -258,6 +291,94 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
         child: child,
       ),
     );
+  }
+
+  List<LyricImageRow>? _shareRows(TrackLyrics? lyrics) {
+    if (lyrics == null ||
+        lyrics.trackId != widget.track.id ||
+        _imagePolicy.source(lyrics.source) != LyricImageEligibility.library) {
+      return null;
+    }
+    return _imageRows[lyrics] ??= lyricImageRows(lyrics);
+  }
+
+  void _startImageSelection(TrackLyrics lyrics, {int? line}) {
+    final request = _request;
+    final rows = _shareRows(lyrics);
+    if (_imageSelection != null ||
+        request == null ||
+        rows == null ||
+        !rows.any((row) => row.selectable)) {
+      return;
+    }
+    final resolved = ref.read(resolvedLyricsProvider(request));
+    if (resolved.isLoading ||
+        resolved.hasError ||
+        !identical(resolved.value, lyrics)) {
+      return;
+    }
+    final playback = ref.read(lyricsPlaybackItemProvider);
+    final track = widget.track;
+    final current = playback.trackId == track.id;
+    final player = current ? ref.read(playerStateProvider).value : null;
+    final duration = player?.duration.inMilliseconds ?? 0;
+    final snapshot = LyricImageSnapshot(
+      track: track,
+      lyrics: lyrics,
+      rows: rows,
+      queueItemId: current ? playback.itemId : null,
+      durationMs: duration > 0 ? duration : track.durationMs,
+    );
+    final selection = LyricImageSelection(snapshot);
+    final initial =
+        line ??
+        (current &&
+                player?.isLoadingTrack != true &&
+                !widget.readOnly &&
+                !widget.preview
+            ? snapshot.activeRow(ref.read(playbackPositionProvider))
+            : null);
+    if (initial != null) selection.toggle(initial, _imagePolicy);
+    _normalOffset = _scrollController.hasClients ? _scrollController.offset : 0;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _imageSelection = selection;
+    });
+  }
+
+  bool _imageSourceValid(
+    AsyncValue<TrackLyrics?> result,
+    LyricImageSnapshot snapshot,
+  ) =>
+      !result.isLoading &&
+      !result.hasError &&
+      _imagePolicy.source(snapshot.source) == LyricImageEligibility.library &&
+      snapshot.matches(result.value);
+
+  void _finishImageSelection() {
+    final original = _imageSelection!.snapshot;
+    final playback = ref.read(lyricsPlaybackItemProvider);
+    final sameTrack =
+        widget.track.id == original.track.id &&
+        (widget.preview &&
+                playback.trackId != original.track.id &&
+                _normalPlaybackItem?.trackId != original.track.id ||
+            _normalPlaybackItem == playback) &&
+        _imageSourceValid(
+          ref.read(trackLyricsProvider(original.track.id)),
+          original,
+        );
+    final previous = _scrollController;
+    setState(() {
+      _imageSelection = null;
+      _scrollController = ScrollController(
+        keepScrollOffset: false,
+        initialScrollOffset: sameTrack ? _normalOffset : 0,
+      );
+      _positionedLines = null;
+      if (!sameTrack) _resetPosition();
+    });
+    previous.dispose();
   }
 
   Widget _buildTimedLyrics(TrackLyrics lyrics, {required bool isCurrentTrack}) {
@@ -366,6 +487,26 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final imageSelection = _imageSelection;
+    if (imageSelection != null) {
+      final snapshot = imageSelection.snapshot;
+      final source = trackLyricsProvider(snapshot.track.id);
+      final sourceValid = _imageSourceValid(ref.watch(source), snapshot);
+      return _shell(snapshot.track, [
+        _grabber(),
+        Expanded(
+          child: LyricImageFlow(
+            selection: imageSelection,
+            policy: _imagePolicy,
+            sourceValid: sourceValid,
+            verifySource: () =>
+                mounted && _imageSourceValid(ref.read(source), snapshot),
+            onCancel: _finishImageSelection,
+          ),
+        ),
+      ]);
+    }
+
     final track = widget.track;
     final lookup = lyricsTrack(track);
     final playbackItem = ref.watch(lyricsPlaybackItemProvider);
@@ -380,10 +521,12 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
         stored.source,
     }.toList();
     final request = (track: lookup, source: selection);
-    if (request != _request) {
+    if (request != _request ||
+        (!widget.preview && playbackItem != _normalPlaybackItem)) {
       _request = request;
       _resetPosition();
     }
+    _normalPlaybackItem = playbackItem;
     final result = ref.watch(resolvedLyricsProvider(request));
     final lyrics = result.isLoading ? null : result.value;
     if (!isCurrentTrack && !_showingSharedLine) {
@@ -434,6 +577,61 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
       }
     }
 
+    final shareRows = result.hasError ? null : _shareRows(lyrics);
+    final canShare = shareRows?.any((row) => row.selectable) ?? false;
+    return _shell(track, [
+      _grabber(),
+      _header(
+        track,
+        LyricsSourcePicker(
+          key: ValueKey((track.id, playbackItem.itemId, isCurrentTrack)),
+          selected: selection,
+          sources: sources,
+          onSelected: (source) {
+            if (source == selection) return;
+            if (isCurrentTrack) {
+              if (ref.read(lyricsPlaybackItemProvider) != playbackItem) return;
+              ref.read(lyricsSourceSelectionProvider.notifier).select(source);
+            } else {
+              setState(() => _previewSource = source);
+            }
+          },
+        ),
+        share: canShare ? () => _startImageSelection(lyrics!) : null,
+        shareUnavailable:
+            lyrics != null &&
+            _imagePolicy.source(lyrics.source) ==
+                LyricImageEligibility.unverified,
+      ),
+      const SizedBox(height: AppSpacing.sm),
+      Expanded(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            KeyedSubtree(
+              key: ValueKey((request, widget.preview ? null : playbackItem)),
+              child: _body(
+                result,
+                lyrics,
+                request: request,
+                isCurrentTrack: isCurrentTrack,
+              ),
+            ),
+            if (isCurrentTrack &&
+                _userScrolledManually &&
+                lyrics?.isSynchronized == true)
+              PositionedDirectional(
+                bottom: 8,
+                end: AppSpacing.lg,
+                child: _returnToLine(),
+              ),
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  Widget _shell(Track track, List<Widget> children) {
     final size = MediaQuery.sizeOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final sheetHeight = (size.height * 0.91).clamp(0.0, size.height - topInset);
@@ -449,62 +647,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
             SafeArea(
               top: false,
               minimum: const EdgeInsets.only(bottom: 8),
-              child: Column(
-                children: [
-                  _grabber(),
-                  _header(
-                    track,
-                    LyricsSourcePicker(
-                      key: ValueKey((
-                        track.id,
-                        playbackItem.itemId,
-                        isCurrentTrack,
-                      )),
-                      selected: selection,
-                      sources: sources,
-                      onSelected: (source) {
-                        if (source == selection) return;
-                        if (isCurrentTrack) {
-                          if (ref.read(lyricsPlaybackItemProvider) !=
-                              playbackItem) {
-                            return;
-                          }
-                          ref
-                              .read(lyricsSourceSelectionProvider.notifier)
-                              .select(source);
-                        } else {
-                          setState(() => _previewSource = source);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  Expanded(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        KeyedSubtree(
-                          key: ValueKey(request),
-                          child: _body(
-                            result,
-                            lyrics,
-                            request: request,
-                            isCurrentTrack: isCurrentTrack,
-                          ),
-                        ),
-                        if (isCurrentTrack &&
-                            _userScrolledManually &&
-                            lyrics?.isSynchronized == true)
-                          PositionedDirectional(
-                            bottom: 8,
-                            end: AppSpacing.lg,
-                            child: _returnToLine(),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+              child: Column(children: children),
             ),
           ],
         ),
@@ -553,7 +696,12 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
     ),
   );
 
-  Widget _header(Track track, Widget sourcePicker) => Padding(
+  Widget _header(
+    Track track,
+    Widget sourcePicker, {
+    required VoidCallback? share,
+    required bool shareUnavailable,
+  }) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
     child: Column(
       children: [
@@ -573,22 +721,20 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                 ),
               ),
             ),
-            CupertinoButton(
-              onPressed: () => Navigator.of(context).pop(),
-              minimumSize: const Size(44, 44),
-              padding: EdgeInsets.zero,
-              child: const LyricsGlass(
-                radius: 24,
-                child: SizedBox.square(
-                  dimension: 44,
-                  child: Icon(
-                    CupertinoIcons.xmark,
-                    semanticLabel: 'Close lyrics',
-                    color: CupertinoColors.white,
-                    size: 18,
-                  ),
-                ),
+            if (share != null || shareUnavailable) ...[
+              _headerButton(
+                CupertinoIcons.share,
+                shareUnavailable
+                    ? 'Share lyrics. Unavailable for this source'
+                    : 'Share lyrics',
+                share,
               ),
+              const SizedBox(width: 8),
+            ],
+            _headerButton(
+              CupertinoIcons.xmark,
+              'Close lyrics',
+              () => Navigator.of(context).pop(),
             ),
           ],
         ),
@@ -663,6 +809,28 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
       ],
     ),
   );
+
+  Widget _headerButton(IconData icon, String label, VoidCallback? action) =>
+      CupertinoButton(
+        onPressed: action,
+        minimumSize: const Size(44, 44),
+        padding: EdgeInsets.zero,
+        child: LyricsGlass(
+          radius: 24,
+          blur: icon != CupertinoIcons.share,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Icon(
+              icon,
+              semanticLabel: label,
+              color: action == null
+                  ? const Color(0xffc0b5cb)
+                  : CupertinoColors.white,
+              size: 18,
+            ),
+          ),
+        ),
+      );
 
   Widget _body(
     AsyncValue<TrackLyrics?> result,

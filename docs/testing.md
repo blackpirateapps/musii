@@ -120,3 +120,20 @@ Worker tests advance a fake clock to check exact access expiry, replay, and clea
 - On Android, verify automatic lyric matching for a line-timed and a word-timed song. Select four consecutive lines, try to select a fifth, and deselect from each end. Share plain lyrics with and without a timestamp. Try a source change, an unavailable provider and a retry. Verify the sender and recipient both see the actual permitted excerpt and label when it was selected manually.
 - Repeat as host, guest with playback controls, and guest with controls off. Open a card and cancel the shared seek. Change the active song right before a seek confirmation. Queue the same recording with two different timestamps and reorder it before playback. Confirm activation starts at each occurrence's offset, pause and resume follow the current room position, and expiry removes the cards while queued occurrences remain.
 - Run mixed-version checks with a previous APK in either role and repeat with a browser on the same Worker. Drop the connection before an acknowledgement and retry against replay. Hold an action sheet open until expiry. Verify saved state on Android and audible starts in the browser’s visible YouTube player. Use a GitHub Actions APK for device testing.
+
+## Lyrics image sharing
+
+Run the focused tests with fictional lyrics and generated artwork fixtures.
+
+```sh
+flutter test --no-pub test/unit/lyric_image_selection_test.dart test/unit/lyric_image_export_test.dart test/widget/lyric_image_card_test.dart test/widget/lyric_image_flow_test.dart test/widget/lyrics_sheet_test.dart test/widget/now_playing_stress_test.dart
+```
+
+The tests cover lyric occurrences and stanza gaps, source invalidation, selection across track changes, word timing, rights confirmation, preview settings, a small viewport with large text, file retention, and error recovery. The card tests compare the Flutter preview’s pixels to the decoded PNG and check all three output dimensions. To write synthetic preview and export screenshots, set `MUSII_LYRIC_IMAGE_SCREENSHOTS` to a writable directory. Optionally set `MUSII_LYRIC_IMAGE_FONT` to a local Roboto TTF for rendered text in the screenshots.
+
+Use the existing GitHub Actions APK workflow for Android checks. Prepare music, artwork and lyrics you have permission to share.
+
+- Play a library song and check that normal timed rows seek, auto-follow and the source menu still work. Use the Share button before the first line, during an active line and during an instrumental break. Long-press a synced, word-synced and plain line. Repeat from a nonplaying library preview and offline with local assets.
+- Select one and five lines, try a sixth, trim both ends, clear the range, and press system Back from both steps. Scroll manually before entering selection and verify position and follow behavior on return. Change the playback track while selecting and again during preview. Check the draft's captured song, then cancel back to the current lyrics. Repeat during background/resume and automatic advancement.
+- Verify all three PNG dimensions in Pictures/Musii. Compare them to the preview and inspect small-screen, large-font and TalkBack focus order, selection announcements, back navigation, gesture insets, and both app themes. Try each style, artwork consent, missing artwork and a long multilingual excerpt.
+- On Android 10 or newer, verify scoped gallery save. On Android 7–9, deny the storage request, grant it on retry, and confirm the actual gallery copy. Cancel the Android Sharesheet, then retry with available targets such as Instagram, Facebook or WhatsApp. Check that a target can open the PNG and the draft survives. On a low-memory device, try repeated export, returning from the chooser and backgrounding without audio interruption. Verify solo playback and repeat eligible and gated cases as Jam host and guest when available.

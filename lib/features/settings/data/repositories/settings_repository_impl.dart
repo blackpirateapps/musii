@@ -15,6 +15,8 @@ abstract class SettingsRepository {
   Future<void> setThemeMode(AppThemeMode mode);
   Future<String?> getHomeSource();
   Future<void> setHomeSource(String source);
+  Future<String?> getLyricImageOptions();
+  Future<void> setLyricImageOptions(String options);
   Future<bool> getInlineLyricsEnabled();
   Future<void> setInlineLyricsEnabled(bool enabled);
   Stream<bool> watchJamChatPreviewEnabled();
@@ -101,6 +103,13 @@ class SettingsRepositoryImpl implements SettingsRepository {
 
   @override
   Future<void> setHomeSource(String source) => _setValue('home_source', source);
+
+  @override
+  Future<String?> getLyricImageOptions() => _getValue('lyric_image_options');
+
+  @override
+  Future<void> setLyricImageOptions(String options) =>
+      _setValue('lyric_image_options', options);
 
   @override
   Future<bool> getInlineLyricsEnabled() async {

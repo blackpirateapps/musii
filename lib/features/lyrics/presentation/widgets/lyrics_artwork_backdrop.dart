@@ -21,6 +21,33 @@ class LyricsArtworkPalette {
   final Color midtone;
   final Color accent;
 
+  static Future<LyricsArtworkPalette?> fromImage(ui.Image source) async {
+    const size = 32;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawImageRect(
+      source,
+      Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
+      Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+      Paint()..filterQuality = ui.FilterQuality.medium,
+    );
+    final picture = recorder.endRecording();
+    final ui.Image pixels;
+    try {
+      pixels = await picture.toImage(size, size);
+    } finally {
+      picture.dispose();
+    }
+    try {
+      final bytes = await pixels.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      return bytes == null ? null : fromPixels(bytes);
+    } finally {
+      pixels.dispose();
+    }
+  }
+
   static LyricsArtworkPalette? fromPixels(ByteData pixels) {
     final colors = <int, ({int count, int red, int green, int blue})>{};
     for (var index = 0; index + 3 < pixels.lengthInBytes; index += 4) {
@@ -259,31 +286,7 @@ class _ArtworkPaletteViewState extends State<_ArtworkPaletteView> {
     }
     if (info == null) return null;
     try {
-      const size = 32;
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      final source = info.image;
-      canvas.drawImageRect(
-        source,
-        Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
-        Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
-        Paint()..filterQuality = ui.FilterQuality.medium,
-      );
-      final picture = recorder.endRecording();
-      final ui.Image pixels;
-      try {
-        pixels = await picture.toImage(size, size);
-      } finally {
-        picture.dispose();
-      }
-      try {
-        final bytes = await pixels.toByteData(
-          format: ui.ImageByteFormat.rawStraightRgba,
-        );
-        return bytes == null ? null : LyricsArtworkPalette.fromPixels(bytes);
-      } finally {
-        pixels.dispose();
-      }
+      return await LyricsArtworkPalette.fromImage(info.image);
     } finally {
       info.dispose();
     }
