@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#100b10">
+  <meta name="theme-color" content="#111111">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="You've been invited to a Musii Jam. Listen in sync, share the queue and chat with friends. Get Musii for Android.">
   <meta property="og:title" content="You’re invited to a Musii Jam">
@@ -15,38 +15,46 @@
 <body>
   <header class="wrap top" id="top">
     <span class="brand" aria-label="Musii">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="brand-mark" aria-hidden="true"></span>
       <span>musii<span class="brand-dot">.</span></span>
     </span>
     <a class="header-download" href="https://github.com/blackpirateapps/musii/releases/latest/download/app-arm64-v8a-release.apk">Get Musii</a>
   </header>
 
   <main>
-    <section class="hero-shell" aria-labelledby="invite-heading">
-      <div class="wrap hero">
-        <div class="hero-copy">
-          <p class="invite-label">You’ve been invited to a Jam</p>
-          <h1 id="invite-heading">Good music. <span>Better together.</span></h1>
-          <p class="lede">Join your friends in Musii. Listen to the same song at the same time, take turns picking tracks, and make every moment a little more memorable.</p>
-          <a class="cta" id="hero-download" href="https://github.com/blackpirateapps/musii/releases/latest/download/app-arm64-v8a-release.apk">
-            <span class="download-icon" aria-hidden="true"></span> Download Musii for Android
-          </a>
-          <p class="download-note">Android APK · ARM64 <span aria-hidden="true">·</span> <button class="text-button" type="button" data-dialog="build-dialog">Other versions</button></p>
-          <p class="existing">Already have Musii? <button class="text-button" type="button" data-dialog="join-dialog">Join the Jam</button></p>
-        </div>
+    <section class="wrap hero" aria-labelledby="invite-heading">
+      <div class="hero-copy">
+        <p class="invite-label">You’ve been invited to a Jam</p>
+        <h1 id="invite-heading">good music. <span>better together.</span></h1>
+        <p class="lede">Same song. Same time. Different places.</p>
+      </div>
 
-        <div class="phones">
-          <div class="orbits" aria-hidden="true"></div>
-          <button class="phone phone-chat" type="button" aria-label="View Musii room chat screenshot" data-screenshot>
-            <img src="./invite-images/room-chat.webp" width="738" height="1378" alt="Musii room chat with a shared lyric moment">
-          </button>
-          <button class="phone phone-queue" type="button" aria-label="View Musii Jam queue screenshot" data-screenshot>
-            <img src="./invite-images/jam-queue.webp" width="738" height="1359" alt="Musii Jam with guest controls, a shared queue, and live reactions" fetchpriority="high">
-          </button>
-          <span class="sync-tag"><span aria-hidden="true">♫</span> In sync, always.</span>
-          <span class="reaction-tag" aria-hidden="true">❤️ 🔥 👏</span>
-          <span class="photo-caption">Tap a screen to explore</span>
+      <div class="poster">
+        <img class="poster-photo" src="./invite-images/listening.webp" width="768" height="768" alt="Black-and-white portrait of a woman listening through over-ear headphones" fetchpriority="high">
+        <p class="pass-aux">Pass<br>the aux</p>
+        <span class="poster-scribble" aria-hidden="true"></span>
+        <div class="sync-card" role="group" aria-label="Demo playback">
+          <div class="sync-title">
+            <span class="waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span>in sync.</span>
+          </div>
+          <input type="range" id="poster-progress" min="0" max="100" step="0.5" value="52" aria-label="Demo playback position">
+          <div class="sync-controls">
+            <button type="button" id="poster-previous" aria-label="Previous demo track"><span class="skip-icon previous" aria-hidden="true"></span></button>
+            <button type="button" id="poster-play" aria-label="Pause poster preview"><span class="poster-play-icon" aria-hidden="true"></span></button>
+            <button type="button" id="poster-next" aria-label="Next demo track"><span class="skip-icon" aria-hidden="true"></span></button>
+          </div>
+          <span class="listeners" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="visually-hidden" id="poster-track-title" aria-live="polite"></span>
         </div>
+      </div>
+
+      <div class="hero-actions">
+        <a class="cta" id="hero-download" href="https://github.com/blackpirateapps/musii/releases/latest/download/app-arm64-v8a-release.apk">
+          <span class="download-icon" aria-hidden="true"></span> Download for Android
+        </a>
+        <p class="download-note">Android APK · ARM64 <span aria-hidden="true">·</span> <button class="text-button" type="button" data-dialog="build-dialog">Other versions</button></p>
+        <p class="existing">Already have Musii? <button class="text-button" type="button" data-dialog="join-dialog">Join the Jam</button></p>
       </div>
     </section>
 
@@ -85,10 +93,10 @@
             <div class="preview-heading"><strong>Jam room</strong><span>Interactive demo</span></div>
             <div class="track">
               <span class="track-art" aria-hidden="true">♫</span>
-              <div><strong>After the Glow</strong><small>Demo track</small></div>
+              <div><strong id="demo-track-title">After the Glow</strong><small>Demo track</small></div>
               <button class="play" type="button" id="demo-play" aria-label="Pause simulated playback"><span aria-hidden="true">Ⅱ</span></button>
             </div>
-            <progress id="demo-progress" value="34" max="100" aria-label="Simulated track progress"></progress>
+            <progress id="demo-progress" value="52" max="100" aria-label="Simulated track progress"></progress>
             <p class="preview-meta" id="play-status" role="status">Playing in sync</p>
             <div class="preview-heading queue-heading"><strong>Up next</strong><span>Shared queue</span></div>
             <ul class="queue">
@@ -163,6 +171,17 @@
         <article><span aria-hidden="true">♬</span><h3>Everybody gets a turn</h3><p>Use Song Turn to give a friend the next pick. The host decides whether guests can control playback.</p></article>
         <article><span aria-hidden="true">♡</span><h3>React in the moment</h3><p>Send a heart, fire, or applause without interrupting the music.</p></article>
         <article><span aria-hidden="true">❞</span><h3>Share more than a song</h3><p>Drop a song moment in room chat so friends can jump to the exact part you loved.</p></article>
+      </div>
+
+      <div class="app-screens">
+        <button type="button" aria-label="View Musii Jam queue screenshot" data-screenshot>
+          <img src="./invite-images/jam-queue.webp" width="738" height="1359" alt="Musii Jam with guest controls, a shared queue, and live reactions" loading="lazy">
+          <span>Shared queue</span>
+        </button>
+        <button type="button" aria-label="View Musii room chat screenshot" data-screenshot>
+          <img src="./invite-images/room-chat.webp" width="738" height="1378" alt="Musii room chat with a shared lyric moment" loading="lazy">
+          <span>Room chat</span>
+        </button>
       </div>
     </section>
 

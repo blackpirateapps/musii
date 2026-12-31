@@ -13,11 +13,21 @@ test('mobile invite previews Jam features and preserves the original link for jo
   const response = await page.goto(invite);
   expect(response?.status()).toBe(200);
   expect(response?.headers()['referrer-policy']).toBe('no-referrer');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Good music. Better together.');
-  await expect(page.getByRole('link', { name: 'Download Musii for Android' })).toHaveAttribute(
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('good music. better together.');
+  const portrait = page.getByRole('img', { name: /woman listening through over-ear headphones/ });
+  await expect.poll(() => portrait.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(768);
+  await expect(page.getByRole('link', { name: 'Download for Android' })).toHaveAttribute(
     'href', 'https://github.com/blackpirateapps/musii/releases/latest/download/app-arm64-v8a-release.apk',
   );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+
+  await page.getByRole('button', { name: 'Pause poster preview' }).click();
+  await page.getByRole('button', { name: 'Next demo track' }).click();
+  await expect(page.getByRole('tabpanel')).toContainText('Paper Sun');
+  await expect(page.getByRole('slider', { name: 'Demo playback position' })).toHaveValue('0');
+  await page.getByRole('button', { name: 'Previous demo track' }).click();
+  await expect(page.getByRole('tabpanel')).toContainText('After the Glow');
+  await page.getByRole('button', { name: 'Play poster preview' }).click();
 
   await page.getByRole('button', { name: 'Other versions' }).click();
   const builds = page.getByRole('dialog', { name: 'Choose your APK' });

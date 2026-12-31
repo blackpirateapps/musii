@@ -50,22 +50,45 @@ for (const [index, tab] of tabs.entries()) {
 }
 
 const play = element<HTMLButtonElement>('demo-play');
+const posterPlay = element<HTMLButtonElement>('poster-play');
 const playingStatus = element('play-status');
 const progress = element<HTMLProgressElement>('demo-progress');
-const listenPanel = element('listen-panel');
+const posterProgress = element<HTMLInputElement>('poster-progress');
+const demoTrackTitle = element('demo-track-title');
+const posterTrackTitle = element('poster-track-title');
+const demoTracks = ['After the Glow', 'Paper Sun', 'Slow Motion'];
+let demoTrack = 0;
 let playing = true;
 
-play.addEventListener('click', () => {
+function togglePlayback() {
   playing = !playing;
   play.setAttribute('aria-label', playing ? 'Pause simulated playback' : 'Play simulated playback');
+  posterPlay.setAttribute('aria-label', playing ? 'Pause poster preview' : 'Play poster preview');
+  posterPlay.toggleAttribute('data-paused', !playing);
   play.firstElementChild!.textContent = playing ? 'Ⅱ' : '▶';
   playingStatus.textContent = playing ? 'Playing in sync' : 'Paused together';
-});
+}
+
+function setProgress(position: number) {
+  progress.value = position;
+  posterProgress.valueAsNumber = position;
+}
+
+function skipDemoTrack(direction: number) {
+  demoTrack = (demoTrack + direction + demoTracks.length) % demoTracks.length;
+  demoTrackTitle.textContent = demoTracks[demoTrack];
+  posterTrackTitle.textContent = 'Demo track: ' + demoTracks[demoTrack];
+  setProgress(0);
+}
+
+play.addEventListener('click', togglePlayback);
+posterPlay.addEventListener('click', togglePlayback);
+posterProgress.addEventListener('input', () => setProgress(posterProgress.valueAsNumber));
+element('poster-previous').addEventListener('click', () => skipDemoTrack(-1));
+element('poster-next').addEventListener('click', () => skipDemoTrack(1));
 
 window.setInterval(() => {
-  if (playing && !listenPanel.hidden && !document.hidden) {
-    progress.value = (progress.value + .5) % progress.max;
-  }
+  if (playing && !document.hidden) setProgress((progress.value + .5) % progress.max);
 }, 1000);
 
 const extraTrack = element('demo-extra-track');
