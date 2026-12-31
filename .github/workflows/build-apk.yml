@@ -89,12 +89,18 @@ jobs:
       - name: Build APKs per architecture
         env:
           MUSII_JAM_BASE_URL: ${{ inputs.jam-base-url || vars.MUSII_JAM_BASE_URL }}
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_PLAYLIST_IMPORT_APPROVED: ${{ vars.SPOTIFY_PLAYLIST_IMPORT_APPROVED }}
         run: |
-          jam_args=()
+          build_args=()
           if [[ -n "$MUSII_JAM_BASE_URL" ]]; then
-            jam_args+=("--dart-define=MUSII_JAM_BASE_URL=$MUSII_JAM_BASE_URL")
+            build_args+=("--dart-define=MUSII_JAM_BASE_URL=$MUSII_JAM_BASE_URL")
           fi
-          flutter build apk --release --split-per-abi "${jam_args[@]}"
+          if [[ "$SPOTIFY_PLAYLIST_IMPORT_APPROVED" == true && -n "$SPOTIFY_CLIENT_ID" ]]; then
+            build_args+=("--dart-define=SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID")
+            build_args+=("--dart-define=SPOTIFY_PLAYLIST_IMPORT_APPROVED=true")
+          fi
+          flutter build apk --release --split-per-abi "${build_args[@]}"
 
       - name: Verify architecture and media notification icons in each APK
         shell: bash

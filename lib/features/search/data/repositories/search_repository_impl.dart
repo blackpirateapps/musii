@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/database/app_database.dart';
@@ -87,6 +88,49 @@ class SearchRepositoryImpl implements SearchRepository {
           _resolveArtworkPath(row.albumName, row.albumArtist) ??
           _resolveArtworkPath(row.albumName, row.artistName),
     );
+  }
+
+  Future<List<Track>> searchIndexedDriveSongs(
+    String query, {
+    required String sourceId,
+  }) async {
+    final relevance = SearchRelevance(query);
+    final token = MetadataNormalizationService.searchKey(query)
+        .split(' ')
+        .where((word) => word.isNotEmpty)
+        .firstOrNull;
+    if (token == null) return [];
+    final tracks = _database.tracks;
+    final sources = _database.trackSources;
+    final rows =
+        await (_database.select(tracks).join([
+                innerJoin(sources, sources.trackId.equalsExp(tracks.id)),
+              ])
+              ..where(
+                sources.sourceId.equals(sourceId) &
+                    tracks.driveFileId.isNotNull() &
+                    (tracks.normalizedTitle.contains(token) |
+                        tracks.artistName.lower().contains(token)),
+              )
+              ..orderBy([
+                OrderingTerm.desc(
+                  tracks.normalizedTitle.equals(
+                    MetadataNormalizationService.searchKey(query),
+                  ),
+                ),
+                OrderingTerm.asc(tracks.id),
+              ])
+              ..limit(80))
+            .get();
+    return _rank(
+      rows.map((row) => row.readTable(tracks)).toList(),
+      title: (row) => row.normalizedTitle,
+      score: (row) => math.max(
+        relevance.score(row.title),
+        relevance.score('${row.title} ${row.artistName ?? ''}'),
+      ),
+      map: _mapDbTrackToEntity,
+    ).take(20).toList();
   }
 
   @override

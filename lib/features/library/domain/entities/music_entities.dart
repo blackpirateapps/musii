@@ -19,6 +19,7 @@ class Track {
   final int? discNumber;
   final int? year;
   final int durationMs;
+  final bool? explicit;
   final int? bitrate;
   final int? sampleRate;
   final int? bitDepth;
@@ -51,6 +52,7 @@ class Track {
     this.discNumber,
     this.year,
     this.durationMs = 0,
+    this.explicit,
     this.bitrate,
     this.sampleRate,
     this.bitDepth,
@@ -87,6 +89,7 @@ class Track {
     int? discNumber,
     int? year,
     int? durationMs,
+    bool? explicit,
     int? bitrate,
     int? sampleRate,
     int? bitDepth,
@@ -119,6 +122,7 @@ class Track {
       discNumber: discNumber ?? this.discNumber,
       year: year ?? this.year,
       durationMs: durationMs ?? this.durationMs,
+      explicit: explicit ?? this.explicit,
       bitrate: bitrate ?? this.bitrate,
       sampleRate: sampleRate ?? this.sampleRate,
       bitDepth: bitDepth ?? this.bitDepth,

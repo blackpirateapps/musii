@@ -53,19 +53,26 @@ extension TrackAudioVersion on TrackRow {
     PendingScrobbles,
     ScrobbleHistory,
     PendingListenBrainzListens,
+    PlaylistImportJobs,
+    PlaylistImportEntries,
+    PlaylistUnavailableEntries,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 20;
 
   @override
   MigrationStrategy get migration {
     return MigrationStrategy(
       onCreate: (Migrator m) async {
         await m.createAll();
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_playlist_import_source '
+          'ON playlist_import_jobs(source_key, updated_at);',
+        );
         // Create indexes for fast search and relations
         await customStatement(
           'CREATE INDEX IF NOT EXISTS idx_tracks_search ON tracks(normalized_title, artist_name, album_name);',
@@ -287,11 +294,46 @@ class AppDatabase extends _$AppDatabase {
             !await _columnExists('playlists', 'youtube_playlist_id')) {
           await m.addColumn(playlists, playlists.youtubePlaylistId);
         }
+        if (from < 20) {
+          await _createTableSafely(m, playlistImportJobs);
+          await _createTableSafely(m, playlistImportEntries);
+          await _createTableSafely(m, playlistUnavailableEntries);
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_playlist_import_source '
+            'ON playlist_import_jobs(source_key, updated_at);',
+          );
+        }
       },
       beforeOpen: (details) async {
         await customStatement('PRAGMA foreign_keys = ON');
       },
     );
+  }
+
+  Future<int> compactPlaylistTrackOrder(String playlistId) async {
+    final remaining =
+        await (select(playlistTracks)
+              ..where((row) => row.playlistId.equals(playlistId))
+              ..orderBy([(row) => OrderingTerm.asc(row.sortOrder)]))
+            .get();
+    final unavailable =
+        await (select(playlistUnavailableEntries)
+              ..where((row) => row.playlistId.equals(playlistId))
+              ..limit(1))
+            .getSingleOrNull();
+    if (unavailable == null) {
+      await batch((batch) {
+        for (final (index, item) in remaining.indexed) {
+          if (item.sortOrder == index) continue;
+          batch.update(
+            playlistTracks,
+            PlaylistTracksCompanion(sortOrder: Value(index)),
+            where: (row) => row.id.equals(item.id),
+          );
+        }
+      });
+    }
+    return remaining.length;
   }
 
   Future<bool> _tableExists(String tableName) async {

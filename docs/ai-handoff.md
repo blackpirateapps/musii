@@ -1,6 +1,6 @@
 # Musii — AI Engineering Handoff Document
 
-> **Document Version**: 1.33.0
+> **Document Version**: 1.34.0
 > **Target Audience**: Incoming AI Coding Assistants & Human Software Engineers  
 > **Last Verified**: 2026-12-29 on permanent Musii accounts
 > **App Identifier**: `com.blackpirateapps.musii`  
@@ -35,7 +35,7 @@ The codebase strictly adheres to standard four-layer Clean Architecture:
    - `constants/app_constants.dart`: Design tokens (`AppRadii`, `AppSpacing`, `AppAudioConstants`, `AppGreeting`).
    - `filesystem/app_file_system.dart`: Centralized cache directory management, `.partial` file staging, and atomic commits.
    - `storage/secure_credential_store.dart`: Abstract `SecureCredentialStore` with hardware-backed Android Keystore (`FlutterSecureStorage`) and in-memory test store.
-   - `database/`: Drift SQLite setup with schema v19, linked YouTube Music playlists, provider-scoped album favourites, ListenBrainz storage, local YouTube Music collections, and downloaded collection membership.
+   - `database/`: Drift SQLite setup with schema v20, import jobs and unavailable playlist entries, linked YouTube Music playlists, provider-scoped album favourites, ListenBrainz storage, local YouTube Music collections, and downloaded collection membership.
 2. **Domain (`lib/features/*/domain/`)**:
    - Pure Dart entities (`Track`, `Album`, `Artist`, `Genre`, `Playlist`, `CacheEntry`, `PlayerStateSnapshot`, `TrackLyrics`, `LyricLine`, `LyricWord`, `LyricSource`, `SyncProgress`, `SyncPhase`, `SyncCancellationToken`).
    - Repository interfaces declaring business contracts (`MusicLibraryRepository`, `GoogleDriveRepository`, `CacheRepository`, `PlaybackRepository`, `LyricsRepository`, `PlaylistRepository`, etc.).
@@ -687,3 +687,11 @@ Library lyrics from embedded tags and sidecar files require per-draft confirmati
 The preview scales the same recorded Flutter canvas that produces the opaque 1080 px PNG. Story, Square and Portrait are 1920, 1080 and 1350 px tall respectively. The renderer fits complete logical lines with measured text, a 36 px floor, and a reserved footer and Story safe area. Artwork is decoded at bounded size. Now Playing adds a static time and progress indicator when the selected line has a real timestamp within a known duration. [Card renderer](../lib/features/lyrics/presentation/sharing/lyric_card.dart)
 
 The `musii/lyric_images` channel uses Android's Sharesheet with `image/png` and a private FileProvider rooted in `cache/lyric_images`. Android 10 and up save through MediaStore to Pictures/Musii. Android 7–9 request legacy write permission only on Save and register the completed image with the scanner. AppFileSystem atomically commits neutral-name PNGs. Each export prunes owned files at least 24 hours old and enforces a 48 MiB ceiling without evicting recent shares. Gallery copies are outside that cache. Cancelling the chooser keeps the draft and leaves the share file available for asynchronous readers. [Android bridge](../android/app/src/main/kotlin/com/blackpirateapps/musii/LyricImagePlugin.kt) · [Export service](../lib/features/lyrics/data/lyric_image_export.dart) · [Verification](testing.md#lyrics-image-sharing)
+
+## Playlist imports
+
+Library → Playlists → Add Playlist opens the existing creation form or the import flow. The file adapter reads Spotify JSON exports, CSV and EXTINF playlists through Android's document picker. Approved builds can also pull playlist metadata through Spotify's official read-only PKCE flow. Each selected playlist has a separate preview, draft and outcome. [Setup, file formats and Spotify callback](playlist-import.md)
+
+The coordinator owns matching, checkpoint recovery, manual decisions and commit. It uses the existing public YouTube Music catalog and account-scoped Drive index, with one active matching worker. Drift v20 stores source ordinals and keeps unavailable entries outside the track catalog and playback queue. Local save is idempotent within a job. The optional private YouTube Music destination records its pending write, verified remote ID and ordered add progress. Recovery checks the original YouTube Music session and remote sequence before proceeding. [Coordinator](../lib/features/playlist_import/data/playlist_import_coordinator.dart) · [Migration and recovery](playlist-import.md#drift-v20)
+
+The handoff covers deterministic verification. Live Spotify access still depends on the configured Client ID, app tier, and user eligibility. Device browser callback, native file picking, app lifecycle and live YouTube Music writes require the Android smoke test. [Playlist import verification](testing.md#playlist-import)

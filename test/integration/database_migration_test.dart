@@ -409,7 +409,7 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           ),
-          19,
+          20,
         );
       },
     );
@@ -435,7 +435,89 @@ void main() {
     });
 
     test(
-      'fresh database creation initializes at schemaVersion 19 with all tables',
+      'v19 import migration preserves linked playlists and repeated membership',
+      () async {
+        final file = createDbFile('v19_to_v20.sqlite');
+        final previous = AppDatabase(NativeDatabase(file));
+        final date = DateTime.utc(2026);
+        await previous
+            .into(previous.playlists)
+            .insert(
+              PlaylistsCompanion.insert(
+                id: 'legacy',
+                name: 'Existing',
+                youtubePlaylistId: const Value('remote'),
+                trackCount: const Value(2),
+                createdAt: date,
+                updatedAt: date,
+              ),
+            );
+        await previous
+            .into(previous.tracks)
+            .insert(
+              TracksCompanion.insert(
+                id: 'youtube_fixture',
+                youtubeVideoId: const Value('Fixture0001'),
+                sourceId: 'source_youtube_music',
+                title: 'Fixture',
+                normalizedTitle: 'fixture',
+                createdAt: date,
+                updatedAt: date,
+              ),
+            );
+        for (var order = 0; order < 2; order++) {
+          await previous
+              .into(previous.playlistTracks)
+              .insert(
+                PlaylistTracksCompanion.insert(
+                  id: 'entry_$order',
+                  playlistId: 'legacy',
+                  trackId: 'youtube_fixture',
+                  sortOrder: order,
+                  addedAt: date,
+                ),
+              );
+        }
+        await previous.customStatement('DROP TABLE playlist_import_entries');
+        await previous.customStatement(
+          'DROP TABLE playlist_unavailable_entries',
+        );
+        await previous.customStatement('DROP TABLE playlist_import_jobs');
+        await previous.customStatement('PRAGMA user_version = 19');
+        await previous.close();
+
+        final migrated = AppDatabase(NativeDatabase(file));
+        addTearDown(migrated.close);
+        expect(
+          (await migrated.select(migrated.playlists).getSingle())
+              .youtubePlaylistId,
+          'remote',
+        );
+        final entries = await (migrated.select(
+          migrated.playlistTracks,
+        )..orderBy([(row) => OrderingTerm.asc(row.sortOrder)])).get();
+        expect(entries.map((row) => row.id), ['entry_0', 'entry_1']);
+        expect(entries.map((row) => row.trackId), [
+          'youtube_fixture',
+          'youtube_fixture',
+        ]);
+        expect(
+          await migrated.select(migrated.playlistImportJobs).get(),
+          isEmpty,
+        );
+        expect(
+          await migrated.select(migrated.playlistUnavailableEntries).get(),
+          isEmpty,
+        );
+        expect(
+          await migrated.customSelect('PRAGMA foreign_key_check').get(),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'fresh database creation initializes at schemaVersion 20 with all tables',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -453,7 +535,7 @@ void main() {
         final userVersionResult = await db
             .customSelect('PRAGMA user_version;')
             .getSingle();
-        expect(userVersionResult.read<int>('user_version'), 19);
+        expect(userVersionResult.read<int>('user_version'), 20);
       },
     );
 
@@ -478,7 +560,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 19);
+      expect(uvResult.read<int>('user_version'), 20);
 
       // Verify columns in discovered_files exist and can be inserted/selected
       final now = DateTime.now();
@@ -562,7 +644,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 19);
+      expect(uvResult.read<int>('user_version'), 20);
     });
 
     test('migration from schema v5 (with legacy discovered_files without is_processed) to v13', () async {
@@ -586,7 +668,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 19);
+      expect(uvResult.read<int>('user_version'), 20);
 
       // Ensure newly added columns can be written and read
       final now = DateTime.now();
@@ -655,7 +737,7 @@ void main() {
       final uvResult = await db
           .customSelect('PRAGMA user_version;')
           .getSingle();
-      expect(uvResult.read<int>('user_version'), 19);
+      expect(uvResult.read<int>('user_version'), 20);
     });
 
     test('idempotency: re-running onUpgrade with existing tables/columns does not error', () async {

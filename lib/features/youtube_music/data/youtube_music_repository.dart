@@ -286,9 +286,17 @@ class YouTubeMusicRepository {
   Future<YouTubeMusicSearchPage> searchSongs(
     String query, {
     String? nextPage,
+    bool resolveAlbumNames = true,
+    bool importEligibleOnly = false,
   }) async {
-    final page = await _client.searchSongs(query, nextPage: nextPage);
-    final albums = await _resolveAlbums(page.tracks);
+    final page = await _client.searchSongs(
+      query,
+      nextPage: nextPage,
+      importEligibleOnly: importEligibleOnly,
+    );
+    final albums = resolveAlbumNames
+        ? await _resolveAlbums(page.tracks)
+        : const <String, String>{};
     return (
       tracks: [
         for (final song in page.tracks) _toTrack(song, albums[song.videoId]),
@@ -432,6 +440,7 @@ class YouTubeMusicRepository {
     artistName: details.artist,
     albumName: details.albumName ?? albumFallback,
     durationMs: details.durationMs,
+    explicit: details.explicit,
     artworkUrl: details.artworkUrl,
   );
 

@@ -46,7 +46,7 @@ final class YouTubeMusicCatalog {
     private static final Pattern CHART_COUNTRY =
         Pattern.compile("explore_charts_country_menu_[0-9]+([A-Z]{2}) ");
 
-    Map<String, Object> searchSongs(String query, String nextPage)
+    Map<String, Object> searchSongs(String query, String nextPage, boolean importEligibleOnly)
             throws IOException, ExtractionException {
         if (query.trim().isEmpty()) return Collections.singletonMap("tracks", List.of());
         JsonObject response = request("search", nextPage == null ? "query" : null,
@@ -55,7 +55,9 @@ final class YouTubeMusicCatalog {
         Set<String> seen = new HashSet<>();
         for (Map<String, Object> shelf : readShelves(response)) {
             for (Object value : (List<?>) shelf.get("tracks")) {
-                if (value instanceof Map<?, ?> track && seen.add((String) track.get("videoId"))) {
+                if (value instanceof Map<?, ?> track
+                        && (!importEligibleOnly || Boolean.TRUE.equals(track.get("importEligible")))
+                        && seen.add((String) track.get("videoId"))) {
                     tracks.add(track);
                 }
             }
@@ -1057,7 +1059,40 @@ final class YouTubeMusicCatalog {
                 .getObject("musicResponsiveListItemFixedColumnRenderer").getObject("text")));
         }
         if (duration == 0) duration = durationSeconds(subtitleParts[subtitleParts.length - 1]);
-        return song(id, name, subtitle, albumName(row), artwork, duration);
+        String album = albumName(row);
+        Map<String, Object> result = song(id, name, subtitle, album, artwork, duration);
+        result.put("importEligible", eligibleImportSong(row, title, album));
+        for (Object badge : row.getArray("badges")) {
+            if (!(badge instanceof JsonObject value)) continue;
+            String type = value.getObject("musicInlineBadgeRenderer").getObject("icon")
+                .getString("iconType", "");
+            if ("MUSIC_EXPLICIT_BADGE".equals(type)) {
+                result.put("explicit", true);
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static boolean eligibleImportSong(JsonObject row, JsonObject title, String album) {
+        if ("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT".equals(row.getString("musicItemRendererDisplayPolicy", ""))
+                || !row.getBoolean("isPlayable", true)) return false;
+
+        List<JsonObject> endpoints = new ArrayList<>();
+        endpoints.add(row.getObject("navigationEndpoint"));
+        JsonObject overlay = row.getObject("overlay");
+        if (overlay.isEmpty()) overlay = row.getObject("thumbnailOverlay");
+        endpoints.add(overlay.getObject("musicItemThumbnailOverlayRenderer")
+            .getObject("content").getObject("musicPlayButtonRenderer").getObject("playNavigationEndpoint"));
+        for (Object run : title.getArray("runs")) {
+            if (run instanceof JsonObject textRun) endpoints.add(textRun.getObject("navigationEndpoint"));
+        }
+        for (JsonObject endpoint : endpoints) {
+            String type = endpoint.getObject("watchEndpoint").getObject("watchEndpointMusicSupportedConfigs")
+                .getObject("watchEndpointMusicConfig").getString("musicVideoType", "");
+            if (!type.isEmpty()) return "MUSIC_VIDEO_TYPE_ATV".equals(type);
+        }
+        return album != null;
     }
 
     private static String albumName(JsonObject row) {

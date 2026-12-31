@@ -161,6 +161,7 @@ internal class YouTubeMusicPlugin : FlutterPlugin, ActivityAware, MethodChannel.
                     "searchSongs" -> catalog.searchSongs(
                         call.argument<String>("query").orEmpty(),
                         call.argument<String>("nextPage"),
+                        call.argument<Boolean>("importEligibleOnly") == true,
                     )
                     else -> catalog.search(
                         call.argument<String>("query").orEmpty(),

@@ -16736,6 +16736,1810 @@ class PendingListenBrainzListensCompanion
   }
 }
 
+class $PlaylistImportJobsTable extends PlaylistImportJobs
+    with TableInfo<$PlaylistImportJobsTable, ImportJobRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PlaylistImportJobsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceKeyMeta = const VerificationMeta(
+    'sourceKey',
+  );
+  @override
+  late final GeneratedColumn<String> sourceKey = GeneratedColumn<String>(
+    'source_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _spotifyIdMeta = const VerificationMeta(
+    'spotifyId',
+  );
+  @override
+  late final GeneratedColumn<String> spotifyId = GeneratedColumn<String>(
+    'spotify_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sourceAccountMeta = const VerificationMeta(
+    'sourceAccount',
+  );
+  @override
+  late final GeneratedColumn<String> sourceAccount = GeneratedColumn<String>(
+    'source_account',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _optionsMeta = const VerificationMeta(
+    'options',
+  );
+  @override
+  late final GeneratedColumn<String> options = GeneratedColumn<String>(
+    'options',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _playlistIdMeta = const VerificationMeta(
+    'playlistId',
+  );
+  @override
+  late final GeneratedColumn<String> playlistId = GeneratedColumn<String>(
+    'playlist_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES playlists (id) ON DELETE SET NULL',
+    ),
+  );
+  static const VerificationMeta _remotePlaylistIdMeta = const VerificationMeta(
+    'remotePlaylistId',
+  );
+  @override
+  late final GeneratedColumn<String> remotePlaylistId = GeneratedColumn<String>(
+    'remote_playlist_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _remoteOperationMeta = const VerificationMeta(
+    'remoteOperation',
+  );
+  @override
+  late final GeneratedColumn<String> remoteOperation = GeneratedColumn<String>(
+    'remote_operation',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _remoteSessionMeta = const VerificationMeta(
+    'remoteSession',
+  );
+  @override
+  late final GeneratedColumn<String> remoteSession = GeneratedColumn<String>(
+    'remote_session',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _addedMeta = const VerificationMeta('added');
+  @override
+  late final GeneratedColumn<int> added = GeneratedColumn<int>(
+    'added',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _retainedMeta = const VerificationMeta(
+    'retained',
+  );
+  @override
+  late final GeneratedColumn<int> retained = GeneratedColumn<int>(
+    'retained',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _skippedMeta = const VerificationMeta(
+    'skipped',
+  );
+  @override
+  late final GeneratedColumn<int> skipped = GeneratedColumn<int>(
+    'skipped',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _duplicatesMeta = const VerificationMeta(
+    'duplicates',
+  );
+  @override
+  late final GeneratedColumn<int> duplicates = GeneratedColumn<int>(
+    'duplicates',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    sourceKey,
+    spotifyId,
+    sourceAccount,
+    name,
+    status,
+    options,
+    updatedAt,
+    playlistId,
+    remotePlaylistId,
+    remoteOperation,
+    remoteSession,
+    added,
+    retained,
+    skipped,
+    duplicates,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'playlist_import_jobs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImportJobRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('source_key')) {
+      context.handle(
+        _sourceKeyMeta,
+        sourceKey.isAcceptableOrUnknown(data['source_key']!, _sourceKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceKeyMeta);
+    }
+    if (data.containsKey('spotify_id')) {
+      context.handle(
+        _spotifyIdMeta,
+        spotifyId.isAcceptableOrUnknown(data['spotify_id']!, _spotifyIdMeta),
+      );
+    }
+    if (data.containsKey('source_account')) {
+      context.handle(
+        _sourceAccountMeta,
+        sourceAccount.isAcceptableOrUnknown(
+          data['source_account']!,
+          _sourceAccountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_statusMeta);
+    }
+    if (data.containsKey('options')) {
+      context.handle(
+        _optionsMeta,
+        options.isAcceptableOrUnknown(data['options']!, _optionsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_optionsMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('playlist_id')) {
+      context.handle(
+        _playlistIdMeta,
+        playlistId.isAcceptableOrUnknown(data['playlist_id']!, _playlistIdMeta),
+      );
+    }
+    if (data.containsKey('remote_playlist_id')) {
+      context.handle(
+        _remotePlaylistIdMeta,
+        remotePlaylistId.isAcceptableOrUnknown(
+          data['remote_playlist_id']!,
+          _remotePlaylistIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('remote_operation')) {
+      context.handle(
+        _remoteOperationMeta,
+        remoteOperation.isAcceptableOrUnknown(
+          data['remote_operation']!,
+          _remoteOperationMeta,
+        ),
+      );
+    }
+    if (data.containsKey('remote_session')) {
+      context.handle(
+        _remoteSessionMeta,
+        remoteSession.isAcceptableOrUnknown(
+          data['remote_session']!,
+          _remoteSessionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('added')) {
+      context.handle(
+        _addedMeta,
+        added.isAcceptableOrUnknown(data['added']!, _addedMeta),
+      );
+    }
+    if (data.containsKey('retained')) {
+      context.handle(
+        _retainedMeta,
+        retained.isAcceptableOrUnknown(data['retained']!, _retainedMeta),
+      );
+    }
+    if (data.containsKey('skipped')) {
+      context.handle(
+        _skippedMeta,
+        skipped.isAcceptableOrUnknown(data['skipped']!, _skippedMeta),
+      );
+    }
+    if (data.containsKey('duplicates')) {
+      context.handle(
+        _duplicatesMeta,
+        duplicates.isAcceptableOrUnknown(data['duplicates']!, _duplicatesMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ImportJobRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImportJobRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      sourceKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_key'],
+      )!,
+      spotifyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}spotify_id'],
+      ),
+      sourceAccount: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_account'],
+      ),
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      options: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}options'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      playlistId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}playlist_id'],
+      ),
+      remotePlaylistId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}remote_playlist_id'],
+      ),
+      remoteOperation: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}remote_operation'],
+      ),
+      remoteSession: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}remote_session'],
+      ),
+      added: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}added'],
+      )!,
+      retained: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}retained'],
+      )!,
+      skipped: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}skipped'],
+      )!,
+      duplicates: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duplicates'],
+      )!,
+    );
+  }
+
+  @override
+  $PlaylistImportJobsTable createAlias(String alias) {
+    return $PlaylistImportJobsTable(attachedDatabase, alias);
+  }
+}
+
+class ImportJobRow extends DataClass implements Insertable<ImportJobRow> {
+  final String id;
+  final String sourceKey;
+  final String? spotifyId;
+  final String? sourceAccount;
+  final String name;
+  final String status;
+  final String options;
+  final DateTime updatedAt;
+  final String? playlistId;
+  final String? remotePlaylistId;
+  final String? remoteOperation;
+  final String? remoteSession;
+  final int added;
+  final int retained;
+  final int skipped;
+  final int duplicates;
+  const ImportJobRow({
+    required this.id,
+    required this.sourceKey,
+    this.spotifyId,
+    this.sourceAccount,
+    required this.name,
+    required this.status,
+    required this.options,
+    required this.updatedAt,
+    this.playlistId,
+    this.remotePlaylistId,
+    this.remoteOperation,
+    this.remoteSession,
+    required this.added,
+    required this.retained,
+    required this.skipped,
+    required this.duplicates,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['source_key'] = Variable<String>(sourceKey);
+    if (!nullToAbsent || spotifyId != null) {
+      map['spotify_id'] = Variable<String>(spotifyId);
+    }
+    if (!nullToAbsent || sourceAccount != null) {
+      map['source_account'] = Variable<String>(sourceAccount);
+    }
+    map['name'] = Variable<String>(name);
+    map['status'] = Variable<String>(status);
+    map['options'] = Variable<String>(options);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || playlistId != null) {
+      map['playlist_id'] = Variable<String>(playlistId);
+    }
+    if (!nullToAbsent || remotePlaylistId != null) {
+      map['remote_playlist_id'] = Variable<String>(remotePlaylistId);
+    }
+    if (!nullToAbsent || remoteOperation != null) {
+      map['remote_operation'] = Variable<String>(remoteOperation);
+    }
+    if (!nullToAbsent || remoteSession != null) {
+      map['remote_session'] = Variable<String>(remoteSession);
+    }
+    map['added'] = Variable<int>(added);
+    map['retained'] = Variable<int>(retained);
+    map['skipped'] = Variable<int>(skipped);
+    map['duplicates'] = Variable<int>(duplicates);
+    return map;
+  }
+
+  PlaylistImportJobsCompanion toCompanion(bool nullToAbsent) {
+    return PlaylistImportJobsCompanion(
+      id: Value(id),
+      sourceKey: Value(sourceKey),
+      spotifyId: spotifyId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(spotifyId),
+      sourceAccount: sourceAccount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceAccount),
+      name: Value(name),
+      status: Value(status),
+      options: Value(options),
+      updatedAt: Value(updatedAt),
+      playlistId: playlistId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(playlistId),
+      remotePlaylistId: remotePlaylistId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(remotePlaylistId),
+      remoteOperation: remoteOperation == null && nullToAbsent
+          ? const Value.absent()
+          : Value(remoteOperation),
+      remoteSession: remoteSession == null && nullToAbsent
+          ? const Value.absent()
+          : Value(remoteSession),
+      added: Value(added),
+      retained: Value(retained),
+      skipped: Value(skipped),
+      duplicates: Value(duplicates),
+    );
+  }
+
+  factory ImportJobRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImportJobRow(
+      id: serializer.fromJson<String>(json['id']),
+      sourceKey: serializer.fromJson<String>(json['sourceKey']),
+      spotifyId: serializer.fromJson<String?>(json['spotifyId']),
+      sourceAccount: serializer.fromJson<String?>(json['sourceAccount']),
+      name: serializer.fromJson<String>(json['name']),
+      status: serializer.fromJson<String>(json['status']),
+      options: serializer.fromJson<String>(json['options']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      playlistId: serializer.fromJson<String?>(json['playlistId']),
+      remotePlaylistId: serializer.fromJson<String?>(json['remotePlaylistId']),
+      remoteOperation: serializer.fromJson<String?>(json['remoteOperation']),
+      remoteSession: serializer.fromJson<String?>(json['remoteSession']),
+      added: serializer.fromJson<int>(json['added']),
+      retained: serializer.fromJson<int>(json['retained']),
+      skipped: serializer.fromJson<int>(json['skipped']),
+      duplicates: serializer.fromJson<int>(json['duplicates']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'sourceKey': serializer.toJson<String>(sourceKey),
+      'spotifyId': serializer.toJson<String?>(spotifyId),
+      'sourceAccount': serializer.toJson<String?>(sourceAccount),
+      'name': serializer.toJson<String>(name),
+      'status': serializer.toJson<String>(status),
+      'options': serializer.toJson<String>(options),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'playlistId': serializer.toJson<String?>(playlistId),
+      'remotePlaylistId': serializer.toJson<String?>(remotePlaylistId),
+      'remoteOperation': serializer.toJson<String?>(remoteOperation),
+      'remoteSession': serializer.toJson<String?>(remoteSession),
+      'added': serializer.toJson<int>(added),
+      'retained': serializer.toJson<int>(retained),
+      'skipped': serializer.toJson<int>(skipped),
+      'duplicates': serializer.toJson<int>(duplicates),
+    };
+  }
+
+  ImportJobRow copyWith({
+    String? id,
+    String? sourceKey,
+    Value<String?> spotifyId = const Value.absent(),
+    Value<String?> sourceAccount = const Value.absent(),
+    String? name,
+    String? status,
+    String? options,
+    DateTime? updatedAt,
+    Value<String?> playlistId = const Value.absent(),
+    Value<String?> remotePlaylistId = const Value.absent(),
+    Value<String?> remoteOperation = const Value.absent(),
+    Value<String?> remoteSession = const Value.absent(),
+    int? added,
+    int? retained,
+    int? skipped,
+    int? duplicates,
+  }) => ImportJobRow(
+    id: id ?? this.id,
+    sourceKey: sourceKey ?? this.sourceKey,
+    spotifyId: spotifyId.present ? spotifyId.value : this.spotifyId,
+    sourceAccount: sourceAccount.present
+        ? sourceAccount.value
+        : this.sourceAccount,
+    name: name ?? this.name,
+    status: status ?? this.status,
+    options: options ?? this.options,
+    updatedAt: updatedAt ?? this.updatedAt,
+    playlistId: playlistId.present ? playlistId.value : this.playlistId,
+    remotePlaylistId: remotePlaylistId.present
+        ? remotePlaylistId.value
+        : this.remotePlaylistId,
+    remoteOperation: remoteOperation.present
+        ? remoteOperation.value
+        : this.remoteOperation,
+    remoteSession: remoteSession.present
+        ? remoteSession.value
+        : this.remoteSession,
+    added: added ?? this.added,
+    retained: retained ?? this.retained,
+    skipped: skipped ?? this.skipped,
+    duplicates: duplicates ?? this.duplicates,
+  );
+  ImportJobRow copyWithCompanion(PlaylistImportJobsCompanion data) {
+    return ImportJobRow(
+      id: data.id.present ? data.id.value : this.id,
+      sourceKey: data.sourceKey.present ? data.sourceKey.value : this.sourceKey,
+      spotifyId: data.spotifyId.present ? data.spotifyId.value : this.spotifyId,
+      sourceAccount: data.sourceAccount.present
+          ? data.sourceAccount.value
+          : this.sourceAccount,
+      name: data.name.present ? data.name.value : this.name,
+      status: data.status.present ? data.status.value : this.status,
+      options: data.options.present ? data.options.value : this.options,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      playlistId: data.playlistId.present
+          ? data.playlistId.value
+          : this.playlistId,
+      remotePlaylistId: data.remotePlaylistId.present
+          ? data.remotePlaylistId.value
+          : this.remotePlaylistId,
+      remoteOperation: data.remoteOperation.present
+          ? data.remoteOperation.value
+          : this.remoteOperation,
+      remoteSession: data.remoteSession.present
+          ? data.remoteSession.value
+          : this.remoteSession,
+      added: data.added.present ? data.added.value : this.added,
+      retained: data.retained.present ? data.retained.value : this.retained,
+      skipped: data.skipped.present ? data.skipped.value : this.skipped,
+      duplicates: data.duplicates.present
+          ? data.duplicates.value
+          : this.duplicates,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportJobRow(')
+          ..write('id: $id, ')
+          ..write('sourceKey: $sourceKey, ')
+          ..write('spotifyId: $spotifyId, ')
+          ..write('sourceAccount: $sourceAccount, ')
+          ..write('name: $name, ')
+          ..write('status: $status, ')
+          ..write('options: $options, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('playlistId: $playlistId, ')
+          ..write('remotePlaylistId: $remotePlaylistId, ')
+          ..write('remoteOperation: $remoteOperation, ')
+          ..write('remoteSession: $remoteSession, ')
+          ..write('added: $added, ')
+          ..write('retained: $retained, ')
+          ..write('skipped: $skipped, ')
+          ..write('duplicates: $duplicates')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    sourceKey,
+    spotifyId,
+    sourceAccount,
+    name,
+    status,
+    options,
+    updatedAt,
+    playlistId,
+    remotePlaylistId,
+    remoteOperation,
+    remoteSession,
+    added,
+    retained,
+    skipped,
+    duplicates,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImportJobRow &&
+          other.id == this.id &&
+          other.sourceKey == this.sourceKey &&
+          other.spotifyId == this.spotifyId &&
+          other.sourceAccount == this.sourceAccount &&
+          other.name == this.name &&
+          other.status == this.status &&
+          other.options == this.options &&
+          other.updatedAt == this.updatedAt &&
+          other.playlistId == this.playlistId &&
+          other.remotePlaylistId == this.remotePlaylistId &&
+          other.remoteOperation == this.remoteOperation &&
+          other.remoteSession == this.remoteSession &&
+          other.added == this.added &&
+          other.retained == this.retained &&
+          other.skipped == this.skipped &&
+          other.duplicates == this.duplicates);
+}
+
+class PlaylistImportJobsCompanion extends UpdateCompanion<ImportJobRow> {
+  final Value<String> id;
+  final Value<String> sourceKey;
+  final Value<String?> spotifyId;
+  final Value<String?> sourceAccount;
+  final Value<String> name;
+  final Value<String> status;
+  final Value<String> options;
+  final Value<DateTime> updatedAt;
+  final Value<String?> playlistId;
+  final Value<String?> remotePlaylistId;
+  final Value<String?> remoteOperation;
+  final Value<String?> remoteSession;
+  final Value<int> added;
+  final Value<int> retained;
+  final Value<int> skipped;
+  final Value<int> duplicates;
+  final Value<int> rowid;
+  const PlaylistImportJobsCompanion({
+    this.id = const Value.absent(),
+    this.sourceKey = const Value.absent(),
+    this.spotifyId = const Value.absent(),
+    this.sourceAccount = const Value.absent(),
+    this.name = const Value.absent(),
+    this.status = const Value.absent(),
+    this.options = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.playlistId = const Value.absent(),
+    this.remotePlaylistId = const Value.absent(),
+    this.remoteOperation = const Value.absent(),
+    this.remoteSession = const Value.absent(),
+    this.added = const Value.absent(),
+    this.retained = const Value.absent(),
+    this.skipped = const Value.absent(),
+    this.duplicates = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PlaylistImportJobsCompanion.insert({
+    required String id,
+    required String sourceKey,
+    this.spotifyId = const Value.absent(),
+    this.sourceAccount = const Value.absent(),
+    required String name,
+    required String status,
+    required String options,
+    required DateTime updatedAt,
+    this.playlistId = const Value.absent(),
+    this.remotePlaylistId = const Value.absent(),
+    this.remoteOperation = const Value.absent(),
+    this.remoteSession = const Value.absent(),
+    this.added = const Value.absent(),
+    this.retained = const Value.absent(),
+    this.skipped = const Value.absent(),
+    this.duplicates = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       sourceKey = Value(sourceKey),
+       name = Value(name),
+       status = Value(status),
+       options = Value(options),
+       updatedAt = Value(updatedAt);
+  static Insertable<ImportJobRow> custom({
+    Expression<String>? id,
+    Expression<String>? sourceKey,
+    Expression<String>? spotifyId,
+    Expression<String>? sourceAccount,
+    Expression<String>? name,
+    Expression<String>? status,
+    Expression<String>? options,
+    Expression<DateTime>? updatedAt,
+    Expression<String>? playlistId,
+    Expression<String>? remotePlaylistId,
+    Expression<String>? remoteOperation,
+    Expression<String>? remoteSession,
+    Expression<int>? added,
+    Expression<int>? retained,
+    Expression<int>? skipped,
+    Expression<int>? duplicates,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (sourceKey != null) 'source_key': sourceKey,
+      if (spotifyId != null) 'spotify_id': spotifyId,
+      if (sourceAccount != null) 'source_account': sourceAccount,
+      if (name != null) 'name': name,
+      if (status != null) 'status': status,
+      if (options != null) 'options': options,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (playlistId != null) 'playlist_id': playlistId,
+      if (remotePlaylistId != null) 'remote_playlist_id': remotePlaylistId,
+      if (remoteOperation != null) 'remote_operation': remoteOperation,
+      if (remoteSession != null) 'remote_session': remoteSession,
+      if (added != null) 'added': added,
+      if (retained != null) 'retained': retained,
+      if (skipped != null) 'skipped': skipped,
+      if (duplicates != null) 'duplicates': duplicates,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PlaylistImportJobsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? sourceKey,
+    Value<String?>? spotifyId,
+    Value<String?>? sourceAccount,
+    Value<String>? name,
+    Value<String>? status,
+    Value<String>? options,
+    Value<DateTime>? updatedAt,
+    Value<String?>? playlistId,
+    Value<String?>? remotePlaylistId,
+    Value<String?>? remoteOperation,
+    Value<String?>? remoteSession,
+    Value<int>? added,
+    Value<int>? retained,
+    Value<int>? skipped,
+    Value<int>? duplicates,
+    Value<int>? rowid,
+  }) {
+    return PlaylistImportJobsCompanion(
+      id: id ?? this.id,
+      sourceKey: sourceKey ?? this.sourceKey,
+      spotifyId: spotifyId ?? this.spotifyId,
+      sourceAccount: sourceAccount ?? this.sourceAccount,
+      name: name ?? this.name,
+      status: status ?? this.status,
+      options: options ?? this.options,
+      updatedAt: updatedAt ?? this.updatedAt,
+      playlistId: playlistId ?? this.playlistId,
+      remotePlaylistId: remotePlaylistId ?? this.remotePlaylistId,
+      remoteOperation: remoteOperation ?? this.remoteOperation,
+      remoteSession: remoteSession ?? this.remoteSession,
+      added: added ?? this.added,
+      retained: retained ?? this.retained,
+      skipped: skipped ?? this.skipped,
+      duplicates: duplicates ?? this.duplicates,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (sourceKey.present) {
+      map['source_key'] = Variable<String>(sourceKey.value);
+    }
+    if (spotifyId.present) {
+      map['spotify_id'] = Variable<String>(spotifyId.value);
+    }
+    if (sourceAccount.present) {
+      map['source_account'] = Variable<String>(sourceAccount.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (options.present) {
+      map['options'] = Variable<String>(options.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (playlistId.present) {
+      map['playlist_id'] = Variable<String>(playlistId.value);
+    }
+    if (remotePlaylistId.present) {
+      map['remote_playlist_id'] = Variable<String>(remotePlaylistId.value);
+    }
+    if (remoteOperation.present) {
+      map['remote_operation'] = Variable<String>(remoteOperation.value);
+    }
+    if (remoteSession.present) {
+      map['remote_session'] = Variable<String>(remoteSession.value);
+    }
+    if (added.present) {
+      map['added'] = Variable<int>(added.value);
+    }
+    if (retained.present) {
+      map['retained'] = Variable<int>(retained.value);
+    }
+    if (skipped.present) {
+      map['skipped'] = Variable<int>(skipped.value);
+    }
+    if (duplicates.present) {
+      map['duplicates'] = Variable<int>(duplicates.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaylistImportJobsCompanion(')
+          ..write('id: $id, ')
+          ..write('sourceKey: $sourceKey, ')
+          ..write('spotifyId: $spotifyId, ')
+          ..write('sourceAccount: $sourceAccount, ')
+          ..write('name: $name, ')
+          ..write('status: $status, ')
+          ..write('options: $options, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('playlistId: $playlistId, ')
+          ..write('remotePlaylistId: $remotePlaylistId, ')
+          ..write('remoteOperation: $remoteOperation, ')
+          ..write('remoteSession: $remoteSession, ')
+          ..write('added: $added, ')
+          ..write('retained: $retained, ')
+          ..write('skipped: $skipped, ')
+          ..write('duplicates: $duplicates, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PlaylistImportEntriesTable extends PlaylistImportEntries
+    with TableInfo<$PlaylistImportEntriesTable, ImportEntryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PlaylistImportEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _jobIdMeta = const VerificationMeta('jobId');
+  @override
+  late final GeneratedColumn<String> jobId = GeneratedColumn<String>(
+    'job_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES playlist_import_jobs (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _ordinalMeta = const VerificationMeta(
+    'ordinal',
+  );
+  @override
+  late final GeneratedColumn<int> ordinal = GeneratedColumn<int>(
+    'ordinal',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _songMeta = const VerificationMeta('song');
+  @override
+  late final GeneratedColumn<String> song = GeneratedColumn<String>(
+    'song',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _candidatesMeta = const VerificationMeta(
+    'candidates',
+  );
+  @override
+  late final GeneratedColumn<String> candidates = GeneratedColumn<String>(
+    'candidates',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _selectedMeta = const VerificationMeta(
+    'selected',
+  );
+  @override
+  late final GeneratedColumn<String> selected = GeneratedColumn<String>(
+    'selected',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _failureMeta = const VerificationMeta(
+    'failure',
+  );
+  @override
+  late final GeneratedColumn<String> failure = GeneratedColumn<String>(
+    'failure',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    jobId,
+    ordinal,
+    song,
+    status,
+    candidates,
+    selected,
+    failure,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'playlist_import_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImportEntryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('job_id')) {
+      context.handle(
+        _jobIdMeta,
+        jobId.isAcceptableOrUnknown(data['job_id']!, _jobIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_jobIdMeta);
+    }
+    if (data.containsKey('ordinal')) {
+      context.handle(
+        _ordinalMeta,
+        ordinal.isAcceptableOrUnknown(data['ordinal']!, _ordinalMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ordinalMeta);
+    }
+    if (data.containsKey('song')) {
+      context.handle(
+        _songMeta,
+        song.isAcceptableOrUnknown(data['song']!, _songMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_songMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_statusMeta);
+    }
+    if (data.containsKey('candidates')) {
+      context.handle(
+        _candidatesMeta,
+        candidates.isAcceptableOrUnknown(data['candidates']!, _candidatesMeta),
+      );
+    }
+    if (data.containsKey('selected')) {
+      context.handle(
+        _selectedMeta,
+        selected.isAcceptableOrUnknown(data['selected']!, _selectedMeta),
+      );
+    }
+    if (data.containsKey('failure')) {
+      context.handle(
+        _failureMeta,
+        failure.isAcceptableOrUnknown(data['failure']!, _failureMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {jobId, ordinal};
+  @override
+  ImportEntryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImportEntryRow(
+      jobId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}job_id'],
+      )!,
+      ordinal: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ordinal'],
+      )!,
+      song: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}song'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      candidates: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}candidates'],
+      )!,
+      selected: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}selected'],
+      ),
+      failure: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}failure'],
+      ),
+    );
+  }
+
+  @override
+  $PlaylistImportEntriesTable createAlias(String alias) {
+    return $PlaylistImportEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class ImportEntryRow extends DataClass implements Insertable<ImportEntryRow> {
+  final String jobId;
+  final int ordinal;
+  final String song;
+  final String status;
+  final String candidates;
+  final String? selected;
+  final String? failure;
+  const ImportEntryRow({
+    required this.jobId,
+    required this.ordinal,
+    required this.song,
+    required this.status,
+    required this.candidates,
+    this.selected,
+    this.failure,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['job_id'] = Variable<String>(jobId);
+    map['ordinal'] = Variable<int>(ordinal);
+    map['song'] = Variable<String>(song);
+    map['status'] = Variable<String>(status);
+    map['candidates'] = Variable<String>(candidates);
+    if (!nullToAbsent || selected != null) {
+      map['selected'] = Variable<String>(selected);
+    }
+    if (!nullToAbsent || failure != null) {
+      map['failure'] = Variable<String>(failure);
+    }
+    return map;
+  }
+
+  PlaylistImportEntriesCompanion toCompanion(bool nullToAbsent) {
+    return PlaylistImportEntriesCompanion(
+      jobId: Value(jobId),
+      ordinal: Value(ordinal),
+      song: Value(song),
+      status: Value(status),
+      candidates: Value(candidates),
+      selected: selected == null && nullToAbsent
+          ? const Value.absent()
+          : Value(selected),
+      failure: failure == null && nullToAbsent
+          ? const Value.absent()
+          : Value(failure),
+    );
+  }
+
+  factory ImportEntryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImportEntryRow(
+      jobId: serializer.fromJson<String>(json['jobId']),
+      ordinal: serializer.fromJson<int>(json['ordinal']),
+      song: serializer.fromJson<String>(json['song']),
+      status: serializer.fromJson<String>(json['status']),
+      candidates: serializer.fromJson<String>(json['candidates']),
+      selected: serializer.fromJson<String?>(json['selected']),
+      failure: serializer.fromJson<String?>(json['failure']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'jobId': serializer.toJson<String>(jobId),
+      'ordinal': serializer.toJson<int>(ordinal),
+      'song': serializer.toJson<String>(song),
+      'status': serializer.toJson<String>(status),
+      'candidates': serializer.toJson<String>(candidates),
+      'selected': serializer.toJson<String?>(selected),
+      'failure': serializer.toJson<String?>(failure),
+    };
+  }
+
+  ImportEntryRow copyWith({
+    String? jobId,
+    int? ordinal,
+    String? song,
+    String? status,
+    String? candidates,
+    Value<String?> selected = const Value.absent(),
+    Value<String?> failure = const Value.absent(),
+  }) => ImportEntryRow(
+    jobId: jobId ?? this.jobId,
+    ordinal: ordinal ?? this.ordinal,
+    song: song ?? this.song,
+    status: status ?? this.status,
+    candidates: candidates ?? this.candidates,
+    selected: selected.present ? selected.value : this.selected,
+    failure: failure.present ? failure.value : this.failure,
+  );
+  ImportEntryRow copyWithCompanion(PlaylistImportEntriesCompanion data) {
+    return ImportEntryRow(
+      jobId: data.jobId.present ? data.jobId.value : this.jobId,
+      ordinal: data.ordinal.present ? data.ordinal.value : this.ordinal,
+      song: data.song.present ? data.song.value : this.song,
+      status: data.status.present ? data.status.value : this.status,
+      candidates: data.candidates.present
+          ? data.candidates.value
+          : this.candidates,
+      selected: data.selected.present ? data.selected.value : this.selected,
+      failure: data.failure.present ? data.failure.value : this.failure,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportEntryRow(')
+          ..write('jobId: $jobId, ')
+          ..write('ordinal: $ordinal, ')
+          ..write('song: $song, ')
+          ..write('status: $status, ')
+          ..write('candidates: $candidates, ')
+          ..write('selected: $selected, ')
+          ..write('failure: $failure')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(jobId, ordinal, song, status, candidates, selected, failure);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImportEntryRow &&
+          other.jobId == this.jobId &&
+          other.ordinal == this.ordinal &&
+          other.song == this.song &&
+          other.status == this.status &&
+          other.candidates == this.candidates &&
+          other.selected == this.selected &&
+          other.failure == this.failure);
+}
+
+class PlaylistImportEntriesCompanion extends UpdateCompanion<ImportEntryRow> {
+  final Value<String> jobId;
+  final Value<int> ordinal;
+  final Value<String> song;
+  final Value<String> status;
+  final Value<String> candidates;
+  final Value<String?> selected;
+  final Value<String?> failure;
+  final Value<int> rowid;
+  const PlaylistImportEntriesCompanion({
+    this.jobId = const Value.absent(),
+    this.ordinal = const Value.absent(),
+    this.song = const Value.absent(),
+    this.status = const Value.absent(),
+    this.candidates = const Value.absent(),
+    this.selected = const Value.absent(),
+    this.failure = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PlaylistImportEntriesCompanion.insert({
+    required String jobId,
+    required int ordinal,
+    required String song,
+    required String status,
+    this.candidates = const Value.absent(),
+    this.selected = const Value.absent(),
+    this.failure = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : jobId = Value(jobId),
+       ordinal = Value(ordinal),
+       song = Value(song),
+       status = Value(status);
+  static Insertable<ImportEntryRow> custom({
+    Expression<String>? jobId,
+    Expression<int>? ordinal,
+    Expression<String>? song,
+    Expression<String>? status,
+    Expression<String>? candidates,
+    Expression<String>? selected,
+    Expression<String>? failure,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (jobId != null) 'job_id': jobId,
+      if (ordinal != null) 'ordinal': ordinal,
+      if (song != null) 'song': song,
+      if (status != null) 'status': status,
+      if (candidates != null) 'candidates': candidates,
+      if (selected != null) 'selected': selected,
+      if (failure != null) 'failure': failure,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PlaylistImportEntriesCompanion copyWith({
+    Value<String>? jobId,
+    Value<int>? ordinal,
+    Value<String>? song,
+    Value<String>? status,
+    Value<String>? candidates,
+    Value<String?>? selected,
+    Value<String?>? failure,
+    Value<int>? rowid,
+  }) {
+    return PlaylistImportEntriesCompanion(
+      jobId: jobId ?? this.jobId,
+      ordinal: ordinal ?? this.ordinal,
+      song: song ?? this.song,
+      status: status ?? this.status,
+      candidates: candidates ?? this.candidates,
+      selected: selected ?? this.selected,
+      failure: failure ?? this.failure,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (jobId.present) {
+      map['job_id'] = Variable<String>(jobId.value);
+    }
+    if (ordinal.present) {
+      map['ordinal'] = Variable<int>(ordinal.value);
+    }
+    if (song.present) {
+      map['song'] = Variable<String>(song.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (candidates.present) {
+      map['candidates'] = Variable<String>(candidates.value);
+    }
+    if (selected.present) {
+      map['selected'] = Variable<String>(selected.value);
+    }
+    if (failure.present) {
+      map['failure'] = Variable<String>(failure.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaylistImportEntriesCompanion(')
+          ..write('jobId: $jobId, ')
+          ..write('ordinal: $ordinal, ')
+          ..write('song: $song, ')
+          ..write('status: $status, ')
+          ..write('candidates: $candidates, ')
+          ..write('selected: $selected, ')
+          ..write('failure: $failure, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PlaylistUnavailableEntriesTable extends PlaylistUnavailableEntries
+    with TableInfo<$PlaylistUnavailableEntriesTable, UnavailablePlaylistRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PlaylistUnavailableEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _playlistIdMeta = const VerificationMeta(
+    'playlistId',
+  );
+  @override
+  late final GeneratedColumn<String> playlistId = GeneratedColumn<String>(
+    'playlist_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES playlists (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _songMeta = const VerificationMeta('song');
+  @override
+  late final GeneratedColumn<String> song = GeneratedColumn<String>(
+    'song',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  @override
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _spotifyMeta = const VerificationMeta(
+    'spotify',
+  );
+  @override
+  late final GeneratedColumn<bool> spotify = GeneratedColumn<bool>(
+    'spotify',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("spotify" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    playlistId,
+    sortOrder,
+    song,
+    reason,
+    spotify,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'playlist_unavailable_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UnavailablePlaylistRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('playlist_id')) {
+      context.handle(
+        _playlistIdMeta,
+        playlistId.isAcceptableOrUnknown(data['playlist_id']!, _playlistIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_playlistIdMeta);
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sortOrderMeta);
+    }
+    if (data.containsKey('song')) {
+      context.handle(
+        _songMeta,
+        song.isAcceptableOrUnknown(data['song']!, _songMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_songMeta);
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_reasonMeta);
+    }
+    if (data.containsKey('spotify')) {
+      context.handle(
+        _spotifyMeta,
+        spotify.isAcceptableOrUnknown(data['spotify']!, _spotifyMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {playlistId, sortOrder},
+  ];
+  @override
+  UnavailablePlaylistRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UnavailablePlaylistRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      playlistId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}playlist_id'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      song: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}song'],
+      )!,
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      )!,
+      spotify: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}spotify'],
+      )!,
+    );
+  }
+
+  @override
+  $PlaylistUnavailableEntriesTable createAlias(String alias) {
+    return $PlaylistUnavailableEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class UnavailablePlaylistRow extends DataClass
+    implements Insertable<UnavailablePlaylistRow> {
+  final String id;
+  final String playlistId;
+  final int sortOrder;
+  final String song;
+  final String reason;
+  final bool spotify;
+  const UnavailablePlaylistRow({
+    required this.id,
+    required this.playlistId,
+    required this.sortOrder,
+    required this.song,
+    required this.reason,
+    required this.spotify,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['playlist_id'] = Variable<String>(playlistId);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['song'] = Variable<String>(song);
+    map['reason'] = Variable<String>(reason);
+    map['spotify'] = Variable<bool>(spotify);
+    return map;
+  }
+
+  PlaylistUnavailableEntriesCompanion toCompanion(bool nullToAbsent) {
+    return PlaylistUnavailableEntriesCompanion(
+      id: Value(id),
+      playlistId: Value(playlistId),
+      sortOrder: Value(sortOrder),
+      song: Value(song),
+      reason: Value(reason),
+      spotify: Value(spotify),
+    );
+  }
+
+  factory UnavailablePlaylistRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UnavailablePlaylistRow(
+      id: serializer.fromJson<String>(json['id']),
+      playlistId: serializer.fromJson<String>(json['playlistId']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      song: serializer.fromJson<String>(json['song']),
+      reason: serializer.fromJson<String>(json['reason']),
+      spotify: serializer.fromJson<bool>(json['spotify']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'playlistId': serializer.toJson<String>(playlistId),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'song': serializer.toJson<String>(song),
+      'reason': serializer.toJson<String>(reason),
+      'spotify': serializer.toJson<bool>(spotify),
+    };
+  }
+
+  UnavailablePlaylistRow copyWith({
+    String? id,
+    String? playlistId,
+    int? sortOrder,
+    String? song,
+    String? reason,
+    bool? spotify,
+  }) => UnavailablePlaylistRow(
+    id: id ?? this.id,
+    playlistId: playlistId ?? this.playlistId,
+    sortOrder: sortOrder ?? this.sortOrder,
+    song: song ?? this.song,
+    reason: reason ?? this.reason,
+    spotify: spotify ?? this.spotify,
+  );
+  UnavailablePlaylistRow copyWithCompanion(
+    PlaylistUnavailableEntriesCompanion data,
+  ) {
+    return UnavailablePlaylistRow(
+      id: data.id.present ? data.id.value : this.id,
+      playlistId: data.playlistId.present
+          ? data.playlistId.value
+          : this.playlistId,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      song: data.song.present ? data.song.value : this.song,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      spotify: data.spotify.present ? data.spotify.value : this.spotify,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnavailablePlaylistRow(')
+          ..write('id: $id, ')
+          ..write('playlistId: $playlistId, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('song: $song, ')
+          ..write('reason: $reason, ')
+          ..write('spotify: $spotify')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, playlistId, sortOrder, song, reason, spotify);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UnavailablePlaylistRow &&
+          other.id == this.id &&
+          other.playlistId == this.playlistId &&
+          other.sortOrder == this.sortOrder &&
+          other.song == this.song &&
+          other.reason == this.reason &&
+          other.spotify == this.spotify);
+}
+
+class PlaylistUnavailableEntriesCompanion
+    extends UpdateCompanion<UnavailablePlaylistRow> {
+  final Value<String> id;
+  final Value<String> playlistId;
+  final Value<int> sortOrder;
+  final Value<String> song;
+  final Value<String> reason;
+  final Value<bool> spotify;
+  final Value<int> rowid;
+  const PlaylistUnavailableEntriesCompanion({
+    this.id = const Value.absent(),
+    this.playlistId = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.song = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.spotify = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PlaylistUnavailableEntriesCompanion.insert({
+    required String id,
+    required String playlistId,
+    required int sortOrder,
+    required String song,
+    required String reason,
+    this.spotify = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       playlistId = Value(playlistId),
+       sortOrder = Value(sortOrder),
+       song = Value(song),
+       reason = Value(reason);
+  static Insertable<UnavailablePlaylistRow> custom({
+    Expression<String>? id,
+    Expression<String>? playlistId,
+    Expression<int>? sortOrder,
+    Expression<String>? song,
+    Expression<String>? reason,
+    Expression<bool>? spotify,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (playlistId != null) 'playlist_id': playlistId,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (song != null) 'song': song,
+      if (reason != null) 'reason': reason,
+      if (spotify != null) 'spotify': spotify,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PlaylistUnavailableEntriesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? playlistId,
+    Value<int>? sortOrder,
+    Value<String>? song,
+    Value<String>? reason,
+    Value<bool>? spotify,
+    Value<int>? rowid,
+  }) {
+    return PlaylistUnavailableEntriesCompanion(
+      id: id ?? this.id,
+      playlistId: playlistId ?? this.playlistId,
+      sortOrder: sortOrder ?? this.sortOrder,
+      song: song ?? this.song,
+      reason: reason ?? this.reason,
+      spotify: spotify ?? this.spotify,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (playlistId.present) {
+      map['playlist_id'] = Variable<String>(playlistId.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (song.present) {
+      map['song'] = Variable<String>(song.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (spotify.present) {
+      map['spotify'] = Variable<bool>(spotify.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaylistUnavailableEntriesCompanion(')
+          ..write('id: $id, ')
+          ..write('playlistId: $playlistId, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('song: $song, ')
+          ..write('reason: $reason, ')
+          ..write('spotify: $spotify, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -16779,6 +18583,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $PendingListenBrainzListensTable pendingListenBrainzListens =
       $PendingListenBrainzListensTable(this);
+  late final $PlaylistImportJobsTable playlistImportJobs =
+      $PlaylistImportJobsTable(this);
+  late final $PlaylistImportEntriesTable playlistImportEntries =
+      $PlaylistImportEntriesTable(this);
+  late final $PlaylistUnavailableEntriesTable playlistUnavailableEntries =
+      $PlaylistUnavailableEntriesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -16815,6 +18625,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     pendingScrobbles,
     scrobbleHistory,
     pendingListenBrainzListens,
+    playlistImportJobs,
+    playlistImportEntries,
+    playlistUnavailableEntries,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -16824,6 +18637,29 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('track_sources', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'playlists',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('playlist_import_jobs', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'playlist_import_jobs',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('playlist_import_entries', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'playlists',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [
+        TableUpdate('playlist_unavailable_entries', kind: UpdateKind.delete),
+      ],
     ),
   ]);
 }
@@ -19418,6 +21254,57 @@ typedef $$PlaylistsTableUpdateCompanionBuilder = PlaylistsCompanion Function({
   Value<int> rowid,
 });
 
+final class $$PlaylistsTableReferences
+    extends BaseReferences<_$AppDatabase, $PlaylistsTable, PlaylistRow> {
+  $$PlaylistsTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<$PlaylistImportJobsTable, List<ImportJobRow>>
+  _playlistImportJobsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.playlistImportJobs,
+        aliasName: 'playlists__id__playlist_import_jobs__playlist_id',
+      );
+
+  $$PlaylistImportJobsTableProcessedTableManager get playlistImportJobsRefs {
+    final manager = $$PlaylistImportJobsTableTableManager(
+      $_db,
+      $_db.playlistImportJobs,
+    ).filter((f) => f.playlistId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _playlistImportJobsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $PlaylistUnavailableEntriesTable,
+    List<UnavailablePlaylistRow>
+  >
+  _playlistUnavailableEntriesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.playlistUnavailableEntries,
+        aliasName: 'playlists__id__playlist_unavailable_entries__playlist_id',
+      );
+
+  $$PlaylistUnavailableEntriesTableProcessedTableManager
+  get playlistUnavailableEntriesRefs {
+    final manager = $$PlaylistUnavailableEntriesTableTableManager(
+      $_db,
+      $_db.playlistUnavailableEntries,
+    ).filter((f) => f.playlistId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _playlistUnavailableEntriesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
 class $$PlaylistsTableFilterComposer
     extends Composer<_$AppDatabase, $PlaylistsTable> {
   $$PlaylistsTableFilterComposer({
@@ -19466,6 +21353,58 @@ class $$PlaylistsTableFilterComposer
     column: $table.updatedAt,
     builder: (column) => ColumnFilters(column),
   );
+
+  Expression<bool> playlistImportJobsRefs(
+    Expression<bool> Function($$PlaylistImportJobsTableFilterComposer f) f,
+  ) {
+    final $$PlaylistImportJobsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.playlistImportJobs,
+      getReferencedColumn: (t) => t.playlistId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistImportJobsTableFilterComposer(
+            $db: $db,
+            $table: $db.playlistImportJobs,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> playlistUnavailableEntriesRefs(
+    Expression<bool> Function($$PlaylistUnavailableEntriesTableFilterComposer f)
+    f,
+  ) {
+    final $$PlaylistUnavailableEntriesTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.playlistUnavailableEntries,
+          getReferencedColumn: (t) => t.playlistId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$PlaylistUnavailableEntriesTableFilterComposer(
+                $db: $db,
+                $table: $db.playlistUnavailableEntries,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$PlaylistsTableOrderingComposer
@@ -19558,6 +21497,61 @@ class $$PlaylistsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  Expression<T> playlistImportJobsRefs<T extends Object>(
+    Expression<T> Function($$PlaylistImportJobsTableAnnotationComposer a) f,
+  ) {
+    final $$PlaylistImportJobsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.playlistImportJobs,
+          getReferencedColumn: (t) => t.playlistId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$PlaylistImportJobsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.playlistImportJobs,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
+  Expression<T> playlistUnavailableEntriesRefs<T extends Object>(
+    Expression<T> Function(
+      $$PlaylistUnavailableEntriesTableAnnotationComposer a,
+    )
+    f,
+  ) {
+    final $$PlaylistUnavailableEntriesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.playlistUnavailableEntries,
+          getReferencedColumn: (t) => t.playlistId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$PlaylistUnavailableEntriesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.playlistUnavailableEntries,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$PlaylistsTableTableManager
@@ -19571,12 +21565,12 @@ class $$PlaylistsTableTableManager
           $$PlaylistsTableAnnotationComposer,
           $$PlaylistsTableCreateCompanionBuilder,
           $$PlaylistsTableUpdateCompanionBuilder,
-          (
-            PlaylistRow,
-            BaseReferences<_$AppDatabase, $PlaylistsTable, PlaylistRow>,
-          ),
+          (PlaylistRow, $$PlaylistsTableReferences),
           PlaylistRow,
-          PrefetchHooks Function()
+          PrefetchHooks Function({
+            bool playlistImportJobsRefs,
+            bool playlistUnavailableEntriesRefs,
+          })
         > {
   $$PlaylistsTableTableManager(_$AppDatabase db, $PlaylistsTable table)
     : super(
@@ -19637,15 +21631,71 @@ class $$PlaylistsTableTableManager
               .map(
                 (e) => (
                   e.readTable<$PlaylistsTable, PlaylistRow>(table),
-                  BaseReferences<_$AppDatabase, $PlaylistsTable, PlaylistRow>(
-                    db,
-                    table,
-                    e,
-                  ),
+                  $$PlaylistsTableReferences(db, table, e),
                 ),
               )
               .toList(),
-          prefetchHooksCallback: null,
+          prefetchHooksCallback:
+              ({
+                playlistImportJobsRefs = false,
+                playlistUnavailableEntriesRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (playlistImportJobsRefs) db.playlistImportJobs,
+                    if (playlistUnavailableEntriesRefs)
+                      db.playlistUnavailableEntries,
+                  ],
+                  addJoins: null,
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (playlistImportJobsRefs)
+                        await $_getPrefetchedData<
+                          PlaylistRow,
+                          $PlaylistsTable,
+                          ImportJobRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$PlaylistsTableReferences
+                              ._playlistImportJobsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$PlaylistsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).playlistImportJobsRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.playlistId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                      if (playlistUnavailableEntriesRefs)
+                        await $_getPrefetchedData<
+                          PlaylistRow,
+                          $PlaylistsTable,
+                          UnavailablePlaylistRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$PlaylistsTableReferences
+                              ._playlistUnavailableEntriesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$PlaylistsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).playlistUnavailableEntriesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.playlistId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
         ),
       );
 }
@@ -19660,12 +21710,12 @@ typedef $$PlaylistsTableProcessedTableManager =
       $$PlaylistsTableAnnotationComposer,
       $$PlaylistsTableCreateCompanionBuilder,
       $$PlaylistsTableUpdateCompanionBuilder,
-      (
-        PlaylistRow,
-        BaseReferences<_$AppDatabase, $PlaylistsTable, PlaylistRow>,
-      ),
+      (PlaylistRow, $$PlaylistsTableReferences),
       PlaylistRow,
-      PrefetchHooks Function()
+      PrefetchHooks Function({
+        bool playlistImportJobsRefs,
+        bool playlistUnavailableEntriesRefs,
+      })
     >;
 typedef $$PlaylistTracksTableCreateCompanionBuilder =
     PlaylistTracksCompanion Function({
@@ -25688,6 +27738,1391 @@ typedef $$PendingListenBrainzListensTableProcessedTableManager =
       PendingListenBrainzListenRow,
       PrefetchHooks Function()
     >;
+typedef $$PlaylistImportJobsTableCreateCompanionBuilder =
+    PlaylistImportJobsCompanion Function({
+      required String id,
+      required String sourceKey,
+      Value<String?> spotifyId,
+      Value<String?> sourceAccount,
+      required String name,
+      required String status,
+      required String options,
+      required DateTime updatedAt,
+      Value<String?> playlistId,
+      Value<String?> remotePlaylistId,
+      Value<String?> remoteOperation,
+      Value<String?> remoteSession,
+      Value<int> added,
+      Value<int> retained,
+      Value<int> skipped,
+      Value<int> duplicates,
+      Value<int> rowid,
+    });
+typedef $$PlaylistImportJobsTableUpdateCompanionBuilder =
+    PlaylistImportJobsCompanion Function({
+      Value<String> id,
+      Value<String> sourceKey,
+      Value<String?> spotifyId,
+      Value<String?> sourceAccount,
+      Value<String> name,
+      Value<String> status,
+      Value<String> options,
+      Value<DateTime> updatedAt,
+      Value<String?> playlistId,
+      Value<String?> remotePlaylistId,
+      Value<String?> remoteOperation,
+      Value<String?> remoteSession,
+      Value<int> added,
+      Value<int> retained,
+      Value<int> skipped,
+      Value<int> duplicates,
+      Value<int> rowid,
+    });
+
+final class $$PlaylistImportJobsTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $PlaylistImportJobsTable, ImportJobRow> {
+  $$PlaylistImportJobsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $PlaylistsTable _playlistIdTable(_$AppDatabase db) => db.playlists
+      .createAlias('playlist_import_jobs__playlist_id__playlists__id');
+
+  $$PlaylistsTableProcessedTableManager? get playlistId {
+    final $_column = $_itemColumn<String>('playlist_id');
+    if ($_column == null) return null;
+    final manager = $$PlaylistsTableTableManager(
+      $_db,
+      $_db.playlists,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_playlistIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$PlaylistImportEntriesTable, List<ImportEntryRow>>
+  _playlistImportEntriesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.playlistImportEntries,
+        aliasName: 'playlist_import_jobs__id__playlist_import_entries__job_id',
+      );
+
+  $$PlaylistImportEntriesTableProcessedTableManager
+  get playlistImportEntriesRefs {
+    final manager = $$PlaylistImportEntriesTableTableManager(
+      $_db,
+      $_db.playlistImportEntries,
+    ).filter((f) => f.jobId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _playlistImportEntriesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$PlaylistImportJobsTableFilterComposer
+    extends Composer<_$AppDatabase, $PlaylistImportJobsTable> {
+  $$PlaylistImportJobsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceKey => $composableBuilder(
+    column: $table.sourceKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get spotifyId => $composableBuilder(
+    column: $table.spotifyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceAccount => $composableBuilder(
+    column: $table.sourceAccount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get options => $composableBuilder(
+    column: $table.options,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get remotePlaylistId => $composableBuilder(
+    column: $table.remotePlaylistId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get remoteOperation => $composableBuilder(
+    column: $table.remoteOperation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get remoteSession => $composableBuilder(
+    column: $table.remoteSession,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get added => $composableBuilder(
+    column: $table.added,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get retained => $composableBuilder(
+    column: $table.retained,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get skipped => $composableBuilder(
+    column: $table.skipped,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get duplicates => $composableBuilder(
+    column: $table.duplicates,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$PlaylistsTableFilterComposer get playlistId {
+    final $$PlaylistsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.playlistId,
+      referencedTable: $db.playlists,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistsTableFilterComposer(
+            $db: $db,
+            $table: $db.playlists,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> playlistImportEntriesRefs(
+    Expression<bool> Function($$PlaylistImportEntriesTableFilterComposer f) f,
+  ) {
+    final $$PlaylistImportEntriesTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.playlistImportEntries,
+          getReferencedColumn: (t) => t.jobId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$PlaylistImportEntriesTableFilterComposer(
+                $db: $db,
+                $table: $db.playlistImportEntries,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$PlaylistImportJobsTableOrderingComposer
+    extends Composer<_$AppDatabase, $PlaylistImportJobsTable> {
+  $$PlaylistImportJobsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceKey => $composableBuilder(
+    column: $table.sourceKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get spotifyId => $composableBuilder(
+    column: $table.spotifyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceAccount => $composableBuilder(
+    column: $table.sourceAccount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get options => $composableBuilder(
+    column: $table.options,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get remotePlaylistId => $composableBuilder(
+    column: $table.remotePlaylistId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get remoteOperation => $composableBuilder(
+    column: $table.remoteOperation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get remoteSession => $composableBuilder(
+    column: $table.remoteSession,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get added => $composableBuilder(
+    column: $table.added,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get retained => $composableBuilder(
+    column: $table.retained,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get skipped => $composableBuilder(
+    column: $table.skipped,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get duplicates => $composableBuilder(
+    column: $table.duplicates,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$PlaylistsTableOrderingComposer get playlistId {
+    final $$PlaylistsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.playlistId,
+      referencedTable: $db.playlists,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistsTableOrderingComposer(
+            $db: $db,
+            $table: $db.playlists,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PlaylistImportJobsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PlaylistImportJobsTable> {
+  $$PlaylistImportJobsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceKey =>
+      $composableBuilder(column: $table.sourceKey, builder: (column) => column);
+
+  GeneratedColumn<String> get spotifyId =>
+      $composableBuilder(column: $table.spotifyId, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceAccount => $composableBuilder(
+    column: $table.sourceAccount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get options =>
+      $composableBuilder(column: $table.options, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get remotePlaylistId => $composableBuilder(
+    column: $table.remotePlaylistId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get remoteOperation => $composableBuilder(
+    column: $table.remoteOperation,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get remoteSession => $composableBuilder(
+    column: $table.remoteSession,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get added =>
+      $composableBuilder(column: $table.added, builder: (column) => column);
+
+  GeneratedColumn<int> get retained =>
+      $composableBuilder(column: $table.retained, builder: (column) => column);
+
+  GeneratedColumn<int> get skipped =>
+      $composableBuilder(column: $table.skipped, builder: (column) => column);
+
+  GeneratedColumn<int> get duplicates => $composableBuilder(
+    column: $table.duplicates,
+    builder: (column) => column,
+  );
+
+  $$PlaylistsTableAnnotationComposer get playlistId {
+    final $$PlaylistsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.playlistId,
+      referencedTable: $db.playlists,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.playlists,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> playlistImportEntriesRefs<T extends Object>(
+    Expression<T> Function($$PlaylistImportEntriesTableAnnotationComposer a) f,
+  ) {
+    final $$PlaylistImportEntriesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.playlistImportEntries,
+          getReferencedColumn: (t) => t.jobId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$PlaylistImportEntriesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.playlistImportEntries,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$PlaylistImportJobsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PlaylistImportJobsTable,
+          ImportJobRow,
+          $$PlaylistImportJobsTableFilterComposer,
+          $$PlaylistImportJobsTableOrderingComposer,
+          $$PlaylistImportJobsTableAnnotationComposer,
+          $$PlaylistImportJobsTableCreateCompanionBuilder,
+          $$PlaylistImportJobsTableUpdateCompanionBuilder,
+          (ImportJobRow, $$PlaylistImportJobsTableReferences),
+          ImportJobRow,
+          PrefetchHooks Function({
+            bool playlistId,
+            bool playlistImportEntriesRefs,
+          })
+        > {
+  $$PlaylistImportJobsTableTableManager(
+    _$AppDatabase db,
+    $PlaylistImportJobsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PlaylistImportJobsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PlaylistImportJobsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PlaylistImportJobsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> sourceKey = const Value.absent(),
+                Value<String?> spotifyId = const Value.absent(),
+                Value<String?> sourceAccount = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> options = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<String?> playlistId = const Value.absent(),
+                Value<String?> remotePlaylistId = const Value.absent(),
+                Value<String?> remoteOperation = const Value.absent(),
+                Value<String?> remoteSession = const Value.absent(),
+                Value<int> added = const Value.absent(),
+                Value<int> retained = const Value.absent(),
+                Value<int> skipped = const Value.absent(),
+                Value<int> duplicates = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlaylistImportJobsCompanion(
+                id: id,
+                sourceKey: sourceKey,
+                spotifyId: spotifyId,
+                sourceAccount: sourceAccount,
+                name: name,
+                status: status,
+                options: options,
+                updatedAt: updatedAt,
+                playlistId: playlistId,
+                remotePlaylistId: remotePlaylistId,
+                remoteOperation: remoteOperation,
+                remoteSession: remoteSession,
+                added: added,
+                retained: retained,
+                skipped: skipped,
+                duplicates: duplicates,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String sourceKey,
+                Value<String?> spotifyId = const Value.absent(),
+                Value<String?> sourceAccount = const Value.absent(),
+                required String name,
+                required String status,
+                required String options,
+                required DateTime updatedAt,
+                Value<String?> playlistId = const Value.absent(),
+                Value<String?> remotePlaylistId = const Value.absent(),
+                Value<String?> remoteOperation = const Value.absent(),
+                Value<String?> remoteSession = const Value.absent(),
+                Value<int> added = const Value.absent(),
+                Value<int> retained = const Value.absent(),
+                Value<int> skipped = const Value.absent(),
+                Value<int> duplicates = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlaylistImportJobsCompanion.insert(
+                id: id,
+                sourceKey: sourceKey,
+                spotifyId: spotifyId,
+                sourceAccount: sourceAccount,
+                name: name,
+                status: status,
+                options: options,
+                updatedAt: updatedAt,
+                playlistId: playlistId,
+                remotePlaylistId: remotePlaylistId,
+                remoteOperation: remoteOperation,
+                remoteSession: remoteSession,
+                added: added,
+                retained: retained,
+                skipped: skipped,
+                duplicates: duplicates,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PlaylistImportJobsTable, ImportJobRow>(table),
+                  $$PlaylistImportJobsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({playlistId = false, playlistImportEntriesRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (playlistImportEntriesRefs) db.playlistImportEntries,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (playlistId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.playlistId,
+                            referencedTable: $$PlaylistImportJobsTableReferences
+                                ._playlistIdTable(db),
+                            referencedColumn:
+                                $$PlaylistImportJobsTableReferences
+                                    ._playlistIdTable(db)
+                                    .id,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (playlistImportEntriesRefs)
+                        await $_getPrefetchedData<
+                          ImportJobRow,
+                          $PlaylistImportJobsTable,
+                          ImportEntryRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$PlaylistImportJobsTableReferences
+                              ._playlistImportEntriesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$PlaylistImportJobsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).playlistImportEntriesRefs,
+                          referencedItemsForCurrentItem: (
+                            item,
+                            referencedItems,
+                          ) => referencedItems.where((e) => e.jobId == item.id),
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$PlaylistImportJobsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PlaylistImportJobsTable,
+      ImportJobRow,
+      $$PlaylistImportJobsTableFilterComposer,
+      $$PlaylistImportJobsTableOrderingComposer,
+      $$PlaylistImportJobsTableAnnotationComposer,
+      $$PlaylistImportJobsTableCreateCompanionBuilder,
+      $$PlaylistImportJobsTableUpdateCompanionBuilder,
+      (ImportJobRow, $$PlaylistImportJobsTableReferences),
+      ImportJobRow,
+      PrefetchHooks Function({bool playlistId, bool playlistImportEntriesRefs})
+    >;
+typedef $$PlaylistImportEntriesTableCreateCompanionBuilder =
+    PlaylistImportEntriesCompanion Function({
+      required String jobId,
+      required int ordinal,
+      required String song,
+      required String status,
+      Value<String> candidates,
+      Value<String?> selected,
+      Value<String?> failure,
+      Value<int> rowid,
+    });
+typedef $$PlaylistImportEntriesTableUpdateCompanionBuilder =
+    PlaylistImportEntriesCompanion Function({
+      Value<String> jobId,
+      Value<int> ordinal,
+      Value<String> song,
+      Value<String> status,
+      Value<String> candidates,
+      Value<String?> selected,
+      Value<String?> failure,
+      Value<int> rowid,
+    });
+
+final class $$PlaylistImportEntriesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $PlaylistImportEntriesTable,
+          ImportEntryRow
+        > {
+  $$PlaylistImportEntriesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $PlaylistImportJobsTable _jobIdTable(_$AppDatabase db) => db
+      .playlistImportJobs
+      .createAlias('playlist_import_entries__job_id__playlist_import_jobs__id');
+
+  $$PlaylistImportJobsTableProcessedTableManager get jobId {
+    final $_column = $_itemColumn<String>('job_id')!;
+
+    final manager = $$PlaylistImportJobsTableTableManager(
+      $_db,
+      $_db.playlistImportJobs,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_jobIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$PlaylistImportEntriesTableFilterComposer
+    extends Composer<_$AppDatabase, $PlaylistImportEntriesTable> {
+  $$PlaylistImportEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get ordinal => $composableBuilder(
+    column: $table.ordinal,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get song => $composableBuilder(
+    column: $table.song,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get candidates => $composableBuilder(
+    column: $table.candidates,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get selected => $composableBuilder(
+    column: $table.selected,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get failure => $composableBuilder(
+    column: $table.failure,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$PlaylistImportJobsTableFilterComposer get jobId {
+    final $$PlaylistImportJobsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.jobId,
+      referencedTable: $db.playlistImportJobs,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistImportJobsTableFilterComposer(
+            $db: $db,
+            $table: $db.playlistImportJobs,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PlaylistImportEntriesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PlaylistImportEntriesTable> {
+  $$PlaylistImportEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get ordinal => $composableBuilder(
+    column: $table.ordinal,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get song => $composableBuilder(
+    column: $table.song,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get candidates => $composableBuilder(
+    column: $table.candidates,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get selected => $composableBuilder(
+    column: $table.selected,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get failure => $composableBuilder(
+    column: $table.failure,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$PlaylistImportJobsTableOrderingComposer get jobId {
+    final $$PlaylistImportJobsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.jobId,
+      referencedTable: $db.playlistImportJobs,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistImportJobsTableOrderingComposer(
+            $db: $db,
+            $table: $db.playlistImportJobs,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PlaylistImportEntriesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PlaylistImportEntriesTable> {
+  $$PlaylistImportEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get ordinal =>
+      $composableBuilder(column: $table.ordinal, builder: (column) => column);
+
+  GeneratedColumn<String> get song =>
+      $composableBuilder(column: $table.song, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get candidates => $composableBuilder(
+    column: $table.candidates,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get selected =>
+      $composableBuilder(column: $table.selected, builder: (column) => column);
+
+  GeneratedColumn<String> get failure =>
+      $composableBuilder(column: $table.failure, builder: (column) => column);
+
+  $$PlaylistImportJobsTableAnnotationComposer get jobId {
+    final $$PlaylistImportJobsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.jobId,
+          referencedTable: $db.playlistImportJobs,
+          getReferencedColumn: (t) => t.id,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$PlaylistImportJobsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.playlistImportJobs,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+}
+
+class $$PlaylistImportEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PlaylistImportEntriesTable,
+          ImportEntryRow,
+          $$PlaylistImportEntriesTableFilterComposer,
+          $$PlaylistImportEntriesTableOrderingComposer,
+          $$PlaylistImportEntriesTableAnnotationComposer,
+          $$PlaylistImportEntriesTableCreateCompanionBuilder,
+          $$PlaylistImportEntriesTableUpdateCompanionBuilder,
+          (ImportEntryRow, $$PlaylistImportEntriesTableReferences),
+          ImportEntryRow,
+          PrefetchHooks Function({bool jobId})
+        > {
+  $$PlaylistImportEntriesTableTableManager(
+    _$AppDatabase db,
+    $PlaylistImportEntriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PlaylistImportEntriesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$PlaylistImportEntriesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$PlaylistImportEntriesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> jobId = const Value.absent(),
+                Value<int> ordinal = const Value.absent(),
+                Value<String> song = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> candidates = const Value.absent(),
+                Value<String?> selected = const Value.absent(),
+                Value<String?> failure = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlaylistImportEntriesCompanion(
+                jobId: jobId,
+                ordinal: ordinal,
+                song: song,
+                status: status,
+                candidates: candidates,
+                selected: selected,
+                failure: failure,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String jobId,
+                required int ordinal,
+                required String song,
+                required String status,
+                Value<String> candidates = const Value.absent(),
+                Value<String?> selected = const Value.absent(),
+                Value<String?> failure = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlaylistImportEntriesCompanion.insert(
+                jobId: jobId,
+                ordinal: ordinal,
+                song: song,
+                status: status,
+                candidates: candidates,
+                selected: selected,
+                failure: failure,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PlaylistImportEntriesTable, ImportEntryRow>(
+                    table,
+                  ),
+                  $$PlaylistImportEntriesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({jobId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (jobId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.jobId,
+                        referencedTable: $$PlaylistImportEntriesTableReferences
+                            ._jobIdTable(db),
+                        referencedColumn: $$PlaylistImportEntriesTableReferences
+                            ._jobIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$PlaylistImportEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PlaylistImportEntriesTable,
+      ImportEntryRow,
+      $$PlaylistImportEntriesTableFilterComposer,
+      $$PlaylistImportEntriesTableOrderingComposer,
+      $$PlaylistImportEntriesTableAnnotationComposer,
+      $$PlaylistImportEntriesTableCreateCompanionBuilder,
+      $$PlaylistImportEntriesTableUpdateCompanionBuilder,
+      (ImportEntryRow, $$PlaylistImportEntriesTableReferences),
+      ImportEntryRow,
+      PrefetchHooks Function({bool jobId})
+    >;
+typedef $$PlaylistUnavailableEntriesTableCreateCompanionBuilder =
+    PlaylistUnavailableEntriesCompanion Function({
+      required String id,
+      required String playlistId,
+      required int sortOrder,
+      required String song,
+      required String reason,
+      Value<bool> spotify,
+      Value<int> rowid,
+    });
+typedef $$PlaylistUnavailableEntriesTableUpdateCompanionBuilder =
+    PlaylistUnavailableEntriesCompanion Function({
+      Value<String> id,
+      Value<String> playlistId,
+      Value<int> sortOrder,
+      Value<String> song,
+      Value<String> reason,
+      Value<bool> spotify,
+      Value<int> rowid,
+    });
+
+final class $$PlaylistUnavailableEntriesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $PlaylistUnavailableEntriesTable,
+          UnavailablePlaylistRow
+        > {
+  $$PlaylistUnavailableEntriesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $PlaylistsTable _playlistIdTable(_$AppDatabase db) => db.playlists
+      .createAlias('playlist_unavailable_entries__playlist_id__playlists__id');
+
+  $$PlaylistsTableProcessedTableManager get playlistId {
+    final $_column = $_itemColumn<String>('playlist_id')!;
+
+    final manager = $$PlaylistsTableTableManager(
+      $_db,
+      $_db.playlists,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_playlistIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$PlaylistUnavailableEntriesTableFilterComposer
+    extends Composer<_$AppDatabase, $PlaylistUnavailableEntriesTable> {
+  $$PlaylistUnavailableEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get song => $composableBuilder(
+    column: $table.song,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get spotify => $composableBuilder(
+    column: $table.spotify,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$PlaylistsTableFilterComposer get playlistId {
+    final $$PlaylistsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.playlistId,
+      referencedTable: $db.playlists,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistsTableFilterComposer(
+            $db: $db,
+            $table: $db.playlists,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PlaylistUnavailableEntriesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PlaylistUnavailableEntriesTable> {
+  $$PlaylistUnavailableEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get song => $composableBuilder(
+    column: $table.song,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get spotify => $composableBuilder(
+    column: $table.spotify,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$PlaylistsTableOrderingComposer get playlistId {
+    final $$PlaylistsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.playlistId,
+      referencedTable: $db.playlists,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistsTableOrderingComposer(
+            $db: $db,
+            $table: $db.playlists,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PlaylistUnavailableEntriesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PlaylistUnavailableEntriesTable> {
+  $$PlaylistUnavailableEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<String> get song =>
+      $composableBuilder(column: $table.song, builder: (column) => column);
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<bool> get spotify =>
+      $composableBuilder(column: $table.spotify, builder: (column) => column);
+
+  $$PlaylistsTableAnnotationComposer get playlistId {
+    final $$PlaylistsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.playlistId,
+      referencedTable: $db.playlists,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PlaylistsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.playlists,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PlaylistUnavailableEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PlaylistUnavailableEntriesTable,
+          UnavailablePlaylistRow,
+          $$PlaylistUnavailableEntriesTableFilterComposer,
+          $$PlaylistUnavailableEntriesTableOrderingComposer,
+          $$PlaylistUnavailableEntriesTableAnnotationComposer,
+          $$PlaylistUnavailableEntriesTableCreateCompanionBuilder,
+          $$PlaylistUnavailableEntriesTableUpdateCompanionBuilder,
+          (UnavailablePlaylistRow, $$PlaylistUnavailableEntriesTableReferences),
+          UnavailablePlaylistRow,
+          PrefetchHooks Function({bool playlistId})
+        > {
+  $$PlaylistUnavailableEntriesTableTableManager(
+    _$AppDatabase db,
+    $PlaylistUnavailableEntriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PlaylistUnavailableEntriesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$PlaylistUnavailableEntriesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$PlaylistUnavailableEntriesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> playlistId = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<String> song = const Value.absent(),
+                Value<String> reason = const Value.absent(),
+                Value<bool> spotify = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlaylistUnavailableEntriesCompanion(
+                id: id,
+                playlistId: playlistId,
+                sortOrder: sortOrder,
+                song: song,
+                reason: reason,
+                spotify: spotify,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String playlistId,
+                required int sortOrder,
+                required String song,
+                required String reason,
+                Value<bool> spotify = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlaylistUnavailableEntriesCompanion.insert(
+                id: id,
+                playlistId: playlistId,
+                sortOrder: sortOrder,
+                song: song,
+                reason: reason,
+                spotify: spotify,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $PlaylistUnavailableEntriesTable,
+                    UnavailablePlaylistRow
+                  >(table),
+                  $$PlaylistUnavailableEntriesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({playlistId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (playlistId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.playlistId,
+                        referencedTable:
+                            $$PlaylistUnavailableEntriesTableReferences
+                                ._playlistIdTable(db),
+                        referencedColumn:
+                            $$PlaylistUnavailableEntriesTableReferences
+                                ._playlistIdTable(db)
+                                .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$PlaylistUnavailableEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PlaylistUnavailableEntriesTable,
+      UnavailablePlaylistRow,
+      $$PlaylistUnavailableEntriesTableFilterComposer,
+      $$PlaylistUnavailableEntriesTableOrderingComposer,
+      $$PlaylistUnavailableEntriesTableAnnotationComposer,
+      $$PlaylistUnavailableEntriesTableCreateCompanionBuilder,
+      $$PlaylistUnavailableEntriesTableUpdateCompanionBuilder,
+      (UnavailablePlaylistRow, $$PlaylistUnavailableEntriesTableReferences),
+      UnavailablePlaylistRow,
+      PrefetchHooks Function({bool playlistId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -25760,5 +29195,15 @@ class $AppDatabaseManager {
       $$PendingListenBrainzListensTableTableManager(
         _db,
         _db.pendingListenBrainzListens,
+      );
+  $$PlaylistImportJobsTableTableManager get playlistImportJobs =>
+      $$PlaylistImportJobsTableTableManager(_db, _db.playlistImportJobs);
+  $$PlaylistImportEntriesTableTableManager get playlistImportEntries =>
+      $$PlaylistImportEntriesTableTableManager(_db, _db.playlistImportEntries);
+  $$PlaylistUnavailableEntriesTableTableManager
+  get playlistUnavailableEntries =>
+      $$PlaylistUnavailableEntriesTableTableManager(
+        _db,
+        _db.playlistUnavailableEntries,
       );
 }
