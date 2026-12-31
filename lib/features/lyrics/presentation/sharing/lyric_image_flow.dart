@@ -7,10 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/bootstrap/providers.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../library/presentation/widgets/album_artwork.dart';
 import '../../data/lyric_image_export.dart';
 import '../../domain/entities/lyric_image_options.dart';
 import '../../domain/services/lyric_image_selection.dart';
 import 'lyric_card.dart';
+import 'lyric_image_controls.dart';
 
 final lyricImageExporterProvider = Provider<LyricImageExporter>(
   (ref) => LyricImageExporter(fileSystem: ref.watch(appFileSystemProvider)),
@@ -37,9 +39,7 @@ class LyricImageFlow extends ConsumerStatefulWidget {
 }
 
 class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
-  static const _detail = Color(0xffe0d5e8);
-  static const _accent = Color(0xffeccaff);
-  static const _selectionColor = Color(0x42c69ce0);
+  static const _detail = Color(0xffddd4da);
   static const _sourceChanged =
       'These lyrics have changed. Return to Lyrics to start again.';
 
@@ -229,7 +229,8 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
   }
 
   void _update(LyricImageOptions options) {
-    if (_busy || _opening || _assets == null) return;
+    if (_busy || _opening || _assets == null || !widget.verifySource()) return;
+    unawaited(HapticFeedback.selectionClick());
     setState(() {
       _options = options;
       _layout(Localizations.localeOf(context));
@@ -282,58 +283,192 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
     });
   }
 
+  Color get _accent => CupertinoTheme.of(context).primaryColor;
+  Color get _onAccent => CupertinoTheme.of(context).primaryContrastingColor;
+
   @override
   Widget build(BuildContext context) => PopScope<void>(
     canPop: false,
     onPopInvokedWithResult: (popped, _) {
       if (!popped) _back();
     },
-    child: CupertinoTheme(
-      data: CupertinoTheme.of(context).copyWith(
-        brightness: Brightness.dark,
-        primaryColor: _accent,
-        primaryContrastingColor: const Color(0xff231333),
-      ),
-      child: IndexedStack(
-        index: _excerpt == null ? 0 : 1,
-        sizing: StackFit.expand,
-        children: [
-          _selection(),
-          if (_excerpt != null) _preview() else const SizedBox.shrink(),
-        ],
-      ),
+    child: IndexedStack(
+      index: _excerpt == null ? 0 : 1,
+      sizing: StackFit.expand,
+      children: [
+        _selection(),
+        if (_excerpt != null) _preview() else const SizedBox.shrink(),
+      ],
     ),
   );
 
   Widget _toolbar(String title, {required bool preview}) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final large =
-            MediaQuery.textScalerOf(context).scale(16) > 23 ||
-            constraints.maxWidth < 300;
-        final leading = CupertinoButton(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          minimumSize: const Size(44, 44),
-          onPressed: _busy || _opening ? null : _back,
-          child: preview
-              ? const Icon(
-                  CupertinoIcons.chevron_back,
-                  semanticLabel: 'Back to Selection',
-                )
-              : const Text('Cancel'),
-        );
-        final trailing = preview
-            ? CupertinoButton(
+    padding: const EdgeInsets.fromLTRB(20, 2, 16, 8),
+    child: Row(
+      children: [
+        if (preview) ...[
+          _toolbarButton(
+            CupertinoIcons.chevron_back,
+            'Back to Selection',
+            _back,
+          ),
+          const SizedBox(width: 12),
+        ],
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: const TextStyle(
+                color: CupertinoColors.white,
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.6,
+                height: 1.12,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        _toolbarButton(
+          CupertinoIcons.xmark,
+          'Close lyrics sharing',
+          widget.onCancel,
+        ),
+      ],
+    ),
+  );
+
+  Widget _toolbarButton(IconData icon, String label, VoidCallback onPressed) =>
+      CupertinoButton(
+        minimumSize: const Size.square(44),
+        padding: EdgeInsets.zero,
+        onPressed: _busy || _opening ? null : onPressed,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            color: Color(0x24ffffff),
+            shape: BoxShape.circle,
+          ),
+          child: SizedBox.square(
+            dimension: 32,
+            child: Icon(
+              icon,
+              semanticLabel: label,
+              color: CupertinoColors.white,
+              size: 17,
+            ),
+          ),
+        ),
+      );
+
+  Widget _selection() {
+    final footer = _footer(
+      message: !widget.sourceValid ? _sourceChanged : _feedback,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            '${widget.selection.count} of ${widget.policy.maxLines} lines selected',
+            style: const TextStyle(color: CupertinoColors.white, fontSize: 15),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _action(
+          'Continue',
+          icon: CupertinoIcons.chevron_forward,
+          iconAfter: true,
+          primary: true,
+          onPressed:
+              !widget.sourceValid || widget.selection.count == 0 || _opening
+              ? null
+              : _continue,
+        ),
+      ],
+    );
+    return Column(
+      children: [
+        _toolbar('Select Lyrics', preview: false),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+              if (constraints.maxHeight < 168 * textScale) {
+                final rows = widget.selection.snapshot.rows;
+                return ListView.builder(
+                  key: const ValueKey('image-share-selection-list'),
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                  itemCount: rows.length + 1,
+                  itemBuilder: (context, index) =>
+                      index == 0 ? _selectionHeader() : _row(index - 1, rows),
+                );
+              }
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: _selectionHeader(),
+                  ),
+                  Expanded(child: _selectionList()),
+                ],
+              );
+            },
+          ),
+        ),
+        footer,
+      ],
+    );
+  }
+
+  Widget _selectionHeader() {
+    final track = widget.selection.snapshot.track;
+    final enabled =
+        widget.sourceValid && widget.selection.count > 0 && !_opening;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(7, 5, 3, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              AlbumArtwork(
+                artworkPath: track.artworkPath,
+                artworkUrl: track.artworkUrl,
+                title: track.title,
+                artist: track.artistName,
+                size: 54,
+                borderRadius: 10,
+                showPlaceholderWhileLoading: true,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: CupertinoColors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (track.artistName case final String artist
+                        when artist.trim().isNotEmpty)
+                      Text(
+                        artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: _detail, fontSize: 15),
+                      ),
+                  ],
+                ),
+              ),
+              CupertinoButton(
+                minimumSize: const Size.square(44),
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(44, 44),
-                onPressed: _busy || _opening ? null : widget.onCancel,
-                child: const Text('Cancel'),
-              )
-            : CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(44, 44),
-                onPressed: widget.selection.count == 0 || _opening
+                onPressed: !enabled
                     ? null
                     : () {
                         unawaited(HapticFeedback.selectionClick());
@@ -342,165 +477,146 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
                           _feedback = null;
                         });
                       },
-                child: large
-                    ? const Icon(
-                        CupertinoIcons.clear_circled,
-                        semanticLabel: 'Clear selection',
-                      )
-                    : const Text('Clear'),
-              );
-        final heading = Semantics(
-          header: true,
-          child: Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: CupertinoColors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        );
-        return large
-            ? Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: leading,
-                        ),
-                      ),
-                      trailing,
-                    ],
+                child: Text(
+                  'Clear',
+                  semanticsLabel: 'Clear selection',
+                  style: TextStyle(
+                    color: enabled ? _accent : _detail.withValues(alpha: 0.50),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
-                  heading,
-                ],
-              )
-            : Row(
-                children: [
-                  leading,
-                  Expanded(child: heading),
-                  trailing,
-                ],
-              );
-      },
-    ),
-  );
-
-  Widget _selection() {
-    final rows = widget.selection.snapshot.rows;
-    final anchor = math.max(0, _initialIndex);
-    const center = ValueKey('image-share-selection-center');
-    return Column(
-      children: [
-        _toolbar('Select Lyrics', preview: false),
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.xs,
-          ),
-          child: Text(
-            widget.selection.snapshot.track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: _detail, fontWeight: FontWeight.w600),
-          ),
-        ),
-        Expanded(
-          child: CustomScrollView(
-            key: const ValueKey('image-share-selection-list'),
-            controller: _selectionScroll,
-            center: center,
-            anchor: anchor == 0 ? 0 : 0.36,
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-                sliver: SliverList.builder(
-                  itemCount: anchor,
-                  itemBuilder: (_, offset) => _row(anchor - 1 - offset, rows),
-                ),
-              ),
-              SliverPadding(
-                key: center,
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  0,
-                  AppSpacing.lg,
-                  16,
-                ),
-                sliver: SliverList.builder(
-                  itemCount: rows.length - anchor,
-                  itemBuilder: (_, offset) => _row(anchor + offset, rows),
                 ),
               ),
             ],
           ),
-        ),
-        _bar(
-          message: !widget.sourceValid
-              ? _sourceChanged
-              : _feedback ?? 'Select up to ${widget.policy.maxLines} lines',
-          children: [
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                '${widget.selection.count} of ${widget.policy.maxLines} lines',
-                style: const TextStyle(color: _detail),
-              ),
+          const SizedBox(height: 14),
+          Text(
+            'Choose up to ${widget.policy.maxLines} consecutive lines',
+            style: const TextStyle(color: _detail, fontSize: 14),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _selectionList() {
+    final rows = widget.selection.snapshot.rows;
+    const center = ValueKey('image-share-selection-center');
+    const padding = EdgeInsets.symmetric(horizontal: 14);
+    return LayoutBuilder(
+      builder: (context, constraints) => CustomScrollView(
+        key: const ValueKey('image-share-selection-list'),
+        controller: _selectionScroll,
+        center: center,
+        anchor: constraints.maxHeight == 0
+            ? 0
+            : math.min(0.36, _initialIndex * 44 / constraints.maxHeight),
+        slivers: [
+          SliverPadding(
+            padding: padding,
+            sliver: SliverList.builder(
+              itemCount: _initialIndex,
+              itemBuilder: (_, offset) =>
+                  _row(_initialIndex - 1 - offset, rows),
             ),
-            CupertinoButton.filled(
-              minimumSize: const Size(44, 44),
-              onPressed:
-                  !widget.sourceValid || widget.selection.count == 0 || _opening
-                  ? null
-                  : _continue,
-              child: const Text('Continue'),
+          ),
+          SliverPadding(
+            key: center,
+            padding: padding,
+            sliver: SliverList.builder(
+              itemCount: rows.length - _initialIndex,
+              itemBuilder: (_, offset) => _row(_initialIndex + offset, rows),
             ),
-          ],
-        ),
-      ],
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 12)),
+        ],
+      ),
     );
   }
 
   Widget _row(int index, List<LyricImageRow> rows) {
     final row = rows[index];
-    if (row.kind == LyricImageRowKind.stanza) return const SizedBox(height: 14);
+    if (row.kind == LyricImageRowKind.stanza) return const SizedBox(height: 12);
+
     final selected = widget.selection.contains(index);
+    final joinsPrevious =
+        row.stanzaBefore == 0 && widget.selection.contains(index - 1);
+    final joinsNext =
+        index + 1 < rows.length &&
+        rows[index + 1].stanzaBefore == 0 &&
+        widget.selection.contains(index + 1);
     return Padding(
       padding: EdgeInsets.only(top: row.stanzaBefore * 10.0),
-      child: Semantics(
-        selected: selected,
-        child: CupertinoButton(
-          key: ValueKey(('image-share-line', index)),
-          onPressed: row.selectable && !_opening ? () => _toggle(index) : null,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          minimumSize: const Size(44, 44),
-          color: selected ? _selectionColor : null,
-          disabledColor: CupertinoColors.transparent,
-          alignment: AlignmentDirectional.centerStart,
-          borderRadius: BorderRadius.circular(13),
-          child: Row(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: selected ? _accent.withValues(alpha: 0.20) : null,
+          borderRadius: BorderRadius.vertical(
+            top: joinsPrevious ? Radius.zero : const Radius.circular(14),
+            bottom: joinsNext ? Radius.zero : const Radius.circular(14),
+          ),
+        ),
+        child: Semantics(
+          selected: selected,
+          child: Stack(
             children: [
-              Icon(
-                selected
-                    ? CupertinoIcons.check_mark_circled_solid
-                    : CupertinoIcons.circle,
-                size: 20,
-                color: selected ? _accent : _detail,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  row.text.trim().isEmpty ? '♪' : row.text,
-                  style: TextStyle(
-                    color: selected ? CupertinoColors.white : _detail,
-                    fontSize: 18,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  ),
+              CupertinoButton(
+                key: ValueKey(('image-share-line', index)),
+                onPressed: row.selectable && widget.sourceValid && !_opening
+                    ? () => _toggle(index)
+                    : null,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                minimumSize: const Size(44, 44),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        row.text.trim().isEmpty ? '♪' : row.text,
+                        style: TextStyle(
+                          color: selected ? CupertinoColors.white : _detail,
+                          fontSize: 17,
+                          height: 1.22,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected ? _accent : null,
+                        border: selected
+                            ? null
+                            : Border.all(
+                                color: const Color(0x99ffffff),
+                                width: 1.5,
+                              ),
+                      ),
+                      child: SizedBox.square(
+                        dimension: 20,
+                        child: selected
+                            ? Icon(
+                                CupertinoIcons.check_mark,
+                                size: 13,
+                                color: _onAccent,
+                              )
+                            : null,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              if (selected && joinsNext)
+                const PositionedDirectional(
+                  start: 16,
+                  end: 16,
+                  bottom: 0,
+                  child: ColoredBox(
+                    color: Color(0x26ffffff),
+                    child: SizedBox(height: 1),
+                  ),
+                ),
             ],
           ),
         ),
@@ -510,120 +626,64 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
 
   Widget _preview() {
     final card = _card;
+    final assets = _assets;
     final ready = card != null && widget.sourceValid && !_opening && !_busy;
     return Column(
       children: [
         _toolbar('Share Lyrics', preview: true),
         Expanded(
-          child: ListView(
-            key: const PageStorageKey('image-share-preview'),
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              5,
-              AppSpacing.lg,
-              AppSpacing.lg,
-            ),
-            children: [
-              if (card != null && widget.sourceValid)
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = math.min(
-                      constraints.maxWidth,
-                      math.min(360.0, 440 * card.size.aspectRatio),
-                    );
-                    return Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Semantics(
-                          image: true,
-                          label:
-                              'Lyrics card preview. ${card.size.width.toInt()} by ${card.size.height.toInt()} pixels.',
-                          child: SizedBox(
-                            key: const ValueKey('lyric-card-preview'),
-                            width: width,
-                            height: width / card.size.aspectRatio,
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                painter: LyricCardPainter(card),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                )
-              else if (_opening)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CupertinoActivityIndicator()),
-                ),
-              if (_assets != null && widget.sourceValid) ...[
-                const SizedBox(height: 16),
-                _option<LyricImageFormat>(
-                  'Format',
-                  _options.format,
-                  LyricImageFormat.values,
-                  (choice) => choice.label,
-                  (choice) => _update(_options.copyWith(format: choice)),
-                ),
-                _option<LyricImageStyle>(
-                  'Design',
-                  _options.style,
-                  [
-                    for (final style in LyricImageStyle.values)
-                      if (style != LyricImageStyle.artwork ||
-                          _assets!.artwork != null)
-                        style,
-                  ],
-                  (choice) => choice.label,
-                  (choice) => _update(_options.copyWith(style: choice)),
-                ),
-                if (_options.style == LyricImageStyle.minimal)
-                  _option<bool>(
-                    'Appearance',
-                    _options.light,
-                    [false, true],
-                    (choice) => choice ? 'Light' : 'Dark',
-                    (choice) => _update(_options.copyWith(light: choice)),
-                  )
-                else if (_options.style != LyricImageStyle.artwork)
-                  _option<LyricImagePalette>(
-                    'Palette',
-                    _options.palette,
-                    LyricImagePalette.values,
-                    (choice) => choice.label,
-                    (choice) => _update(_options.copyWith(palette: choice)),
+          child: LayoutBuilder(
+            builder: (context, constraints) => ListView(
+              key: const PageStorageKey('image-share-preview'),
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+              children: [
+                if (card != null && widget.sourceValid)
+                  _cardPreview(card, constraints.maxHeight)
+                else if (_opening)
+                  const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(child: CupertinoActivityIndicator()),
                   ),
-                _option<bool>(
-                  'Album Thumbnail',
-                  _options.thumbnail,
-                  [true, false],
-                  (choice) => choice ? 'Show' : 'Hide',
-                  (choice) => _update(_options.copyWith(thumbnail: choice)),
-                ),
+                if (assets != null && widget.sourceValid) ...[
+                  const SizedBox(height: 14),
+                  LyricImageControls(
+                    assets: assets,
+                    options: _options,
+                    enabled: !_opening && !_busy,
+                    onChanged: _update,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
-        _bar(
+        _footer(
           message: widget.sourceValid ? _exportFeedback : _sourceChanged,
           children: [
-            CupertinoButton(
-              minimumSize: const Size(44, 44),
-              onPressed: ready
-                  ? () => _export(LyricImageDestination.save)
-                  : null,
-              child: const Text('Save Image'),
-            ),
-            CupertinoButton.filled(
-              minimumSize: const Size(44, 44),
-              onPressed: ready
-                  ? () => _export(LyricImageDestination.share)
-                  : null,
-              child: _busy
-                  ? const CupertinoActivityIndicator(color: _accent)
-                  : const Text('Share'),
+            Row(
+              children: [
+                Expanded(
+                  child: _action(
+                    'Save',
+                    icon: CupertinoIcons.arrow_down_to_line,
+                    onPressed: ready
+                        ? () => _export(LyricImageDestination.save)
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _action(
+                    'Share',
+                    icon: CupertinoIcons.share,
+                    primary: true,
+                    busy: _busy,
+                    onPressed: ready
+                        ? () => _export(LyricImageDestination.share)
+                        : null,
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -631,100 +691,140 @@ class _LyricImageFlowState extends ConsumerState<LyricImageFlow> {
     );
   }
 
-  Widget _option<T>(
-    String name,
-    T current,
-    List<T> choices,
-    String Function(T choice) label,
-    ValueChanged<T> select,
-  ) => Padding(
-    padding: const EdgeInsets.only(bottom: 4),
-    child: CupertinoButton(
-      color: const Color(0x35261d2f),
-      minimumSize: const Size(44, 44),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-      onPressed: _busy || _opening
-          ? null
-          : () async {
-              final picked = await showCupertinoModalPopup<T>(
-                context: context,
-                builder: (context) => CupertinoActionSheet(
-                  title: Text(name),
-                  actions: [
-                    for (final choice in choices)
-                      CupertinoActionSheetAction(
-                        isDefaultAction: choice == current,
-                        onPressed: () => Navigator.pop(context, choice),
-                        child: Text(label(choice)),
-                      ),
-                  ],
-                  cancelButton: CupertinoActionSheetAction(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
+  Widget _cardPreview(LyricCard card, double viewportHeight) => LayoutBuilder(
+    builder: (context, constraints) {
+      final height = (viewportHeight * 0.55).clamp(144.0, 320.0);
+      final width = math.min(
+        constraints.maxWidth,
+        height * card.size.aspectRatio,
+      );
+      return Center(
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: AppRadii.smallRadius,
+            border: Border.all(color: const Color(0x33ffffff)),
+          ),
+          child: ClipRRect(
+            borderRadius: AppRadii.smallRadius,
+            child: Semantics(
+              image: true,
+              label:
+                  'Lyrics card preview. ${card.size.width.toInt()} by ${card.size.height.toInt()} pixels.',
+              child: SizedBox(
+                key: const ValueKey('lyric-card-preview'),
+                width: width,
+                height: width / card.size.aspectRatio,
+                child: RepaintBoundary(
+                  child: CustomPaint(painter: LyricCardPainter(card)),
                 ),
-              );
-              if (picked != null &&
-                  mounted &&
-                  picked != current &&
-                  widget.verifySource()) {
-                unawaited(HapticFeedback.selectionClick());
-                select(picked);
-              }
-            },
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              name,
-              style: const TextStyle(color: CupertinoColors.white),
+              ),
             ),
           ),
-          const SizedBox(width: 8),
-          Flexible(child: Text(label(current), textAlign: TextAlign.end)),
-          const SizedBox(width: 8),
-          const Icon(CupertinoIcons.chevron_down, size: 14),
-        ],
-      ),
-    ),
+        ),
+      );
+    },
   );
 
-  Widget _bar({String? message, required List<Widget> children}) =>
+  Widget _footer({String? message, required List<Widget> children}) =>
       DecoratedBox(
         decoration: const BoxDecoration(
-          color: Color(0xd9201729),
-          border: Border(top: BorderSide(color: Color(0x4de2cdeb), width: 0.5)),
+          color: Color(0x241d111b),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+          border: Border.fromBorderSide(BorderSide(color: Color(0x29ffffff))),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            8,
-            AppSpacing.lg,
-            4,
-          ),
+          padding: const EdgeInsets.fromLTRB(15, 12, 15, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (message != null)
+              if (message != null) ...[
                 Semantics(
                   liveRegion: true,
                   child: Text(
                     message,
-                    textAlign: TextAlign.center,
                     style: const TextStyle(color: _detail, fontSize: 14),
                   ),
                 ),
-              SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 10,
-                  children: children,
-                ),
-              ),
+                const SizedBox(height: 8),
+              ],
+              ...children,
             ],
           ),
         ),
       );
+
+  Widget _action(
+    String label, {
+    required IconData icon,
+    required VoidCallback? onPressed,
+    bool primary = false,
+    bool iconAfter = false,
+    bool busy = false,
+  }) {
+    final enabled = onPressed != null;
+    final foreground = enabled
+        ? (primary ? _onAccent : CupertinoColors.white)
+        : _detail.withValues(alpha: 0.58);
+    return CupertinoButton(
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(44, 48),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: primary && enabled
+              ? null
+              : primary
+              ? _accent.withValues(alpha: 0.17)
+              : const Color(0x0dffffff),
+          gradient: primary && enabled
+              ? LinearGradient(
+                  colors: [
+                    Color.lerp(_accent, _onAccent, 0.14)!,
+                    Color.lerp(_accent, CupertinoColors.black, 0.12)!,
+                  ],
+                )
+              : null,
+          border: primary && enabled
+              ? null
+              : Border.all(color: const Color(0x42ffffff)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (!iconAfter) ...[
+                  if (busy)
+                    CupertinoActivityIndicator(color: foreground)
+                  else
+                    Icon(icon, size: 20, color: foreground),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: foreground,
+                      fontSize: 16,
+                      fontWeight: primary ? FontWeight.w700 : FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (iconAfter) ...[
+                  const SizedBox(width: 8),
+                  Icon(icon, size: 16, color: foreground),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

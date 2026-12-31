@@ -355,25 +355,27 @@ class _MeasuredLyrics {
   }
 }
 
-LyricsArtworkPalette _palette(LyricCardSpec spec) =>
-    switch (spec.options.palette) {
-      LyricImagePalette.album => spec.assets.palette,
-      LyricImagePalette.indigo => const LyricsArtworkPalette(
-        Color(0xff131735),
-        Color(0xff282554),
-        Color(0xff504c99),
-      ),
-      LyricImagePalette.forest => const LyricsArtworkPalette(
-        Color(0xff102621),
-        Color(0xff20413d),
-        Color(0xff377365),
-      ),
-      LyricImagePalette.plum => const LyricsArtworkPalette(
-        Color(0xff281a32),
-        Color(0xff432644),
-        Color(0xff7a466e),
-      ),
-    };
+LyricsArtworkPalette lyricImagePalette(
+  LyricImagePalette choice,
+  LyricCardAssets assets,
+) => switch (choice) {
+  LyricImagePalette.album => assets.palette,
+  LyricImagePalette.indigo => const LyricsArtworkPalette(
+    Color(0xff131735),
+    Color(0xff282554),
+    Color(0xff504c99),
+  ),
+  LyricImagePalette.forest => const LyricsArtworkPalette(
+    Color(0xff102621),
+    Color(0xff20413d),
+    Color(0xff377365),
+  ),
+  LyricImagePalette.plum => const LyricsArtworkPalette(
+    Color(0xff281a32),
+    Color(0xff432644),
+    Color(0xff7a466e),
+  ),
+};
 
 void _background(
   Canvas canvas,
@@ -392,7 +394,7 @@ void _background(
     return;
   }
 
-  final palette = _palette(spec);
+  final palette = lyricImagePalette(spec.options.palette, spec.assets);
   canvas.drawRect(
     rect,
     Paint()
@@ -498,7 +500,11 @@ void _footer(
       );
       canvas.restore();
     } else {
-      canvas.drawRRect(tile, Paint()..color = _palette(spec).midtone);
+      canvas.drawRRect(
+        tile,
+        Paint()
+          ..color = lyricImagePalette(options.palette, spec.assets).midtone,
+      );
       final title = track.title.trim();
       final initial = _text(
         title.isEmpty ? '♫' : title.characters.first.toUpperCase(),

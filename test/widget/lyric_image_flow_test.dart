@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:musii/app/bootstrap/providers.dart';
+import 'package:musii/app/theme/app_theme.dart';
 import 'package:musii/core/filesystem/app_file_system.dart';
 import 'package:musii/features/cache/presentation/local_audio_availability.dart';
 import 'package:musii/features/library/domain/entities/music_entities.dart';
@@ -63,6 +64,7 @@ TrackLyrics _lyrics(
 
 final _shareLyrics = find.bySemanticsLabel('Share lyrics');
 final _continue = find.widgetWithText(CupertinoButton, 'Continue');
+final _closeSharing = find.bySemanticsLabel('Close lyrics sharing');
 final _artifacts = Platform.environment['MUSII_LYRIC_IMAGE_SCREENSHOTS'];
 final _font = Platform.environment['MUSII_LYRIC_IMAGE_FONT'];
 final _screen = GlobalKey();
@@ -70,6 +72,7 @@ final _screen = GlobalKey();
 Future<void> _capture(WidgetTester tester, String name) async {
   final path = _artifacts;
   if (path == null) return;
+  await tester.pumpAndSettle();
   await tester.runAsync(() async {
     final boundary =
         _screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -101,6 +104,7 @@ class _Fixture {
     int position = 7500,
     double scale = 1,
     Brightness brightness = Brightness.dark,
+    Color accent = AppTheme.accentColor,
     LyricImageExporter? exporter,
   }) async {
     final settings = _Settings();
@@ -155,6 +159,8 @@ class _Fixture {
             debugShowCheckedModeBanner: false,
             theme: CupertinoThemeData(
               brightness: brightness,
+              primaryColor: accent,
+              primaryContrastingColor: CupertinoColors.white,
               textTheme: _font == null
                   ? null
                   : const CupertinoTextThemeData(
@@ -263,14 +269,16 @@ void main() {
       await fixture.tap(find.text('Paper kites drift'));
       verify(() => fixture.playback.seek(const Duration(seconds: 7))).called(1);
       await fixture.tap(_shareLyrics);
-      expect(find.text('1 of 5 lines'), findsOneWidget);
+      expect(find.text('1 of 5 lines selected'), findsOneWidget);
       expect(
         find.byKey(const ValueKey(('image-share-line', 1))),
         findsOneWidget,
       );
       await fixture.tap(find.text('The last bell rings'));
-      expect(find.text('2 of 5 lines'), findsOneWidget);
+      expect(find.text('2 of 5 lines selected'), findsOneWidget);
       verifyNever(() => fixture.playback.seek(const Duration(seconds: 11)));
+      await fixture.tap(find.text('The hills keep watch'));
+      expect(find.text('5 of 5 lines selected'), findsOneWidget);
       await _capture(tester, 'musii-lyrics-selection');
 
       fixture.advance(
@@ -288,17 +296,16 @@ void main() {
       final preview = find.byKey(const ValueKey('lyric-card-preview'));
       expect(tester.getSize(preview).aspectRatio, closeTo(9 / 16, 0.001));
       await _capture(tester, 'musii-lyrics-preview');
-      final options = find.text('Format');
-      await tester.ensureVisible(options);
-      await fixture.tap(options);
-      await fixture.tap(find.text('Square'));
+      final square = find.text('Square');
+      await tester.ensureVisible(square);
+      await fixture.tap(square);
       expect(tester.getSize(preview).aspectRatio, closeTo(1, 0.001));
       expect(fixture.savedOptions.single, contains('"format":"square"'));
       await fixture.back();
-      expect(find.text('2 of 5 lines'), findsOneWidget);
+      expect(find.text('5 of 5 lines selected'), findsOneWidget);
       await fixture.preview();
       expect(tester.getSize(preview).aspectRatio, closeTo(1, 0.001));
-      await fixture.tap(find.text('Cancel'));
+      await fixture.tap(_closeSharing);
       expect(find.text('A Winding Road'), findsOneWidget);
       expect(find.text('A road runs east.'), findsOneWidget);
     },
@@ -316,17 +323,54 @@ void main() {
         follow: false,
         scale: 2,
         brightness: Brightness.light,
+        accent: CupertinoColors.systemTeal,
       );
       await fixture.tap(_shareLyrics);
-      expect(find.text('0 of 5 lines'), findsOneWidget);
+      expect(find.text('0 of 5 lines selected'), findsOneWidget);
       expect(tester.widget<CupertinoButton>(_continue).onPressed, isNull);
       await fixture.back();
       await tester.longPress(find.text('The kite rises.'));
       await fixture.settle();
-      expect(find.text('1 of 5 lines'), findsOneWidget);
-      await fixture.tap(find.bySemanticsLabel('Clear selection'));
-      expect(find.text('0 of 5 lines'), findsOneWidget);
-      await fixture.tap(find.text('Cancel'));
+      expect(find.text('1 of 5 lines selected'), findsOneWidget);
+      final primaryButton = find.descendant(
+        of: _continue,
+        matching: find.byType(DecoratedBox),
+      );
+      final decoration = tester
+          .widgetList<DecoratedBox>(primaryButton)
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .singleWhere((decoration) => decoration.gradient != null);
+      final gradient = decoration.gradient! as LinearGradient;
+      expect(
+        gradient.colors.first,
+        Color.lerp(
+          CupertinoColors.systemTeal.color,
+          CupertinoColors.white,
+          0.14,
+        ),
+      );
+
+      await fixture.preview();
+      final thumbnail = find.byType(CupertinoSwitch);
+      await tester.scrollUntilVisible(
+        thumbnail,
+        160,
+        scrollable: find.descendant(
+          of: find.byKey(const PageStorageKey('image-share-preview')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<CupertinoSwitch>(thumbnail).value, isTrue);
+      await fixture.tap(thumbnail);
+      expect(tester.widget<CupertinoSwitch>(thumbnail).value, isFalse);
+      expect(fixture.savedOptions.single, contains('"thumbnail":false'));
+      await fixture.tap(find.bySemanticsLabel('Back to Selection'));
+      expect(find.text('Select Lyrics'), findsOneWidget);
+      await fixture.tap(find.text('Clear'));
+      expect(find.text('0 of 5 lines selected'), findsOneWidget);
+      await fixture.tap(_closeSharing);
       expect(find.text('Lyrics'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -338,7 +382,7 @@ void main() {
       final fixture = _Fixture(tester);
       await fixture.mount(lyrics: _lyrics(_track, _timed), position: 6700);
       await fixture.tap(_shareLyrics);
-      expect(find.text('0 of 5 lines'), findsOneWidget);
+      expect(find.text('0 of 5 lines selected'), findsOneWidget);
       await fixture.tap(find.text('Above the rooftops'));
       await fixture.preview();
       expect(find.byKey(const ValueKey('lyric-card-preview')), findsOneWidget);
@@ -355,9 +399,9 @@ void main() {
             .onPressed,
         isNull,
       );
-      await fixture.tap(find.text('Cancel'));
+      await fixture.tap(_closeSharing);
       await fixture.tap(_shareLyrics);
-      expect(find.text('0 of 5 lines'), findsOneWidget);
+      expect(find.text('0 of 5 lines selected'), findsOneWidget);
       expect(find.text('Online lyric fixture.'), findsOneWidget);
     },
   );
@@ -380,12 +424,12 @@ void main() {
         onlineLyrics: _lyrics(track, _timed, source: source),
       );
       await fixture.tap(_shareLyrics);
-      expect(find.text('1 of 5 lines'), findsOneWidget);
+      expect(find.text('1 of 5 lines selected'), findsOneWidget);
       await fixture.back();
 
       await tester.longPress(find.text('The last bell rings'));
       await fixture.settle();
-      expect(find.text('1 of 5 lines'), findsOneWidget);
+      expect(find.text('1 of 5 lines selected'), findsOneWidget);
       final row = find.byKey(const ValueKey(('image-share-line', 2)));
       expect(
         tester
@@ -468,7 +512,7 @@ void main() {
       await fixture.settle();
       await fixture.tap(_shareLyrics);
       await fixture.tap(find.text('Use Library Lyrics'));
-      expect(find.text('0 of 5 lines'), findsOneWidget);
+      expect(find.text('0 of 5 lines selected'), findsOneWidget);
       expect(find.text('The wind moves.'), findsOneWidget);
       expect(find.text('Paper kites drift'), findsNothing);
     },
@@ -498,7 +542,7 @@ void main() {
       Future<void> export(String label) async {
         await tester.runAsync(() async {
           await tester.tap(find.text(label));
-          final button = find.widgetWithText(CupertinoButton, 'Save Image');
+          final button = find.widgetWithText(CupertinoButton, 'Save');
           for (var frame = 0; frame < 50; frame++) {
             await tester.pump();
             if (tester.widget<CupertinoButton>(button).onPressed != null &&
@@ -511,16 +555,16 @@ void main() {
         await fixture.settle();
       }
 
-      await export('Save Image');
+      await export('Save');
       expect(find.textContaining('Allow storage access'), findsOneWidget);
-      await export('Save Image');
+      await export('Save');
       expect(find.text('Saved to Pictures/Musii.'), findsOneWidget);
       await export('Share');
       expect(find.text('Share Lyrics'), findsOneWidget);
       expect(find.byKey(const ValueKey('lyric-card-preview')), findsOneWidget);
       expect(find.textContaining('Couldn’t export'), findsNothing);
       await fixture.back();
-      expect(find.text('1 of 5 lines'), findsOneWidget);
+      expect(find.text('1 of 5 lines selected'), findsOneWidget);
     },
   );
 }

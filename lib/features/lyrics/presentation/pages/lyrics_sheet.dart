@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
@@ -82,6 +83,34 @@ class LyricsSheet extends ConsumerStatefulWidget {
 }
 
 enum _LongPressAction { jamLine, jamExcerpt, image }
+
+class _LyricSharingBackdrop extends StatelessWidget {
+  const _LyricSharingBackdrop();
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = CupertinoTheme.of(context).primaryColor;
+    return BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(-0.36, 0.28),
+            radius: 0.96,
+            colors: [
+              Color.lerp(
+                const Color(0xff171317),
+                accent,
+                0.23,
+              )!.withValues(alpha: 0.89),
+              const Color(0xe6111015),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   static const _followDuration = Duration(milliseconds: 300);
@@ -609,7 +638,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
             onCancel: _finishImageSelection,
           ),
         ),
-      ]);
+      ], sharing: true);
     }
 
     final track = widget.track;
@@ -731,25 +760,39 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
     ]);
   }
 
-  Widget _shell(Track track, List<Widget> children) {
+  Widget _shell(Track track, List<Widget> children, {bool sharing = false}) {
     final size = MediaQuery.sizeOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
-    final sheetHeight = (size.height * 0.91).clamp(0.0, size.height - topInset);
-    final sheet = SizedBox(
-      height: sheetHeight,
-      width: double.infinity,
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            LyricsArtworkBackdrop(track: track, thumbnailSize: _thumbnailSize),
-            SafeArea(
-              top: false,
-              minimum: const EdgeInsets.only(bottom: 8),
-              child: Column(children: children),
-            ),
-          ],
+    final sheetHeight = (size.height * (sharing ? 0.93 : 0.91)).clamp(
+      0.0,
+      size.height - topInset,
+    );
+    final sheet = Padding(
+      padding: EdgeInsets.symmetric(horizontal: sharing ? 12 : 0),
+      child: SizedBox(
+        height: sheetHeight,
+        width: double.infinity,
+        child: ClipRRect(
+          borderRadius: sharing
+              ? BorderRadius.circular(28)
+              : const BorderRadius.vertical(top: Radius.circular(28)),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (sharing)
+                const _LyricSharingBackdrop()
+              else
+                LyricsArtworkBackdrop(
+                  track: track,
+                  thumbnailSize: _thumbnailSize,
+                ),
+              SafeArea(
+                top: false,
+                minimum: const EdgeInsets.only(bottom: 8),
+                child: Column(children: children),
+              ),
+            ],
+          ),
         ),
       ),
     );
